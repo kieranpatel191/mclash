@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "slug": "mclash",
+  "name": "Mclash",
+  "projectDir": "/Users/dalan/Documents/mclash-vpn/FlClash",
+  "channel": "stable",
+  "websiteMode": "existing",
+  "domain": "mclash.morewater.top",
+  "description": "Mclash for Mac，适用于 Apple Silicon 与 macOS 13 或更新版本。",
+  "versionCommand": "awk '/^version:/ { print $2; exit }' pubspec.yaml | tr '+' '-'",
+  "buildCommand": "MCLASH_NOTARY_PROFILE='{notaryProfile}' bash tools/mclash_appops_build.sh",
+  "verifyCommands": [
+    "xcrun stapler validate 'dist/macos-release/Mclash-{version}-macos-arm64.dmg'",
+    "spctl --assess --type open --context context:primary-signature --verbose=2 'dist/macos-release/Mclash-{version}-macos-arm64.dmg'"
+  ],
+  "releaseNotesCommand": "cat website/release-notes.txt",
+  "websiteDir": "/Users/dalan/Documents/mclash-vpn/FlClash/website",
+  "websiteVersionCommand": "python3 publish.py version",
+  "websitePublishCommand": "python3 publish.py publish",
+  "websiteVerifyCommands": ["python3 publish.py verify"],
+  "artifacts": [
+    {
+      "glob": "dist/macos-release/Mclash-{version}-macos-arm64.dmg",
+      "label": "下载 Mclash",
+      "platform": "macOS 13+ · Apple Silicon"
+    }
+  ]
+}

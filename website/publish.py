@@ -1,0 +1,356 @@
+"""Build the project-owned download page and deploy through AppOps primitives."""
+import argparse
+import datetime
+import hashlib
+import html
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+from string import Template
+import subprocess
+import time
+import uuid
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent
+PROJECT = ROOT.parent
+DOMAIN = "mclash.morewater.top"
+VERSION = (ROOT / "VERSION").read_text().strip()
+OUT = PROJECT / "dist" / "website"
+
+VERIFIED_ROUTES = (
+    "index.html",
+    "guide.html",
+    "architecture.html",
+    "assets/site.css",
+    "assets/site.js",
+    "assets/hero.js",
+    "assets/mclash-icon.png",
+    "assets/media/atmosphere-morning.jpg",
+    "assets/media/atmosphere-cafe.jpg",
+    "assets/media/atmosphere-night.jpg",
+    "assets/media/showcase-cockpit.jpg",
+    "assets/media/showcase-ai-shield.jpg",
+    "assets/media/showcase-blueprint.jpg",
+    "vendor/three.module.min.js",
+    "vendor/three.core.min.js",
+    "vendor/lucide.min.js",
+    "logo.png",
+    "latest.json",
+)
+
+
+def appops_module():
+    source = Path.home() / ".codex/skills/appops/scripts/appops.py"
+    spec = importlib.util.spec_from_file_location("appops", source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SSH_MUX_ARGS = [
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/tmp/mclash-ssh-%C",
+    "-o",
+    "ControlPersist=90",
+    "-o",
+    "ConnectTimeout=20",
+]
+
+
+def install_multiplexed_ssh(appops) -> None:
+    """Reuse one SSH master connection across rapid ssh/rsync steps and retry transient resets."""
+    orig_run = appops.run
+
+    def mux_run(args, **kwargs):
+        patched = list(args)
+        is_remote = False
+        if patched and patched[0] == "ssh":
+            patched = ["ssh", *SSH_MUX_ARGS, *patched[1:]]
+            is_remote = True
+        elif patched and patched[0] == "rsync":
+            patched = ["rsync", "-e", "ssh " + " ".join(SSH_MUX_ARGS), *patched[1:]]
+            is_remote = True
+        elif patched and patched[0] == "scp":
+            patched = ["scp", *SSH_MUX_ARGS, *patched[1:]]
+            is_remote = True
+        if not is_remote:
+            return orig_run(patched, **kwargs)
+        last_exc = None
+        for attempt in range(1, 5):
+            try:
+                return orig_run(patched, **kwargs)
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 4:
+                    raise
+                time.sleep(3 * attempt)
+        raise last_exc
+
+    appops.run = mux_run
+
+
+def ensure_vps_immutable_release(appops, config, project, job_id: str) -> None:
+    """When home NAS is offline during travel and release ran with --local-only,
+    promote the verified local staging release to VPS before switching the website."""
+    ledger = Path.home() / ".local/share/appops/ledger/mclash/stable" / f"{VERSION}.json"
+    if not ledger.exists():
+        return
+    record = json.loads(ledger.read_text())
+    local_release_dir = Path(record["stagingDir"]) / "release"
+    if not (local_release_dir / "SHA256SUMS.txt").exists():
+        return
+    local_sums = (local_release_dir / "SHA256SUMS.txt").read_text().strip()
+    probe = subprocess.run(
+        [
+            "curl",
+            "-fsS",
+            "--max-time",
+            "15",
+            f"https://{DOMAIN}/downloads/{project['channel']}/{VERSION}/SHA256SUMS.txt",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if probe.returncode == 0 and probe.stdout.strip() == local_sums:
+        return
+    vps_release_dir = f"{config['vps']['releasesRoot']}/{project['slug']}/{project['channel']}/{VERSION}"
+    basis_release = next(
+        (
+            r
+            for r in appops.release_history(project["slug"])
+            if r.get("mode") == "published" and r["version"] != VERSION
+        ),
+        None,
+    )
+    appops.sync_immutable_release(
+        config["vps"]["host"],
+        local_release_dir,
+        vps_release_dir,
+        job_id,
+        basis_release,
+    )
+
+
+def _local_artifact_entry(flavor: str, label: str, platform: str) -> dict:
+    name = f"Mclash-{VERSION}-macos-{flavor}.dmg"
+    url = f"/downloads/stable/{VERSION}/{name}"
+    artifact = PROJECT / "dist/macos-release" / name
+    if artifact.exists():
+        size = artifact.stat().st_size
+        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    else:
+        size = 81_500_000
+        digest = "0" * 64
+    return {
+        "url": url,
+        "file": name,
+        "label": label,
+        "platform": platform,
+        "size": size,
+        "sha256": digest,
+    }
+
+
+def metadata(online):
+    if online:
+        raw = subprocess.check_output(
+            [
+                "curl",
+                "-fsS",
+                "--max-time",
+                "30",
+                f"https://{DOMAIN}/downloads/stable/{VERSION}/release.json",
+            ]
+        )
+        data = json.loads(raw)
+        if data["project"] != "mclash" or data["version"] != VERSION:
+            raise ValueError("Published release identity mismatch")
+        return data
+    ledger = Path.home() / ".local/share/appops/ledger/mclash/stable" / f"{VERSION}.json"
+    if ledger.exists():
+        record = json.loads(ledger.read_text())
+        release = Path(record["stagingDir"]) / "release" / "release.json"
+        if record.get("mode") in {"published", "local-only"} and release.exists():
+            data = json.loads(release.read_text())
+            if data.get("project") == "mclash" and data.get("version") == VERSION:
+                data["_previewPublished"] = True
+                return data
+    return {
+        "project": "mclash",
+        "channel": "stable",
+        "version": VERSION,
+        "notes": (ROOT / "release-notes.txt").read_text().strip(),
+        "releasedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "downloads": [
+            _local_artifact_entry("arm64", "下载 Apple Silicon 版", "macOS 13+ · Apple Silicon (M1–M4)"),
+            _local_artifact_entry("x64", "下载 Intel 芯片版", "macOS 13+ · Intel (x86_64)"),
+        ],
+    }
+
+
+def compute_asset_rev() -> str:
+    """Compute a short deterministic content hash across website CSS/JS/media for cache-busting."""
+    digest = hashlib.sha256()
+    for folder in ("assets", "vendor"):
+        base = ROOT / folder
+        for path in sorted(p for p in base.rglob("*") if p.is_file()):
+            digest.update(str(path.relative_to(ROOT)).encode("utf-8"))
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:10]
+
+
+def build(online=False):
+    data = metadata(online)
+    arm_name = f"Mclash-{VERSION}-macos-arm64.dmg"
+    x64_name = f"Mclash-{VERSION}-macos-x64.dmg"
+    win_setup_name = f"Mclash-{VERSION}-windows-x64-setup.exe"
+    win_zip_name = f"Mclash-{VERSION}-windows-x64-portable.zip"
+    arm_artifact = next(item for item in data["downloads"] if item["file"] == arm_name)
+    x64_artifact = next((item for item in data["downloads"] if item["file"] == x64_name), arm_artifact)
+    win_setup_artifact = next((item for item in data["downloads"] if item["file"] == win_setup_name), None)
+    win_zip_artifact = next((item for item in data["downloads"] if item["file"] == win_zip_name), None)
+    published = online or data.pop("_previewPublished", False)
+    release_date = (
+        datetime.datetime.fromisoformat(data["releasedAt"].replace("Z", "+00:00"))
+        .astimezone(ZoneInfo("Asia/Shanghai"))
+        .date()
+        .isoformat()
+    )
+    asset_rev = compute_asset_rev()
+    values = {
+        "download": arm_artifact["url"],
+        "size": f'{arm_artifact["size"] / 1024 / 1024:.1f}',
+        "sha256": arm_artifact["sha256"],
+        "download_x64": x64_artifact["url"],
+        "size_x64": f'{x64_artifact["size"] / 1024 / 1024:.1f}',
+        "sha256_x64": x64_artifact["sha256"],
+        "download_win": win_setup_artifact["url"] if win_setup_artifact else "",
+        "trust": "Developer ID 签名 · Apple 公证已通过" if published else "本地候选预览 · 尚未正式发布",
+        "dateLabel": "发布于" if published else "预览生成于",
+        "version": VERSION.replace("-", "+", 1),
+        "date": release_date,
+        "short_version": VERSION.split("-", 1)[0],
+        "notes": data.get("notes", ""),
+        "checksums": f"/downloads/stable/{VERSION}/SHA256SUMS.txt",
+        "asset_rev": asset_rev,
+    }
+    escaped = {key: html.escape(value, quote=True) for key, value in values.items()}
+    if win_setup_artifact:
+        win_url_esc = html.escape(win_setup_artifact["url"], quote=True)
+        win_size_esc = html.escape(f'{win_setup_artifact["size"] / 1024 / 1024:.1f}', quote=True)
+        win_sha_esc = html.escape(win_setup_artifact["sha256"], quote=True)
+        escaped["win_hero_button"] = (
+            f'<a class="button button-outline download" href="{win_url_esc}" '
+            f'data-download="win-x64" download><i data-lucide="monitor"></i>Windows 版<span>Win 10/11 x64</span></a>'
+        )
+        escaped["win_download_button"] = (
+            f'<a class="button button-dark-outline download" href="{win_url_esc}" '
+            f'data-download="win-x64" download><i data-lucide="monitor"></i>Windows 64 位版<span>Win 10/11 · {win_size_esc} MB</span></a>'
+        )
+        zip_item = ""
+        if win_zip_artifact:
+            zip_sha_esc = html.escape(win_zip_artifact["sha256"], quote=True)
+            zip_url_esc = html.escape(win_zip_artifact["url"], quote=True)
+            zip_item = (
+                f'<div class="checksum-item"><small><a href="{zip_url_esc}" download>Windows 便携版 (ZIP)</a></small>'
+                f'<code class="hash-value-win-zip">{zip_sha_esc}</code>'
+                f'<button class="icon-button copy-hash" data-hash="{zip_sha_esc}" aria-label="复制 Windows 便携版 SHA-256" title="复制 SHA-256"><i data-lucide="copy"></i></button></div>'
+            )
+        escaped["win_checksum_items"] = (
+            f'<div class="checksum-item"><small>Windows 安装版 (x64)</small>'
+            f'<code class="hash-value-win">{win_sha_esc}</code>'
+            f'<button class="icon-button copy-hash" data-hash="{win_sha_esc}" aria-label="复制 Windows 安装版 SHA-256" title="复制 SHA-256"><i data-lucide="copy"></i></button></div>'
+            + zip_item
+        )
+    else:
+        escaped["win_hero_button"] = ""
+        escaped["win_download_button"] = ""
+        escaped["win_checksum_items"] = ""
+    for part in ("header", "footer"):
+        escaped[part] = Template((ROOT / f"{part}.template.html").read_text()).substitute(escaped)
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    OUT.mkdir(parents=True, exist_ok=True)
+    for page in ("index", "guide", "architecture"):
+        rendered = Template((ROOT / f"{page}.template.html").read_text()).substitute(escaped)
+        (OUT / f"{page}.html").write_text(rendered)
+    (OUT / "latest.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    shutil.copy2(PROJECT / "exported-assets/mclash-logo.png", OUT / "logo.png")
+    for directory in ("assets", "vendor"):
+        shutil.copytree(ROOT / directory, OUT / directory)
+    return data
+
+
+def verify():
+    for name in VERIFIED_ROUTES:
+        route = "/" if name == "index.html" else "/" + name
+        public = subprocess.check_output(["curl", "-fsS", "--max-time", "30", f"https://{DOMAIN}{route}"])
+        if public != (OUT / name).read_bytes():
+            raise ValueError(f"Published content mismatch: {route}")
+        print(f"Verified content: {route}")
+    release = metadata(online=True)
+    public_latest = json.loads((OUT / "latest.json").read_text())
+    if release != public_latest:
+        raise ValueError("Website manifest does not match immutable release")
+    checksums = subprocess.check_output(
+        [
+            "curl",
+            "-fsS",
+            "--max-time",
+            "30",
+            f"https://{DOMAIN}/downloads/stable/{VERSION}/SHA256SUMS.txt",
+        ]
+    ).decode()
+    for expected_name in (
+        f"Mclash-{VERSION}-macos-arm64.dmg",
+        f"Mclash-{VERSION}-macos-x64.dmg",
+    ):
+        artifact = next(item for item in release["downloads"] if item["file"] == expected_name)
+        if not any(line.split() == [artifact["sha256"], expected_name] for line in checksums.splitlines()):
+            raise ValueError(f"Published checksum mismatch for {expected_name}")
+        subprocess.run(
+            [
+                "curl",
+                "-fsSI",
+                "--max-time",
+                "30",
+                f"https://{DOMAIN}/downloads/stable/{VERSION}/{expected_name}",
+            ],
+            check=True,
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("version", "preview", "publish", "verify"))
+    args = parser.parse_args()
+    if args.action == "version":
+        print(VERSION)
+    elif args.action == "preview":
+        build()
+        print(OUT)
+    elif args.action == "verify":
+        verify()
+    else:
+        appops = appops_module()
+        install_multiplexed_ssh(appops)
+        config, project = appops.load_config(), appops.load_project("mclash")
+        job = "mclash-web-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+        ensure_vps_immutable_release(appops, config, project, job)
+        build(online=True)
+        previous = appops.switch_site(config, project, OUT, job)
+        try:
+            verify()
+        except Exception:
+            appops.rollback_site(config, project, previous)
+            raise
+        print(f"https://{DOMAIN}/")
+
+
+if __name__ == "__main__":
+    main()
