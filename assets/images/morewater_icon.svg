@@ -1,0 +1,5 @@
+<svg width="72" height="72" viewBox="0 0 72 72" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Mclash logo">
+  <circle cx="36" cy="36" r="22" stroke="#F3F1EA" stroke-width="1.35" opacity="0.88"/>
+  <clipPath id="circleClip"><circle cx="36" cy="36" r="20.5"/></clipPath>
+  <path clip-path="url(#circleClip)" d="M17 36C25 30 32 42 40 36C48 30 54 39 61 34" stroke="#65D7FF" stroke-width="2.1" stroke-linecap="round"/>
+</svg>
