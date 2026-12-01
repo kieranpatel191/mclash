@@ -1,0 +1,873 @@
+import 'dart:io' show Platform;
+import 'dart:ui' as ui;
+
+import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_sidecar_stub.dart';
+import 'package:fl_clash/custom/ai_shield/widgets/ai_quick_guide_drawer.dart';
+import 'package:fl_clash/custom/ai_shield/widgets/ai_telemetry_charts.dart';
+import 'package:fl_clash/custom/morewater_theme.dart';
+import 'package:fl_clash/models/models.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// 「三层防线与选线」子页签：用可视化选线舞台、胶囊分段器与 11 域实时状态灯矩阵，
+/// 彻底取代原先拥挤的垂直下拉框（DropdownButton）列表。
+class AiDefenseChannelsTab extends ConsumerWidget {
+  const AiDefenseChannelsTab({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = MorewaterTheme.of(context);
+    final summary = ref.watch(aiShieldLiveSummaryProvider);
+    final cfg = ref.watch(aiShieldConfigProvider);
+    final runtime = ref.watch(aiShieldRuntimeProvider);
+    final cockpit = ref.watch(aiCockpitComputedProvider);
+    final ctrl = ref.read(aiShieldControllerProvider);
+    final host = runtime.hostSnapshot;
+
+    final channelDomains = cockpit.domains
+        .where((d) => d.layer == 'channel')
+        .toList();
+    final isolationDomains = cockpit.domains
+        .where((d) => d.layer == 'isolation')
+        .toList();
+    final envDomains = cockpit.domains
+        .where((d) => d.layer == 'environment')
+        .toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 1. Visual Fixed Node & Dedicated Port Stage (Zero Dropdowns!)
+        MorewaterPanel(
+          active: summary.enabled,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '固定海外专线与端口选型台',
+                          style: TextStyle(
+                            color: theme.ink,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '锁定单一高净度海外节点与独立本地专口，失效严格触发 REJECT 熔断，绝不退回本地直连。',
+                          style: TextStyle(color: theme.soft, fontSize: 11.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: theme.ink,
+                      side: BorderSide(color: theme.line),
+                    ),
+                    onPressed: ctrl.copyShellProxyEnv,
+                    child: Text(
+                      '复制专口命令 :${cfg.dedicatedPort}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final nodeCard = _buildVisualNodeCard(
+                    context,
+                    ref,
+                    theme,
+                    summary,
+                  );
+                  final portAndFailoverCard = _buildPortAndFailoverSelector(
+                    context,
+                    theme,
+                    cfg,
+                    ctrl,
+                  );
+                  if (constraints.maxWidth < 860) {
+                    return Column(
+                      children: [
+                        nodeCard,
+                        const SizedBox(height: 10),
+                        portAndFailoverCard,
+                      ],
+                    );
+                  }
+                  return IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(flex: 11, child: nodeCard),
+                        const SizedBox(width: 12),
+                        Expanded(flex: 12, child: portAndFailoverCard),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        // 2. Three Data-Driven Defense Layer Cards (11-Domain Live State Machine)
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final l1 = _buildLayer1Card(
+              context: context,
+              theme: theme,
+              layer: cockpit.defenseLayers[0],
+              domains: channelDomains,
+              cfg: cfg,
+              hintsEnabled: runtime.showTechnicalHints,
+              ctrl: ctrl,
+            );
+            final l2 = _buildLayer2Card(
+              theme: theme,
+              layer: cockpit.defenseLayers[1],
+              domains: isolationDomains,
+              host: host,
+              isHostBusy: runtime.isHostBusy,
+              hintsEnabled: runtime.showTechnicalHints,
+              ctrl: ctrl,
+            );
+            final l3 = _buildLayer3Card(
+              theme: theme,
+              layer: cockpit.defenseLayers[2],
+              domains: envDomains,
+              host: host,
+              isHostBusy: runtime.isHostBusy,
+              hintsEnabled: runtime.showTechnicalHints,
+              ctrl: ctrl,
+            );
+            if (constraints.maxWidth < 940) {
+              return Column(
+                children: [
+                  l1,
+                  const SizedBox(height: 12),
+                  l2,
+                  const SizedBox(height: 12),
+                  l3,
+                ],
+              );
+            }
+            return IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: l1),
+                  const SizedBox(width: 12),
+                  Expanded(child: l2),
+                  const SizedBox(width: 12),
+                  Expanded(child: l3),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVisualNodeCard(
+    BuildContext context,
+    WidgetRef ref,
+    MorewaterTheme theme,
+    AiShieldLiveSummary summary,
+  ) {
+    final nodeName = summary.activeExitNode != null &&
+            summary.activeExitNode != 'REJECT'
+        ? summary.activeExitNode!
+        : (summary.pinnedNode ?? '尚未选择节点（点击挑选）');
+    final code = summary.exitCountry?.toUpperCase() ?? 'US';
+    final purity = summary.purity;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => showAiNodePickerSheet(context, ref),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: theme.background.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: theme.glow.withValues(alpha: 0.42)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.glow.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Text(
+                    code,
+                    style: TextStyle(
+                      color: theme.glow,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '当前锁定固定海外节点',
+                        style: TextStyle(color: theme.muted, fontSize: 10.5),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        stripLeadingFlagEmoji(nodeName),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: theme.ink,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.panelActive,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: theme.line),
+                  ),
+                  child: Text(
+                    '更换节点',
+                    style: TextStyle(
+                      color: theme.glow,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _metaChip(
+                  theme,
+                  summary.exitDelay != null && summary.exitDelay! > 0
+                      ? '延迟 ${summary.exitDelay} ms'
+                      : '延迟待测',
+                  theme.aqua,
+                ),
+                const SizedBox(width: 6),
+                _metaChip(
+                  theme,
+                  purity?.score != null
+                      ? '纯净度 ${purity!.tier.label} (${purity.score}分)'
+                      : '纯净度待体检',
+                  purity?.tier.isFailoverQualified == true
+                      ? theme.aqua
+                      : theme.soft,
+                ),
+                const SizedBox(width: 6),
+                _metaChip(
+                  theme,
+                  summary.status == AiShieldChannelStatus.circuitBroken
+                      ? '已熔断拦截'
+                      : '禁 DIRECT 兜底',
+                  summary.status == AiShieldChannelStatus.circuitBroken
+                      ? const Color(0xFFFF7A7A)
+                      : theme.soft,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPortAndFailoverSelector(
+    BuildContext context,
+    MorewaterTheme theme,
+    AiShieldConfig cfg,
+    AiShieldController ctrl,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.background.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: theme.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '本地独立专口端口（点击即切换，支持与外部代理无感并存）',
+                style: TextStyle(color: theme.muted, fontSize: 10.5),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  for (final p in const [27890, 27891, 27892]) ...[
+                    if (p != 27890) const SizedBox(width: 8),
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(9),
+                        onTap: () => ctrl.updateShieldConfig(
+                          (s) => s.copyWith(dedicatedPort: p),
+                          context: context,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          decoration: BoxDecoration(
+                            color: cfg.dedicatedPort == p
+                                ? theme.glow
+                                : theme.panel,
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(
+                              color: cfg.dedicatedPort == p
+                                  ? theme.glow
+                                  : theme.line,
+                            ),
+                          ),
+                          child: Text(
+                            p == 27890 ? ':$p 标准专口' : ':$p 并存专口',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: cfg.dedicatedPort == p
+                                  ? const Color(0xFF041017)
+                                  : theme.soft,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                ui.FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '节点故障时的容灾策略（均严格禁止跨国与禁止 DIRECT）',
+                style: TextStyle(color: theme.muted, fontSize: 10.5),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: _segmentPill(
+                      theme: theme,
+                      active: !cfg.allowSameCountryFailover,
+                      label: '严格单点锁定（断线即熔断）',
+                      onTap: () => ctrl.updateShieldConfig(
+                        (s) => s.copyWith(allowSameCountryFailover: false),
+                        context: context,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _segmentPill(
+                      theme: theme,
+                      active: cfg.allowSameCountryFailover,
+                      label: '同国高洁净备线自动接替',
+                      onTap: () => ctrl.updateShieldConfig(
+                        (s) => s.copyWith(allowSameCountryFailover: true),
+                        context: context,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLayer1Card({
+    required BuildContext context,
+    required MorewaterTheme theme,
+    required AiDefenseLayerSummary layer,
+    required List<AiDomainStateItem> domains,
+    required AiShieldConfig cfg,
+    required bool hintsEnabled,
+    required AiShieldController ctrl,
+  }) {
+    return MorewaterPanel(
+      padding: const EdgeInsets.all(15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _layerHeader(theme, '第一层 · 专属通道锁死', layer),
+              const SizedBox(height: 4),
+              Text(
+                '把 AI 请求装入独立禁 UDP 专线，锁定认证同出口与精确上报阻断。',
+                style: TextStyle(color: theme.muted, fontSize: 11),
+              ),
+              const SizedBox(height: 10),
+              for (final d in domains) ...[
+                _domainLedRow(theme, d, hintsEnabled),
+                const SizedBox(height: 6),
+              ],
+              Divider(height: 16, color: theme.line),
+              _compactSwitchRow(
+                theme: theme,
+                title: '启用独立禁 UDP 专口监听',
+                value: cfg.dedicatedIngressEnabled,
+                onChanged: (v) => ctrl.updateShieldConfig(
+                  (s) => s.copyWith(dedicatedIngressEnabled: v),
+                  context: context,
+                ),
+              ),
+              _compactSwitchRow(
+                theme: theme,
+                title: '浏览器登录域与专口同出口绑定',
+                value: cfg.pinBrowserAuthDomains,
+                onChanged: (v) => ctrl.updateShieldConfig(
+                  (s) => s.copyWith(pinBrowserAuthDomains: v),
+                  context: context,
+                ),
+              ),
+              _compactSwitchRow(
+                theme: theme,
+                title: '精确静默拦截客户端遥测域名',
+                value: cfg.blockAgentTelemetryDomains,
+                onChanged: (v) => ctrl.updateShieldConfig(
+                  (s) => s.copyWith(blockAgentTelemetryDomains: v),
+                  context: context,
+                ),
+              ),
+              _compactSwitchRow(
+                theme: theme,
+                title: '切换节点后自动复核纯净度',
+                value: cfg.autoVerifyPurityOnSwitch,
+                onChanged: (v) => ctrl.updateShieldConfig(
+                  (s) => s.copyWith(autoVerifyPurityOnSwitch: v),
+                  context: context,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLayer2Card({
+    required MorewaterTheme theme,
+    required AiDefenseLayerSummary layer,
+    required List<AiDomainStateItem> domains,
+    required AiHostProtectionSnapshot? host,
+    required bool isHostBusy,
+    required bool hintsEnabled,
+    required AiShieldController ctrl,
+  }) {
+    final sandboxOn = host?.sandboxEnabled ?? true;
+    final allowLocal = host?.sandboxAllowLocalhostDev ?? true;
+    final takeoverOn = host?.desktopTakeoverActive ?? false;
+
+    return MorewaterPanel(
+      padding: const EdgeInsets.all(15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _layerHeader(theme, '第二层 · 应用防越狱隔离', layer),
+              const SizedBox(height: 4),
+              Text(
+                '命令行套上 Seatbelt 内核围栏，桌面端启用程序坞单图标无感守护。',
+                style: TextStyle(color: theme.muted, fontSize: 11),
+              ),
+              const SizedBox(height: 10),
+              for (final d in domains) ...[
+                _domainLedRow(theme, d, hintsEnabled),
+                const SizedBox(height: 6),
+              ],
+              if (Platform.isMacOS) ...[
+                Divider(height: 16, color: theme.line),
+                _compactSwitchRow(
+                  theme: theme,
+                  title: '启用命令行 Seatbelt 内核沙盒',
+                  value: sandboxOn,
+                  onChanged: isHostBusy
+                      ? null
+                      : (v) => ctrl.syncHostSandbox(enable: v),
+                ),
+                _compactSwitchRow(
+                  theme: theme,
+                  title: '沙盒放行本机 localhost 开发调试',
+                  value: allowLocal,
+                  onChanged: isHostBusy
+                      ? null
+                      : (v) => ctrl.syncHostSandbox(allowLocalhostDev: v),
+                ),
+                _compactSwitchRow(
+                  theme: theme,
+                  title: '程序坞单图标无感启动守护',
+                  value: takeoverOn,
+                  onChanged: isHostBusy ? null : ctrl.toggleDesktopTakeover,
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: theme.glow,
+                    foregroundColor: const Color(0xFF041017),
+                    padding: const EdgeInsets.symmetric(vertical: 9),
+                  ),
+                  onPressed: (!Platform.isMacOS || isHostBusy)
+                      ? null
+                      : () => ctrl.syncHostSandbox(),
+                  child: Text(
+                    isHostBusy ? '正在同步…' : '同步命令行沙盒与包装器',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLayer3Card({
+    required MorewaterTheme theme,
+    required AiDefenseLayerSummary layer,
+    required List<AiDomainStateItem> domains,
+    required AiHostProtectionSnapshot? host,
+    required bool isHostBusy,
+    required bool hintsEnabled,
+    required AiShieldController ctrl,
+  }) {
+    final ipv6List = host?.hardwareIpv6 ?? const <AiHardwareIpv6Entry>[];
+    final hasIpv6On = (host?.ipv6EnabledCount ?? 0) > 0;
+
+    return MorewaterPanel(
+      padding: const EdgeInsets.all(15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _layerHeader(theme, '第三层 · 硬件与环境纯净', layer),
+              const SizedBox(height: 4),
+              Text(
+                '逐网卡实测 IPv6 旁路、只读核验系统时区与定位开关，零真实地区暴露。',
+                style: TextStyle(color: theme.muted, fontSize: 11),
+              ),
+              const SizedBox(height: 10),
+              for (final d in domains) ...[
+                _domainLedRow(theme, d, hintsEnabled),
+                const SizedBox(height: 6),
+              ],
+              if (ipv6List.isNotEmpty) ...[
+                Divider(height: 16, color: theme.line),
+                Text(
+                  '物理网卡双栈实测明细',
+                  style: TextStyle(
+                    color: theme.muted,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (final nic in ipv6List) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Row(
+                      children: [
+                        Text(
+                          '${nic.name} (${nic.device})',
+                          style: TextStyle(color: theme.soft, fontSize: 11),
+                        ),
+                        const Spacer(),
+                        Text(
+                          nic.enabled ? '公网 IPv6 开启' : '无公网 IPv6',
+                          style: TextStyle(
+                            color: nic.enabled ? theme.sand : theme.aqua,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.ink,
+                    side: BorderSide(color: theme.line),
+                    padding: const EdgeInsets.symmetric(vertical: 9),
+                  ),
+                  onPressed: (!Platform.isMacOS || isHostBusy || !hasIpv6On)
+                      ? null
+                      : ctrl.disableHostIpv6,
+                  child: const Text(
+                    '一键关闭 IPv6',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.ink,
+                    side: BorderSide(color: theme.line),
+                    padding: const EdgeInsets.symmetric(vertical: 9),
+                  ),
+                  onPressed: Platform.isMacOS
+                      ? ctrl.openMacosNetworkSettings
+                      : null,
+                  child: const Text(
+                    '系统网络设置',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _layerHeader(
+    MorewaterTheme theme,
+    String title,
+    AiDefenseLayerSummary layer,
+  ) {
+    final c = layer.severity == 'bad'
+        ? const Color(0xFFFF7A7A)
+        : (layer.severity == 'warn' ? theme.sand : theme.aqua);
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+              color: theme.ink,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+          decoration: BoxDecoration(
+            color: c.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            '${layer.passed}/${layer.total} 达标',
+            style: TextStyle(
+              color: c,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [ui.FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _domainLedRow(
+    MorewaterTheme theme,
+    AiDomainStateItem d,
+    bool hintsEnabled,
+  ) {
+    final c = d.severity == 'bad'
+        ? const Color(0xFFFF7A7A)
+        : (d.severity == 'warn'
+              ? theme.sand
+              : (d.severity == 'ok' ? theme.aqua : theme.soft));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: theme.background.withValues(alpha: 0.48),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: theme.line),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 6.5,
+            height: 6.5,
+            decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: AiPlainTermLabel(
+              text: d.title,
+              technicalHint: '${d.summary}（${d.technicalHint}）',
+              hintsEnabled: hintsEnabled,
+              style: TextStyle(
+                color: theme.ink,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            d.phaseLabel,
+            style: TextStyle(
+              color: c,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _compactSwitchRow({
+    required MorewaterTheme theme,
+    required String title,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(color: theme.soft, fontSize: 11.5),
+            ),
+          ),
+          Transform.scale(
+            scale: 0.82,
+            child: Switch.adaptive(
+              value: value,
+              activeThumbColor: theme.glow,
+              onChanged: onChanged,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _segmentPill({
+    required MorewaterTheme theme,
+    required bool active,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(9),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
+        decoration: BoxDecoration(
+          color: active ? theme.panelActive : theme.panel,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: active ? theme.glow : theme.line,
+          ),
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: active ? theme.glow : theme.soft,
+            fontSize: 11,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _metaChip(MorewaterTheme theme, String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          fontFeatures: const [ui.FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}

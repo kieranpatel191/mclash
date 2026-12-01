@@ -1,0 +1,939 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+mclash-ctl —— 给 AI agent(Codex/OpenClaw/Hermes/Claude 等)用的 mclash 统一控制入口。
+
+为什么需要它(这一路的血泪教训):
+  mclash 正式版(bundle id `com.follow.mclash`)在 skyMini 上以 root 运行(TUN setuid),
+  普通 pkill 杀不掉;订阅在 sqlite,推荐在 plist 的 JSON 字符串里;改任何持久化数据前
+  必须"彻底退出 app → 备份 → 改 → 重启 → 验证",否则 app 退出会用内存旧值覆盖写入。
+  agent 直连 sqlite/plist 极易出错。本 CLI 把所有"正确且安全"的操作方法封装成清晰子命令。
+
+铁律(已内建为代码防护):
+  - 杀进程用 `sudo -n pkill -x mclash`(root 进程,普通 pkill 杀不掉)。
+  - bundle id 认准 `com.follow.mclash`(不是 .debug)。
+  - 写持久化数据:_quit_app_fully() 退到进程=0 → _backup() → 改 → _restart_app() → 验证。
+  - SharedPreferences(plist)只在 app 启动时读一次:改 plist 后必须重启 app 才生效。
+
+用法:tools/mclash-ctl <command> [args] [--json]
+  顶部可配 SKY_HOST(默认 skymini)。所有命令支持 --json(给 agent 解析)。
+  跑 `mclash-ctl help` 看完整命令清单。
+
+退出码:0 成功;非 0 失败(写入类失败会提示备份路径用于回滚)。
+"""
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+# ──────────────────────────────────────────────────────────────────────────
+# 配置(可被环境变量覆盖)
+# ──────────────────────────────────────────────────────────────────────────
+SKY_HOST = os.environ.get("SKY_HOST", "skymini")
+BUNDLE_ID = "com.follow.mclash"
+PROXY_PORT = int(os.environ.get("MCLASH_PROXY_PORT", "7890"))  # mixed-port,用于"经代理测外网"
+
+# 远端路径(用 $HOME 在远端展开,避免硬编码用户名)
+APPSUP = '"$HOME/Library/Application Support/com.follow.mclash"'
+DB_PATH = APPSUP + "/database.sqlite"
+CONFIG_YAML = APPSUP + "/config.yaml"
+PROFILES_DIR = APPSUP + "/profiles"
+PLIST_PATH = '"$HOME/Library/Preferences/com.follow.mclash.plist"'
+
+# app 可执行文件:进程实际路径是 .../Applications/Mclash.app(大写 M);
+# macOS 文件系统大小写不敏感,统一用此路径启动。
+APP_BIN = '"$HOME/Applications/Mclash.app/Contents/MacOS/mclash"'
+
+GOOGLE204 = "https://www.google.com/generate_204"
+IPIFY = "https://api.ipify.org"
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# 基础:SSH 执行 + 错误
+# ──────────────────────────────────────────────────────────────────────────
+class CtlError(Exception):
+    """带退出码的受控错误。"""
+
+    def __init__(self, msg, code=1, backup=None):
+        super().__init__(msg)
+        self.code = code
+        self.backup = backup  # 失败时若已有备份,提示回滚路径
+
+
+def ssh(remote_cmd, timeout=40, check=True):
+    """在 SKY_HOST 上跑一段 bash(remote_cmd 是完整 bash 脚本文本)。返回 (rc, stdout, stderr)。
+
+    实现要点(踩过的坑):远端默认登录 shell 是 zsh,若用 `ssh host bash -lc '<str>'`,
+    `<str>` 会被远端 zsh 先解析一次,导致裸 `$HOME` 被那层(非登录态、HOME 未设)展开成空。
+    故改为把脚本从 stdin 喂给远端 `bash -l -s`:脚本只被这一层登录态 bash 解析,$HOME 正确。
+    """
+    proc = subprocess.run(
+        ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", SKY_HOST, "bash", "-l", "-s"],
+        input=remote_cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    if check and proc.returncode != 0:
+        raise CtlError(
+            "远端命令失败 (rc=%d):\n%s\n%s" % (proc.returncode, proc.stdout.strip(), proc.stderr.strip()),
+            code=proc.returncode or 1,
+        )
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def ssh_out(remote_cmd, timeout=40):
+    """只取 stdout(strip),失败抛错。"""
+    _, out, _ = ssh(remote_cmd, timeout=timeout, check=True)
+    return out.strip()
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# 远端小工具(都在一次 ssh 内完成,减少往返)
+# ──────────────────────────────────────────────────────────────────────────
+def _pid():
+    """mclash 主进程 pid(0=未运行)。"""
+    rc, out, _ = ssh("pgrep -x mclash || true", check=False)
+    out = out.strip()
+    return int(out.splitlines()[0]) if out else 0
+
+
+def _read_plist_config():
+    """读 plist 的 flutter.config(它是一个 JSON 字符串),返回 dict。"""
+    py = (
+        "import sys,json\n"
+        "d=json.load(sys.stdin)\n"
+        "cfg=d.get('flutter.config')\n"
+        "cfg=json.loads(cfg) if isinstance(cfg,str) else (cfg or {})\n"
+        "sys.stdout.write(json.dumps(cfg))\n"
+    )
+    cmd = "plutil -convert json -o - %s | python3 -c %s" % (PLIST_PATH, shlex.quote(py))
+    out = ssh_out(cmd)
+    try:
+        return json.loads(out)
+    except Exception as e:
+        raise CtlError("plist flutter.config 解析失败: %s" % e)
+
+
+def _patch_clash(cfg):
+    """从 flutter.config 取 patchClashConfig(可能是 dict 或 JSON str)。"""
+    pcc = cfg.get("patchClashConfig")
+    if isinstance(pcc, str):
+        try:
+            pcc = json.loads(pcc)
+        except Exception:
+            pcc = {}
+    return pcc if isinstance(pcc, dict) else {}
+
+
+def _beginner_props(cfg):
+    bhp = cfg.get("beginnerHomeProps")
+    if isinstance(bhp, str):
+        try:
+            bhp = json.loads(bhp)
+        except Exception:
+            bhp = {}
+    return bhp if isinstance(bhp, dict) else {}
+
+
+def _sqlite_json(sql):
+    """跑 sqlite3 取一行 JSON 数组(用 json_group_array)。返回 Python 对象。"""
+    cmd = 'sqlite3 %s %s' % (DB_PATH, shlex.quote(sql))
+    out = ssh_out(cmd)
+    if not out:
+        return []
+    return json.loads(out)
+
+
+def _profiles():
+    """订阅列表:[{id,label,url}],并附 yaml 节点数。"""
+    sql = (
+        "SELECT json_group_array(json_object('id',CAST(id AS TEXT),'label',label,"
+        "'url',url,'selected_map',selected_map)) "
+        "FROM profiles ORDER BY \"order\";"
+    )
+    rows = _sqlite_json(sql)
+    if not rows:
+        return []
+    # 统计每个 yaml 的 proxies 节点数(粗略:数 'proxies:' 段下 '- name:' 行)
+    ids = [r["id"] for r in rows]
+    counts = _profile_node_counts(ids)
+    for r in rows:
+        r["nodes"] = counts.get(r["id"], None)
+    return rows
+
+
+def _profile_node_counts(ids):
+    """对每个 profile yaml 数 proxies 节点数。返回 {id:count}。"""
+    if not ids:
+        return {}
+    # 用 yq 风险高(未必装),这里用 awk 在 proxies: 区块内数 '- name:' 行,够用且零依赖。
+    parts = []
+    for pid in ids:
+        f = '%s/%s.yaml' % (PROFILES_DIR, pid)
+        # awk:进入 proxies: 顶层块后,数该块内每个 YAML 列表项(以 '- ' 开头的行 = 一个 proxy)。
+        # 对两种写法都鲁棒:内联紧凑 dict(- {"name":...})和多行块(- name: ...\n type: ...)。
+        # 遇到下一个顶层 key(行首非空白)即退出 proxies 块。
+        awk = (
+            "awk '"
+            "/^proxies:[[:space:]]*$/{p=1;next} "
+            "p&&/^[^[:space:]#]/{p=0} "
+            "p&&/^[[:space:]]+-[[:space:]]/{c++} "
+            "END{print c+0}'"
+        )
+        parts.append('echo "%s|$(%s %s 2>/dev/null)"' % (pid, awk, f))
+    out = ssh_out(" ; ".join(parts))
+    res = {}
+    for line in out.splitlines():
+        if "|" in line:
+            k, v = line.split("|", 1)
+            try:
+                res[k] = int(v.strip())
+            except ValueError:
+                res[k] = None
+    return res
+
+
+def _external_net():
+    """经 mclash 代理端口测外网:返回 (http_code, exit_ip)。"""
+    cmd = (
+        'CODE=$(curl -s -o /dev/null -w "%%{http_code}" --max-time 10 -x http://127.0.0.1:%d %s 2>/dev/null || echo 000); '
+        'IP=$(curl -s --max-time 10 -x http://127.0.0.1:%d %s 2>/dev/null || true); '
+        'echo "$CODE|$IP"'
+    ) % (PROXY_PORT, GOOGLE204, PROXY_PORT, IPIFY)
+    out = ssh_out(cmd)
+    code, _, ip = out.partition("|")
+    return code.strip(), ip.strip()
+
+
+def _setuid_core_root():
+    """FlClashCore 是否 setuid root。返回 (ok, detail)。"""
+    # 从运行中的 FlClashCore 进程定位其可执行路径,再 ls -la 检查 setuid 位 + owner。
+    cmd = (
+        'CORE=$(ps -axo command | grep -m1 "FlClashCore" | grep -v grep | awk "{print \\$1}"); '
+        '[ -z "$CORE" ] && CORE="$HOME/Applications/Mclash.app/Contents/MacOS/FlClashCore"; '
+        'ls -la "$CORE" 2>/dev/null || echo MISSING'
+    )
+    out = ssh_out(cmd)
+    if "MISSING" in out or not out:
+        return False, "FlClashCore 未找到"
+    # 形如:-rwsr-sr-x  1 root  admin  ...
+    fields = out.split()
+    perm = fields[0] if fields else ""
+    owner = fields[2] if len(fields) > 2 else ""
+    ok = ("s" in perm[:4]) and (owner == "root")  # setuid 位 + root 属主
+    return ok, out.strip()
+
+
+def _current_node():
+    """当前 profile 的主出口节点(selected_map 的主组映射)。返回 (profile_label, node)。"""
+    cfg = _read_plist_config()
+    cur = str(cfg.get("currentProfileId", "") or "")
+    if not cur:
+        return None, None
+    rows = _sqlite_json(
+        "SELECT json_group_array(json_object('label',label,'selected_map',selected_map)) "
+        "FROM profiles WHERE id=%s;" % shlex.quote(cur)
+    )
+    if not rows:
+        return None, None
+    r = rows[0]
+    label = r.get("label")
+    node = None
+    sm = r.get("selected_map")
+    if sm:
+        try:
+            m = json.loads(sm)
+            # 主出口:优先和 profile 同名的组,否则 GLOBAL,否则第一个非"自动选择"
+            if label in m:
+                node = m[label]
+            elif "GLOBAL" in m:
+                node = m["GLOBAL"]
+            elif m:
+                node = next(iter(m.values()))
+        except Exception:
+            pass
+    return label, node
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# 安全流程(写入类内建):退出 app → 备份 → (调用方改) → 重启 → 验证
+# ──────────────────────────────────────────────────────────────────────────
+def _quit_app_fully(timeout=20):
+    """彻底退出 app 到进程=0。先温和 quit,再 sudo -n pkill(root 进程必须 sudo)。"""
+    if _pid() == 0:
+        return
+    # 1) 温和:osascript quit
+    ssh('osascript -e \'tell application "mclash" to quit\' >/dev/null 2>&1 || true', check=False)
+    time.sleep(1.5)
+    # 2) 强制:root 进程必须 sudo -n pkill(普通 pkill 杀不掉)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if _pid() == 0:
+            return
+        ssh("sudo -n pkill -x mclash >/dev/null 2>&1 || true", check=False)
+        ssh("sudo -n pkill -x FlClashCore >/dev/null 2>&1 || true", check=False)
+        time.sleep(1.5)
+    if _pid() != 0:
+        raise CtlError("无法彻底退出 mclash(进程仍在),已中止写入以保护数据。", code=2)
+
+
+def _restart_app(wait=12):
+    """重启 app(用 open 走正常生命周期,让 root setuid 链路正确建立),等进程起来。
+
+    ⚠️ 已实证的固有限制(release 版 + 无头/SSH 上下文):
+      app 重启后,代理(mixed-port 7890)默认不会自动重连——它需要在 mclash GUI 里点
+      "连接/启动"开关才会监听 7890。而 SSH 上下文下无法程序化触发该 GUI 动作:
+        - release 版无 Dart VM Service、无 external-controller(用 unix socket,非 TCP)。
+        - osascript GUI scripting 在 SSH 会话被 TCC 拒绝(-1719 不允许辅助访问)。
+        - screencapture/像素点击在 SSH 会话不可用(could not create image from display)。
+        - autoRun=true / launchctl asuser 均无法让无头会话自动起代理(已逐一验证)。
+      因此任何会"重启 app"的写入命令完成后,调用方应预期"代理已断开,需 GUI 重连",
+      见 _proxy_reconnect_hint()。数据写入本身是安全且已验证的;断的只是代理连接态。
+    """
+    # 用 open 启动 .app,而非直接跑可执行文件:确保 LaunchServices 正确处理 setuid helper。
+    ssh('open -a "$HOME/Applications/Mclash.app" >/dev/null 2>&1 || open -b %s >/dev/null 2>&1 || true'
+        % shlex.quote(BUNDLE_ID), check=False)
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        if _pid() != 0:
+            time.sleep(2)  # 给 app 读 plist + 起 core 一点时间
+            return
+        time.sleep(1)
+    raise CtlError("重启后 mclash 未起来,请人工检查。", code=3)
+
+
+def _proxy_reconnect_hint():
+    """检测重启后代理是否需要 GUI 重连,返回提示串(代理已通则返回 None)。"""
+    code, _ = _external_net()
+    if code == "204":
+        return None
+    return ("⚠️ 代理当前未连接(7890 经代理 http=%s)。release 版在 SSH/无头上下文下无法"
+            "程序化触发连接,请在 skyMini 的 mclash GUI 里点'连接/启动'开关恢复代理。"
+            "(数据写入已成功,仅代理连接态被本次重启打断)" % code)
+
+
+def _backup(label="manual"):
+    """全量备份数据到 skyMini ~/mclash_backup_<ts>/。返回远端备份目录路径。只复制不改。"""
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    bdir = "$HOME/mclash_backup_%s_%s" % (ts, label)
+    cmd = (
+        'set -e; B=%s; mkdir -p "$B"; '
+        'cp -p %s "$B"/database.sqlite 2>/dev/null || true; '
+        'cp -p %s "$B"/config.yaml 2>/dev/null || true; '
+        'cp -p %s "$B"/com.follow.mclash.plist 2>/dev/null || true; '
+        'cp -pR %s "$B"/profiles 2>/dev/null || true; '
+        'echo "$B"'
+    ) % (bdir, DB_PATH, CONFIG_YAML, PLIST_PATH, PROFILES_DIR)
+    return ssh_out(cmd)
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# 输出辅助:--json vs 人类可读
+# ──────────────────────────────────────────────────────────────────────────
+def emit(data, human_fn, as_json):
+    if as_json:
+        sys.stdout.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    else:
+        human_fn(data)
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# 只读命令
+# ──────────────────────────────────────────────────────────────────────────
+def cmd_status(as_json):
+    pid = _pid()
+    running = pid != 0
+    cfg = _read_plist_config() if running or True else {}
+    pcc = _patch_clash(cfg)
+    net = cfg.get("networkProps", {}) if isinstance(cfg.get("networkProps"), dict) else {}
+    mode = pcc.get("mode")
+    sysproxy = net.get("systemProxy")
+    tun = (pcc.get("tun") or {}).get("enable")
+    label, node = _current_node()
+    code, ip = _external_net()
+    data = {
+        "running": running,
+        "pid": pid,
+        "bundle_id": BUNDLE_ID,
+        "mode": mode,
+        "system_proxy": sysproxy,
+        "tun_enabled": tun,
+        "current_profile": label,
+        "current_node": node,
+        "external_http_code": code,
+        "exit_ip": ip,
+        "external_ok": code == "204",
+    }
+
+    def human(d):
+        print("mclash status (%s)" % SKY_HOST)
+        print("  进程        : %s%s" % ("运行中" if d["running"] else "未运行",
+                                        " (pid=%d)" % d["pid"] if d["pid"] else ""))
+        print("  bundle id   : %s" % d["bundle_id"])
+        print("  模式        : %s" % d["mode"])
+        print("  系统代理    : %s" % d["system_proxy"])
+        print("  TUN         : %s" % d["tun_enabled"])
+        print("  当前订阅    : %s" % d["current_profile"])
+        print("  当前节点    : %s" % d["current_node"])
+        print("  外网(经代理): http=%s ip=%s %s" % (d["external_http_code"], d["exit_ip"],
+                                                    "OK" if d["external_ok"] else "FAIL"))
+
+    emit(data, human, as_json)
+    return 0
+
+
+def cmd_health(as_json):
+    pid = _pid()
+    setuid_ok, setuid_detail = _setuid_core_root()
+    subs = _profiles()
+    cfg = _read_plist_config()
+    recs = _beginner_props(cfg).get("recommendations", [])
+    code, ip = _external_net()
+    pcc = _patch_clash(cfg)
+    tun = (pcc.get("tun") or {}).get("enable")
+    checks = {
+        "process_running": pid != 0,
+        "core_setuid_root": setuid_ok,
+        "subs_count": len(subs),
+        "recommends_count": len(recs) if isinstance(recs, list) else 0,
+        "external_http_code": code,
+        "external_ok": code == "204",
+        "tun_enabled": tun,
+    }
+    data = {
+        "healthy": checks["process_running"] and checks["core_setuid_root"] and checks["external_ok"],
+        "checks": checks,
+        "details": {"exit_ip": ip, "setuid_detail": setuid_detail},
+    }
+
+    def human(d):
+        c = d["checks"]
+        ok = lambda b: "OK  " if b else "FAIL"
+        print("mclash health (%s)  => %s" % (SKY_HOST, "HEALTHY" if d["healthy"] else "DEGRADED"))
+        print("  [%s] 进程运行           pid in?     %s" % (ok(c["process_running"]), c["process_running"]))
+        print("  [%s] FlClashCore setuid  root?       %s" % (ok(c["core_setuid_root"]), c["core_setuid_root"]))
+        print("  [ -- ] 订阅数                          %s" % c["subs_count"])
+        print("  [ -- ] 推荐数                          %s" % c["recommends_count"])
+        print("  [%s] 外网(经代理)        http=%s ip=%s" % (ok(c["external_ok"]), c["external_http_code"], d["details"]["exit_ip"]))
+        print("  [ -- ] TUN                             %s" % c["tun_enabled"])
+
+    emit(data, human, as_json)
+    return 0 if data["healthy"] else 0  # health 永远 0 退出,健康度看 healthy 字段
+
+
+def cmd_subs_list(as_json):
+    subs = _profiles()
+    data = {"count": len(subs), "subscriptions": [
+        {"id": s["id"], "label": s["label"], "url": s["url"], "nodes": s.get("nodes")} for s in subs
+    ]}
+
+    def human(d):
+        print("订阅 (%d):" % d["count"])
+        for s in d["subscriptions"]:
+            print("  %-20s  nodes=%-4s  id=%s" % (s["label"], s["nodes"], s["id"]))
+            print("      %s" % s["url"])
+
+    emit(data, human, as_json)
+    return 0
+
+
+def cmd_recommends_list(as_json):
+    cfg = _read_plist_config()
+    recs = _beginner_props(cfg).get("recommendations", []) or []
+    data = {"count": len(recs), "recommendations": recs}
+
+    def human(d):
+        print("推荐 (%d):" % d["count"])
+        for r in d["recommendations"]:
+            print("  %-22s  %s" % (r.get("name", ""), r.get("url", "")))
+            if r.get("remark"):
+                print("      备注: %s" % r["remark"])
+
+    emit(data, human, as_json)
+    return 0
+
+
+def cmd_config_show(as_json):
+    cfg = _read_plist_config()
+    pcc = _patch_clash(cfg)
+    net = cfg.get("networkProps", {}) if isinstance(cfg.get("networkProps"), dict) else {}
+    label, node = _current_node()
+    # 已开场景分流 lane:profile_rule_mapping 中按 scene 分组计数
+    rows = _sqlite_json(
+        "SELECT json_group_array(json_object('scene',scene,'n',c)) FROM "
+        "(SELECT scene, count(*) c FROM profile_rule_mapping GROUP BY scene);"
+    )
+    lanes = {r["scene"]: r["n"] for r in rows} if rows else {}
+    data = {
+        "mode": pcc.get("mode"),
+        "system_proxy": net.get("systemProxy"),
+        "tun_enabled": (pcc.get("tun") or {}).get("enable"),
+        "current_profile": label,
+        "current_node": node,
+        "scene_lanes": lanes,
+        "mixed_port": pcc.get("mixed-port"),
+    }
+
+    def human(d):
+        print("生效配置摘要:")
+        print("  模式       : %s" % d["mode"])
+        print("  系统代理   : %s" % d["system_proxy"])
+        print("  TUN        : %s" % d["tun_enabled"])
+        print("  mixed-port : %s" % d["mixed_port"])
+        print("  当前出口   : %s -> %s" % (d["current_profile"], d["current_node"]))
+        print("  场景分流   : %s" % (d["scene_lanes"] or "无"))
+
+    emit(data, human, as_json)
+    return 0
+
+
+def cmd_config_raw(as_json):
+    raw = ssh_out("cat %s" % CONFIG_YAML, timeout=30)
+    if as_json:
+        sys.stdout.write(json.dumps({"path": "config.yaml", "content": raw}, ensure_ascii=False) + "\n")
+    else:
+        sys.stdout.write(raw + "\n")
+    return 0
+
+
+def cmd_logs(n, as_json):
+    # release 版无 app 日志文件常驻;openLogs=false。这里取:进程信息 + 系统日志中 mclash 关键行。
+    cmd = (
+        'echo "=== 进程 ==="; ps -axo pid,ppid,user,command | grep -iE "[m]clash" | head -10; '
+        'echo "=== 最近系统日志(mclash) ==="; '
+        'log show --last 10m --predicate \'process == "mclash"\' --style compact 2>/dev/null | tail -%d || echo "(无 log show 结果)"'
+    ) % int(n)
+    out = ssh_out(cmd, timeout=40)
+    if as_json:
+        sys.stdout.write(json.dumps({"lines": out.splitlines(), "note": "release 版无常驻 app 日志文件,取进程+系统日志"}, ensure_ascii=False) + "\n")
+    else:
+        print(out)
+        print("\n(注:release 版无常驻 app 日志文件;前台 stderr 抓取见 `diagnose`)")
+    return 0
+
+
+def cmd_diagnose(as_json):
+    issues = []
+    pid = _pid()
+    if pid == 0:
+        issues.append("进程未运行")
+    setuid_ok, setuid_detail = _setuid_core_root()
+    if not setuid_ok:
+        issues.append("FlClashCore 非 setuid root(TUN 将失效)")
+    code, ip = _external_net()
+    if code != "204":
+        issues.append("外网经代理不通 (http=%s)" % code)
+
+    # 订阅 DB 完整性
+    rc, integ, _ = ssh("sqlite3 %s 'PRAGMA integrity_check;'" % DB_PATH, check=False)
+    integ = integ.strip()
+    if integ != "ok":
+        issues.append("DB 完整性异常: %s" % integ)
+
+    # plist 可解析
+    plist_ok = True
+    try:
+        cfg = _read_plist_config()
+    except CtlError:
+        plist_ok = False
+        cfg = {}
+        issues.append("plist 无法解析")
+
+    # 数据一致性:DB profiles 数 vs yaml 文件数
+    db_cnt = int(ssh_out("sqlite3 %s 'SELECT count(*) FROM profiles;'" % DB_PATH) or "0")
+    yaml_cnt = int(ssh_out('ls %s/*.yaml 2>/dev/null | wc -l | tr -d " "' % PROFILES_DIR) or "0")
+    if db_cnt != yaml_cnt:
+        issues.append("数据不一致: DB profiles=%d vs yaml=%d" % (db_cnt, yaml_cnt))
+
+    # 反序列化/布局异常:仅 debug 版能前台抓 stderr;release 版做不到,只读系统日志里关键词。
+    rc, excs, _ = ssh(
+        "log show --last 30m --predicate 'process == \"mclash\"' 2>/dev/null "
+        "| grep -cE 'Unhandled Exception|is not a subtype|RenderFlex|overflowed' || echo 0",
+        check=False,
+    )
+    exc_count = int((excs.strip().splitlines() or ["0"])[-1] or "0")
+    if exc_count > 0:
+        issues.append("系统日志中检测到 %d 处异常关键词(反序列化/布局)" % exc_count)
+
+    data = {
+        "ok": len(issues) == 0,
+        "issues": issues,
+        "facts": {
+            "pid": pid,
+            "core_setuid_root": setuid_ok,
+            "external_http_code": code,
+            "exit_ip": ip,
+            "db_integrity": integ,
+            "plist_parsable": plist_ok,
+            "db_profiles": db_cnt,
+            "yaml_files": yaml_cnt,
+            "exception_keyword_count": exc_count,
+        },
+    }
+
+    def human(d):
+        print("mclash diagnose (%s) => %s" % (SKY_HOST, "OK" if d["ok"] else "发现 %d 个问题" % len(d["issues"])))
+        f = d["facts"]
+        print("  进程 pid                : %s" % f["pid"])
+        print("  FlClashCore setuid root : %s" % f["core_setuid_root"])
+        print("  外网经代理              : http=%s ip=%s" % (f["external_http_code"], f["exit_ip"]))
+        print("  DB 完整性               : %s" % f["db_integrity"])
+        print("  plist 可解析            : %s" % f["plist_parsable"])
+        print("  数据一致性              : DB=%d yaml=%d %s" % (f["db_profiles"], f["yaml_files"],
+              "一致" if f["db_profiles"] == f["yaml_files"] else "不一致!"))
+        print("  异常关键词计数(30m)    : %s" % f["exception_keyword_count"])
+        if d["issues"]:
+            print("  问题:")
+            for it in d["issues"]:
+                print("    - %s" % it)
+
+    emit(data, human, as_json)
+    return 0
+
+
+def cmd_data_dump(as_json):
+    subs = _profiles()
+    cfg = _read_plist_config()
+    bhp = _beginner_props(cfg)
+    pcc = _patch_clash(cfg)
+    net = cfg.get("networkProps", {}) if isinstance(cfg.get("networkProps"), dict) else {}
+    label, node = _current_node()
+    data = {
+        "subscriptions": [{"id": s["id"], "label": s["label"], "url": s["url"], "nodes": s.get("nodes")} for s in subs],
+        "recommendations": bhp.get("recommendations", []),
+        "settings": {
+            "mode": pcc.get("mode"),
+            "system_proxy": net.get("systemProxy"),
+            "tun_enabled": (pcc.get("tun") or {}).get("enable"),
+            "current_profile_id": str(cfg.get("currentProfileId", "") or ""),
+            "current_profile": label,
+            "current_node": node,
+            "mixed_port": pcc.get("mixed-port"),
+        },
+    }
+    # data dump 默认就是结构化导出,--json/非 json 都输出 JSON(更有用)
+    sys.stdout.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    return 0
+
+
+def cmd_backup(as_json):
+    bdir = _backup("fullbackup")
+    # 报告备份内容清单
+    listing = ssh_out('ls -la %s 2>/dev/null' % shlex.quote(bdir))
+    data = {"backup_dir": bdir, "listing": listing.splitlines()}
+
+    def human(d):
+        print("备份完成: %s" % d["backup_dir"])
+        for ln in d["listing"]:
+            print("  %s" % ln)
+
+    emit(data, human, as_json)
+    return 0
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# 写入命令(内建安全流程)
+# ──────────────────────────────────────────────────────────────────────────
+def _write_plist_config(new_cfg, backup_dir):
+    """把 new_cfg(dict)写回 plist 的 flutter.config(作为 JSON 字符串)。前提:app 已退出。"""
+    # 远端:读旧 plist json -> 替换 flutter.config(JSON str)-> 写回 binary plist。
+    payload = json.dumps(new_cfg, ensure_ascii=False)
+    py = (
+        "import sys,json,subprocess,plistlib\n"
+        "cfg=json.load(open('/tmp/_mclash_newcfg.json','rb'))\n"
+        "p=%s\n"
+        "with open(p,'rb') as f: pl=plistlib.load(f)\n"
+        "pl['flutter.config']=json.dumps(cfg,ensure_ascii=False)\n"
+        "with open(p,'wb') as f: plistlib.dump(pl,f)\n"
+        "print('PLIST_WRITTEN')\n"
+    ) % _py_plist_path_literal()
+    # 先把新 cfg 传到远端临时文件,再跑 python 写回
+    cmd = (
+        "cat > /tmp/_mclash_newcfg.json <<'__MCLASH_EOF__'\n"
+        + payload
+        + "\n__MCLASH_EOF__\n"
+        + "python3 -c %s ; rm -f /tmp/_mclash_newcfg.json" % shlex.quote(py)
+    )
+    out = ssh_out(cmd)
+    if "PLIST_WRITTEN" not in out:
+        raise CtlError("写 plist 失败,可从备份回滚: %s" % backup_dir, code=4, backup=backup_dir)
+
+
+def _py_plist_path_literal():
+    """返回供远端 python 用的 plist 路径表达式(展开 $HOME)。"""
+    # 远端 python 里用 os.path.expanduser
+    return "__import__('os').path.expanduser('~/Library/Preferences/com.follow.mclash.plist')"
+
+
+def cmd_recommends_add(url, name, remark, as_json):
+    if not url or not name:
+        raise CtlError("用法: recommends add <url> <name> [remark]", code=64)
+    # ── 安全流程 ──
+    # 1) 读现状(app 运行时读,用于去重判断)
+    cfg = _read_plist_config()
+    bhp = _beginner_props(cfg)
+    recs = list(bhp.get("recommendations", []) or [])
+    before = len(recs)
+    # 去重:同 url 视为已存在
+    if any((r.get("url") == url) for r in recs):
+        data = {"changed": False, "reason": "url 已存在,跳过", "count": before}
+        emit(data, lambda d: print("已存在,未改动 (count=%d)" % d["count"]), as_json)
+        return 0
+    # 2) 退出 app(到进程=0)
+    _quit_app_fully()
+    # 3) 备份
+    bdir = _backup("recadd")
+    try:
+        # 4) 改:重读 plist(app 退出后写的是磁盘最终值),追加,去重
+        cfg = _read_plist_config()
+        bhp = _beginner_props(cfg)
+        recs = list(bhp.get("recommendations", []) or [])
+        if any((r.get("url") == url) for r in recs):
+            new_count = len(recs)
+        else:
+            recs.append({"name": name, "url": url, "remark": remark or ""})
+            bhp["recommendations"] = recs
+            cfg["beginnerHomeProps"] = bhp
+            _write_plist_config(cfg, bdir)
+            new_count = len(recs)
+        # 5) 重启 app
+        _restart_app()
+        # 6) 验证:重启后读回,确认新 url 在且总数=before+1
+        time.sleep(2)
+        cfg2 = _read_plist_config()
+        recs2 = _beginner_props(cfg2).get("recommendations", []) or []
+        ok = any(r.get("url") == url for r in recs2)
+        if not ok:
+            raise CtlError("验证失败:重启后未找到新推荐,可从备份回滚: %s" % bdir, code=5, backup=bdir)
+    except CtlError:
+        raise
+    except Exception as e:
+        raise CtlError("写入异常: %s;可从备份回滚: %s" % (e, bdir), code=5, backup=bdir)
+    hint = _proxy_reconnect_hint()
+    data = {"changed": True, "count": len(recs2), "added": {"name": name, "url": url, "remark": remark or ""},
+            "backup_dir": bdir, "proxy_reconnect_hint": hint}
+
+    def human(d):
+        print("已添加推荐: %s (%s)" % (d["added"]["name"], d["added"]["url"]))
+        print("  推荐总数: %d" % d["count"])
+        print("  备份: %s" % d["backup_dir"])
+        if d.get("proxy_reconnect_hint"):
+            print("  %s" % d["proxy_reconnect_hint"])
+
+    emit(data, human, as_json)
+    return 0
+
+
+def cmd_recommends_remove(url, as_json):
+    if not url:
+        raise CtlError("用法: recommends remove <url>", code=64)
+    cfg = _read_plist_config()
+    recs = list(_beginner_props(cfg).get("recommendations", []) or [])
+    if not any(r.get("url") == url for r in recs):
+        data = {"changed": False, "reason": "url 不存在", "count": len(recs)}
+        emit(data, lambda d: print("未找到该 url,未改动 (count=%d)" % d["count"]), as_json)
+        return 0
+    _quit_app_fully()
+    bdir = _backup("recremove")
+    try:
+        cfg = _read_plist_config()
+        bhp = _beginner_props(cfg)
+        recs = list(bhp.get("recommendations", []) or [])
+        new = [r for r in recs if r.get("url") != url]
+        bhp["recommendations"] = new
+        cfg["beginnerHomeProps"] = bhp
+        _write_plist_config(cfg, bdir)
+        _restart_app()
+        time.sleep(2)
+        cfg2 = _read_plist_config()
+        recs2 = _beginner_props(cfg2).get("recommendations", []) or []
+        if any(r.get("url") == url for r in recs2):
+            raise CtlError("验证失败:重启后该 url 仍在,可从备份回滚: %s" % bdir, code=5, backup=bdir)
+    except CtlError:
+        raise
+    except Exception as e:
+        raise CtlError("写入异常: %s;可从备份回滚: %s" % (e, bdir), code=5, backup=bdir)
+    hint = _proxy_reconnect_hint()
+    data = {"changed": True, "count": len(recs2), "removed_url": url, "backup_dir": bdir,
+            "proxy_reconnect_hint": hint}
+
+    def human(d):
+        print("已删除推荐: %s" % d["removed_url"])
+        print("  推荐总数: %d" % d["count"])
+        print("  备份: %s" % d["backup_dir"])
+        if d.get("proxy_reconnect_hint"):
+            print("  %s" % d["proxy_reconnect_hint"])
+
+    emit(data, human, as_json)
+    return 0
+
+
+def cmd_subs_add(url, name, as_json):
+    # subs add:加订阅最稳的做法是走 app 正规导入逻辑(解析 URL→拉订阅→写 DB+yaml→建 proxy_groups)。
+    # 直接改 DB 需同时:插 profiles 行 + 拉取并写 profiles/<id>.yaml + 解析 proxy_groups + 处理 selected_map,
+    # 任一缺失都会让 app 启动反序列化异常或节点为空。此路径复杂且易损坏现有 8 订阅,
+    # 故本版仅给出"安全流程框架 + TODO",不做半成品写入。
+    raise CtlError(
+        "subs add 尚未实现(框架就绪,TODO)。\n"
+        "  安全流程框架(与 recommends 同构,已验证可用):\n"
+        "    1) _quit_app_fully()  退到进程=0\n"
+        "    2) _backup('subsadd') 备份 DB+yaml+plist\n"
+        "    3) 写入:INSERT profiles 行(id=雪花/时间戳, label, url, overwrite_type, "
+        "auto_update, selected_map='{}', unfold_set='[]', order) \n"
+        "       + 拉取订阅写 profiles/<id>.yaml + 解析生成 proxy_groups 行(否则节点为空)\n"
+        "    4) _restart_app()\n"
+        "    5) 验证:subs list 数+1 且新 id 的 yaml 节点数>0\n"
+        "  TODO: 第3步的 proxy_groups 解析较复杂,建议改为触发 app 内导入(更稳);"
+        "在此之前请用 app UI 或 recommends 路径。\n"
+        "  当前为保护现有 8 订阅,拒绝执行半成品写入。url=%s name=%s" % (url, name or ""),
+        code=2,
+    )
+
+
+def cmd_subs_remove(sub_id, as_json):
+    # subs remove:删 DB 行(ON DELETE CASCADE 会连带删 proxy_groups/rule_mapping)+ 删 yaml。
+    # 相对 add 简单,但仍涉及 selected_map / currentProfileId 指向被删 profile 的边界处理,
+    # 本版给出框架 + TODO,不做半成品写入以免破坏一致性。
+    raise CtlError(
+        "subs remove 尚未实现(框架就绪,TODO)。\n"
+        "  安全流程框架:\n"
+        "    1) 校验 id 存在 & 不是 currentProfileId(若是需先切换,否则 app 启动可能空指针)\n"
+        "    2) _quit_app_fully()\n"
+        "    3) _backup('subsremove')\n"
+        "    4) DELETE FROM profiles WHERE id=? (CASCADE 清理 proxy_groups/profile_rule_mapping) "
+        "+ rm profiles/<id>.yaml\n"
+        "    5) _restart_app()\n"
+        "    6) 验证:subs list 数-1 且 diagnose 一致性 DB==yaml\n"
+        "  当前为保护数据一致性,拒绝执行半成品写入。id=%s" % sub_id,
+        code=2,
+    )
+
+
+def cmd_screenshot(as_json):
+    # 复用 tools/skymini-ui-shot.sh —— 但它依赖 Dart VM Service,仅 debug 版有。
+    here = os.path.dirname(os.path.abspath(__file__))
+    sh = os.path.join(here, "skymini-ui-shot.sh")
+    print("注意: release 版 mclash 无 Dart VM Service,无法用 _flutter.screenshot 截图。")
+    print("      skymini-ui-shot.sh 仅对 debug 版有效。")
+    print("      脚本路径: %s" % sh)
+    return 0
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# help & main
+# ──────────────────────────────────────────────────────────────────────────
+HELP = """mclash-ctl —— mclash(com.follow.mclash @ %s)统一控制入口(给 AI agent 用)
+
+只读命令(安全无副作用):
+  status                  进程/模式/系统代理/TUN/当前订阅+节点/外网(经代理)
+  health                  健康检查(进程/setuid root/订阅数/推荐数/外网/TUN)
+  subs list               列订阅(id/label/url/节点数)
+  recommends list         列推荐(name/url/remark)
+  config show             生效配置摘要(模式/系统代理/TUN/当前出口/场景分流)
+  config raw              dump config.yaml(只读)
+  logs [n]                进程信息 + 最近 n 行系统日志
+  diagnose                故障诊断(进程/setuid/外网/DB完整性/plist/一致性/异常计数)
+  data dump               只读导出订阅+推荐+关键设置(JSON)
+  backup                  全量备份数据到 skyMini ~/mclash_backup_<ts>/
+
+写入命令(内建安全流程:退出app→备份→改→重启→验证):
+  recommends add <url> <name> [remark]   加推荐(改 plist,去重)
+  recommends remove <url>                删推荐
+  subs add <url> [name]                  加订阅(框架+TODO,当前拒绝半成品写入)
+  subs remove <id>                       删订阅(框架+TODO)
+
+其他:
+  screenshot              (release 无 VM Service,说明)
+  help                    本帮助
+
+通用:
+  所有命令加 --json 输出结构化 JSON(给 agent 解析)。
+  环境变量 SKY_HOST(默认 skymini)、MCLASH_PROXY_PORT(默认 7890)。
+
+⚠️ 已知限制(release 版 + 无头/SSH,已实证,无法绕过):
+  写入命令会"重启 app",而重启后代理(7890)默认断开,需在 skyMini 的 mclash GUI 里
+  点"连接/启动"才恢复。SSH 上下文无 VM Service / 无 controller TCP / osascript 被 TCC 拒
+  / screencapture 不可用,故无法程序化触发该 GUI 连接。写入命令会在输出里给出此提示
+  (proxy_reconnect_hint)。数据写入本身安全且已验证可逆;断的只是代理连接态。
+
+退出码: 0 成功;非 0 失败(写入类失败会提示备份路径用于回滚)。
+""" % SKY_HOST
+
+
+def main(argv):
+    args = list(argv[1:])
+    as_json = False
+    if "--json" in args:
+        as_json = True
+        args.remove("--json")
+    if not args or args[0] in ("help", "-h", "--help"):
+        sys.stdout.write(HELP)
+        return 0
+
+    cmd = args[0]
+    rest = args[1:]
+    try:
+        if cmd == "status":
+            return cmd_status(as_json)
+        if cmd == "health":
+            return cmd_health(as_json)
+        if cmd == "subs":
+            if rest and rest[0] == "list":
+                return cmd_subs_list(as_json)
+            if rest and rest[0] == "add":
+                return cmd_subs_add(rest[1] if len(rest) > 1 else None, rest[2] if len(rest) > 2 else None, as_json)
+            if rest and rest[0] == "remove":
+                return cmd_subs_remove(rest[1] if len(rest) > 1 else None, as_json)
+            raise CtlError("用法: subs list|add|remove", code=64)
+        if cmd == "recommends":
+            if rest and rest[0] == "list":
+                return cmd_recommends_list(as_json)
+            if rest and rest[0] == "add":
+                return cmd_recommends_add(rest[1] if len(rest) > 1 else None,
+                                          rest[2] if len(rest) > 2 else None,
+                                          rest[3] if len(rest) > 3 else None, as_json)
+            if rest and rest[0] == "remove":
+                return cmd_recommends_remove(rest[1] if len(rest) > 1 else None, as_json)
+            raise CtlError("用法: recommends list|add|remove", code=64)
+        if cmd == "config":
+            if rest and rest[0] == "show":
+                return cmd_config_show(as_json)
+            if rest and rest[0] == "raw":
+                return cmd_config_raw(as_json)
+            raise CtlError("用法: config show|raw", code=64)
+        if cmd == "logs":
+            n = rest[0] if rest else "30"
+            return cmd_logs(n, as_json)
+        if cmd == "diagnose":
+            return cmd_diagnose(as_json)
+        if cmd == "data":
+            if rest and rest[0] == "dump":
+                return cmd_data_dump(as_json)
+            raise CtlError("用法: data dump", code=64)
+        if cmd == "backup":
+            return cmd_backup(as_json)
+        if cmd == "screenshot":
+            return cmd_screenshot(as_json)
+        raise CtlError("未知命令: %s(看 `mclash-ctl help`)" % cmd, code=64)
+    except CtlError as e:
+        if as_json:
+            err = {"error": str(e), "code": e.code}
+            if e.backup:
+                err["backup_dir"] = e.backup
+            sys.stderr.write(json.dumps(err, ensure_ascii=False) + "\n")
+        else:
+            sys.stderr.write("[mclash-ctl][ERROR] %s\n" % e)
+            if e.backup:
+                sys.stderr.write("  可回滚备份: %s\n" % e.backup)
+        return e.code
+    except subprocess.TimeoutExpired:
+        sys.stderr.write("[mclash-ctl][ERROR] SSH 超时(%s 不可达?)\n" % SKY_HOST)
+        return 124
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

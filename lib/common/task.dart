@@ -1,0 +1,809 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive_io.dart';
+import 'package:drift/drift.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_compiler.dart';
+import 'package:fl_clash/database/database.dart';
+import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/models/models.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart';
+
+import 'backup_archive.dart';
+
+Future<T> decodeJSONTask<T>(String data) async {
+  return compute<String, T>(_decodeJSON, data);
+}
+
+Future<T> _decodeJSON<T>(String content) async {
+  return json.decode(content);
+}
+
+Future<String> encodeJSONTask<T>(T data) async {
+  return compute<T, String>(_encodeJSON, data);
+}
+
+Future<String> _encodeJSON<T>(T content) async {
+  return json.encode(content);
+}
+
+Future<String> encodeYamlTask<T>(T data) async {
+  return compute<T, String>(_encodeYaml, data);
+}
+
+Future<String> _encodeYaml<T>(T content) async {
+  return yaml.encode(content);
+}
+
+Future<String> encodeMD5Task(String data) async {
+  return compute<String, String>(_encodeMD5, data);
+}
+
+Future<String> _encodeMD5<T>(String content) async {
+  return content.toMd5();
+}
+
+Future<List<Group>> toGroupsTask(ComputeGroupsState data) async {
+  return compute<ComputeGroupsState, List<Group>>(_toGroupsTask, data);
+}
+
+Future<List<Group>> _toGroupsTask(ComputeGroupsState state) async {
+  final proxiesData = state.proxiesData;
+  final all = proxiesData.all;
+  final sortType = state.sortType;
+  final delayMap = state.delayMap;
+  final selectedMap = state.selectedMap;
+  final defaultTestUrl = state.defaultTestUrl;
+  final proxies = proxiesData.proxies;
+  if (proxies.isEmpty) return [];
+  final groupsRaw = all
+      .where((name) {
+        final proxy = proxies[name] ?? {};
+        return GroupTypeExtension.valueList.contains(proxy['type']);
+      })
+      .map((groupName) {
+        final group = proxies[groupName];
+        group['all'] = ((group['all'] ?? []) as List)
+            .map((name) => proxies[name])
+            .where((proxy) => proxy != null)
+            .toList();
+        return group;
+      })
+      .toList();
+  final groups = groupsRaw.map((e) => Group.fromJson(e)).toList();
+  return computeSort(
+    groups: groups,
+    sortType: sortType,
+    delayMap: delayMap,
+    selectedMap: selectedMap,
+    defaultTestUrl: defaultTestUrl,
+  );
+}
+
+class PreparedProfile {
+  final String yaml;
+  final String md5;
+  final Map<LaneScene, String> laneRoutes;
+
+  const PreparedProfile(this.yaml, this.md5, [this.laneRoutes = const {}]);
+
+  String get a => yaml;
+  String get b => md5;
+}
+
+Future<PreparedProfile> makeRealProfileTask(MakeRealProfileState data) async {
+  return compute<MakeRealProfileState, PreparedProfile>(
+    _makeRealProfileTask,
+    data,
+  );
+}
+
+Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
+  final rawConfig = Map<String, dynamic>.from(data.rawConfig);
+  final laneRoutes = <LaneScene, String>{};
+  final realPatchConfig = data.realPatchConfig;
+  final profilesPath = data.profilesPath;
+  final profileId = data.profileId;
+  final overrideDns = data.overrideDns;
+  final addedRules = data.addedRules;
+  final appendSystemDns = data.appendSystemDns;
+  final defaultUA = data.defaultUA;
+  String getProvidersFilePathInner(String type, String url) {
+    return join(
+      profilesPath,
+      'providers',
+      profileId.toString(),
+      type,
+      url.toMd5(),
+    );
+  }
+
+  rawConfig['external-controller'] = realPatchConfig.externalController.value;
+  rawConfig['external-ui'] = '';
+  rawConfig['interface-name'] = '';
+  rawConfig['external-ui-url'] = '';
+  rawConfig['tcp-concurrent'] = realPatchConfig.tcpConcurrent;
+  rawConfig['unified-delay'] = realPatchConfig.unifiedDelay;
+  rawConfig['ipv6'] = realPatchConfig.ipv6;
+  rawConfig['log-level'] = realPatchConfig.logLevel.name;
+  rawConfig['port'] = 0;
+  rawConfig['socks-port'] = 0;
+  rawConfig['keep-alive-interval'] = realPatchConfig.keepAliveInterval;
+  rawConfig['mixed-port'] = realPatchConfig.mixedPort;
+  rawConfig['port'] = realPatchConfig.port;
+  rawConfig['socks-port'] = realPatchConfig.socksPort;
+  rawConfig['redir-port'] = realPatchConfig.redirPort;
+  rawConfig['tproxy-port'] = realPatchConfig.tproxyPort;
+  rawConfig['find-process-mode'] = realPatchConfig.findProcessMode.name;
+  rawConfig['allow-lan'] = realPatchConfig.allowLan;
+  // A freshly constructed GLOBAL selector defaults to DIRECT until SetupAction
+  // confirms and applies the saved GLOBAL route; stage YAML in 'rule' mode while
+  // keeping realPatchConfig.mode intact for AI Shield listener hard-lock rules.
+  rawConfig['mode'] = realPatchConfig.mode == Mode.global
+      ? Mode.rule.name
+      : realPatchConfig.mode.name;
+  if (rawConfig['tun'] == null || rawConfig['tun'] is! Map) {
+    rawConfig['tun'] = <String, dynamic>{};
+  } else {
+    rawConfig['tun'] = Map<String, dynamic>.from(rawConfig['tun'] as Map);
+  }
+  rawConfig['tun']['enable'] = realPatchConfig.tun.enable;
+  rawConfig['tun']['device'] = realPatchConfig.tun.device;
+  rawConfig['tun']['dns-hijack'] = realPatchConfig.tun.dnsHijack;
+  rawConfig['tun']['stack'] = realPatchConfig.tun.stack.name;
+  rawConfig['tun']['route-address'] = realPatchConfig.tun.routeAddress;
+  rawConfig['tun']['auto-route'] = realPatchConfig.tun.autoRoute;
+  // 显式写死自动探测出口网卡：桌面 auto-route 完全依赖核心选出口接口，
+  // 不显式设置时只能靠 mihomo 默认值兜底，且实时改配置(socket patch)路径不带此字段，
+  // 网络切换(Wi-Fi/有线/休眠唤醒/换网段)后可能选不到正确出口导致间歇性断流。
+  rawConfig['tun']['auto-detect-interface'] = true;
+  // macOS 下使用 sing-tun 原生 SCDynamicStore DNS 模式（进程退出时由 configd 自动回收），
+  // 替代旧版脆弱且易残留的 networksetup 改写逻辑。
+  if (data.defaultTunDnsMode case final mode?) {
+    if (mode == 'disabled' ||
+        rawConfig['tun']['dns-mode'] == null ||
+        rawConfig['tun']['dns-mode'] == '') {
+      rawConfig['tun']['dns-mode'] = mode;
+    }
+  }
+  rawConfig['geodata-loader'] = realPatchConfig.geodataLoader.name;
+  if (rawConfig['sniffer']?['sniff'] != null) {
+    for (final value in (rawConfig['sniffer']?['sniff'] as Map).values) {
+      if (value['ports'] != null && value['ports'] is List) {
+        value['ports'] =
+            value['ports']?.map((item) => item.toString()).toList() ?? [];
+      }
+    }
+  }
+  if (rawConfig['profile'] == null) {
+    rawConfig['profile'] = {};
+  }
+  if (rawConfig['proxy-providers'] != null) {
+    final proxyProviders = rawConfig['proxy-providers'] as Map;
+    for (final key in proxyProviders.keys) {
+      final proxyProvider = proxyProviders[key];
+      if (proxyProvider['type'] != 'http') {
+        continue;
+      }
+      if (proxyProvider['url'] != null) {
+        proxyProvider['path'] = getProvidersFilePathInner(
+          'proxies',
+          proxyProvider['url'],
+        );
+      }
+    }
+  }
+  if (rawConfig['rule-providers'] != null) {
+    final ruleProviders = rawConfig['rule-providers'] as Map;
+    for (final key in ruleProviders.keys) {
+      final ruleProvider = ruleProviders[key];
+      if (ruleProvider['type'] != 'http') {
+        continue;
+      }
+      if (ruleProvider['url'] != null) {
+        ruleProvider['path'] = getProvidersFilePathInner(
+          'rules',
+          ruleProvider['url'],
+        );
+      }
+    }
+  }
+  rawConfig['profile']['store-selected'] = false;
+  rawConfig['geox-url'] = realPatchConfig.geoXUrl.toJson();
+  rawConfig['global-ua'] = realPatchConfig.globalUa ?? defaultUA;
+  if (rawConfig['hosts'] == null) {
+    rawConfig['hosts'] = {};
+  }
+  for (final host in realPatchConfig.hosts.entries) {
+    rawConfig['hosts'][host.key] = host.value.splitByMultipleSeparators;
+  }
+  if (rawConfig['dns'] == null) {
+    rawConfig['dns'] = {};
+  }
+  final isEnableDns = rawConfig['dns']['enable'] == true;
+  const systemDns = 'system://';
+  if (overrideDns || !isEnableDns) {
+    final dns = switch (!isEnableDns) {
+      true => realPatchConfig.dns.copyWith(
+        nameserver: [...realPatchConfig.dns.nameserver, systemDns],
+      ),
+      false => realPatchConfig.dns,
+    };
+    rawConfig['dns'] = dns.toJson();
+    rawConfig['dns']['nameserver-policy'] = {};
+    for (final entry in dns.nameserverPolicy.entries) {
+      rawConfig['dns']['nameserver-policy'][entry.key] =
+          entry.value.splitByMultipleSeparators;
+    }
+  }
+  if (appendSystemDns) {
+    final List<String> nameserver = List<String>.from(
+      rawConfig['dns']['nameserver'] ?? [],
+    );
+    if (!nameserver.contains(systemDns)) {
+      rawConfig['dns']['nameserver'] = [...nameserver, systemDns];
+    }
+  }
+  List<String> rules = [];
+  if (data.rules.isEmpty) {
+    if (rawConfig['rules'] != null) {
+      rules = List<String>.from(rawConfig['rules']);
+    }
+    if (addedRules.isNotEmpty) {
+      final hasMatchPlaceholder = addedRules.any(
+        (item) => item.ruleTarget?.toUpperCase() == 'MATCH',
+      );
+      String? replacementTarget;
+
+      if (hasMatchPlaceholder) {
+        for (int i = rules.length - 1; i >= 0; i--) {
+          final parsed = Rule.parse(rules[i]);
+          if (parsed.ruleAction == RuleAction.MATCH) {
+            final target = parsed.ruleTarget;
+            if (target != null && target.isNotEmpty) {
+              replacementTarget = target;
+              break;
+            }
+          }
+        }
+      }
+      final List<String> finalAddedRules;
+
+      if (replacementTarget?.isNotEmpty == true) {
+        finalAddedRules = [];
+        for (int i = 0; i < addedRules.length; i++) {
+          final parsed = addedRules[i];
+          if (parsed.ruleTarget?.toUpperCase() == 'MATCH') {
+            finalAddedRules.add(
+              parsed.copyWith(ruleTarget: replacementTarget).rawValue,
+            );
+          } else {
+            finalAddedRules.add(addedRules[i].rawValue);
+          }
+        }
+      } else {
+        finalAddedRules = addedRules.map((e) => e.rawValue).toList();
+      }
+      rules = [...finalAddedRules, ...rules];
+    }
+  } else {
+    rules = data.rules.map((item) => item.rawValue).toList();
+  }
+  if (data.proxyGroups.isNotEmpty) {
+    rawConfig['proxy-groups'] = data.proxyGroups;
+  }
+  // === 场景专线注入（AI 专线等）===
+  // 注意必须在 proxy-groups 定稿后“追加”，绝不能覆盖（standard 模式下订阅自带组不在 data.proxyGroups 里）。
+  final lanes = data.lanes.where((lane) {
+    if (!lane.enable) return false;
+    // toDirect 场景(直连/游戏)不需要节点；其余场景需绑定节点。
+    return laneSceneInfoOf(lane.scene).toDirect || lane.target != null;
+  }).toList();
+  if (lanes.isNotEmpty) {
+    final ruleProviders = Map<String, dynamic>.from(
+      rawConfig['rule-providers'] ?? {},
+    );
+    final groups = List<dynamic>.from(rawConfig['proxy-groups'] ?? []);
+    // 收集当前配置里所有“合法代理名”，用于在注入前校验专线绑定的节点名是否仍存在。
+    // 来源：proxies 里每个节点的 name ∪ proxy-groups 里每个组的 name ∪ 内置名(DIRECT/REJECT)。
+    // 换订阅/节点改名/节点下线后，lane 持久化的旧 proxyName 可能已失效；
+    // 若把失效名塞进 select 组，mihomo 会拒绝整份配置(连底座代理一起掉线)。
+    final validProxyNames = <String>{'DIRECT', 'REJECT'};
+    for (final proxy in List<dynamic>.from(rawConfig['proxies'] ?? [])) {
+      final name = (proxy is Map) ? proxy['name'] : null;
+      if (name is String && name.isNotEmpty) {
+        validProxyNames.add(name);
+      }
+    }
+    for (final group in groups) {
+      final name = (group is Map) ? group['name'] : null;
+      if (name is String && name.isNotEmpty) {
+        validProxyNames.add(name);
+      }
+    }
+    final aiTopRules = <String>[];
+    final laneRules = <String>[];
+    for (final lane in lanes) {
+      if (lane.scene == LaneScene.ai) {
+        final compiled = injectAiShieldConfig(
+          aiLane: lane,
+          shieldConfig: data.aiShield,
+          outboundMode: realPatchConfig.mode,
+          rawConfig: rawConfig,
+          ruleProviders: ruleProviders,
+          groups: groups,
+          validProxyNames: validProxyNames,
+          verifiedBackupProxies: data.aiShieldVerifiedBackupProxies,
+          providerPathBuilder: getProvidersFilePathInner,
+        );
+        laneRoutes[LaneScene.ai] = compiled.groupName;
+        aiTopRules.addAll(compiled.topRules);
+        continue;
+      }
+      final info = laneSceneInfoOf(lane.scene);
+      // toDirect(直连)：规则直接指向 DIRECT，无需节点/组；
+      // 其余(AI/流媒体)：路由到本场景 select 组(默认选中绑定节点，附 DIRECT 兜底)。
+      final String routeTo;
+      if (info.toDirect) {
+        routeTo = 'DIRECT';
+      } else {
+        var groupName = info.groupName;
+        var suffix = 2;
+        while (validProxyNames.contains(groupName)) {
+          groupName = '${info.groupName} ($suffix)';
+          suffix++;
+        }
+        routeTo = groupName;
+        // 校验绑定节点名是否仍在当前配置中：失效则降级为纯直连([DIRECT])，
+        // 绝不把失效名塞进组(否则核心拒绝整份配置)；有效则维持原行为([节点名, DIRECT])。
+        final proxyName = lane.target!.proxyName;
+        final providerNames =
+            (rawConfig['proxy-providers'] as Map?)?.keys
+                .whereType<String>()
+                .toList() ??
+            const <String>[];
+        final laneGroup = <String, dynamic>{'name': routeTo, 'type': 'select'};
+        if (validProxyNames.contains(proxyName)) {
+          laneGroup['proxies'] = [
+            proxyName,
+            if (proxyName != 'DIRECT') 'DIRECT',
+          ];
+        } else if (providerNames.isNotEmpty) {
+          // Provider members are loaded by mihomo, not present in raw proxies.
+          final escapedName = RegExp.escape(proxyName).replaceAll('`', r'\`');
+          laneGroup['use'] = providerNames;
+          laneGroup['filter'] = '^$escapedName\$';
+        } else {
+          commonPrint.log(
+            '[lane] 专线节点 "$proxyName" 不在当前配置(换订阅/改名/下线?)，'
+            '${info.groupName} 组降级直连',
+          );
+          laneGroup['proxies'] = ['DIRECT'];
+        }
+        groups.add(laneGroup);
+        validProxyNames.add(routeTo);
+      }
+      laneRoutes[lane.scene] = routeTo;
+      // 用户自定义域名最具体，放最前。
+      for (final domain in lane.extraDomains) {
+        final d = domain.trim();
+        if (d.isEmpty) continue;
+        laneRules.add('DOMAIN-SUFFIX,$d,$routeTo');
+      }
+      // 本场景的多个精确规则集：各自一个 rule-provider(自动更新) + RULE-SET。
+      for (final src in info.ruleSets) {
+        var providerName = info.providerNameOf(src.name);
+        var suffix = 2;
+        while (ruleProviders.containsKey(providerName)) {
+          providerName = '${info.providerNameOf(src.name)}-$suffix';
+          suffix++;
+        }
+        ruleProviders[providerName] = {
+          'type': 'http',
+          'behavior': info.ruleSetBehavior,
+          'format': info.ruleSetFormat,
+          'interval': info.ruleSetInterval,
+          'url': src.url,
+          'path': getProvidersFilePathInner('rules', src.url),
+        };
+        laneRules.add('RULE-SET,$providerName,$routeTo');
+      }
+    }
+    rawConfig['rule-providers'] = ruleProviders;
+    rawConfig['proxy-groups'] = groups;
+    // 专线规则必须在通用规则（GEOIP,CN / MATCH）之前，且 AI 安全防线规则居最顶层。
+    rules = [...aiTopRules, ...laneRules, ...rules];
+  }
+  // TUN 深度代理下无论是否开启场景专线，均保障开启 SNI 域名嗅探（缺则补，不覆盖订阅显式配置），
+  // 确保原生桌面应用 / CLI 缓存 IP 流量经 utun 进入内核时仍能精准命中 AI 护航与国内外域名分流规则。
+  if (realPatchConfig.tun.enable && rawConfig['sniffer']?['enable'] != true) {
+    rawConfig['sniffer'] = {
+      'enable': true,
+      'parse-pure-ip': true,
+      'sniff': {
+        'TLS': {
+          'ports': ['443', '8443'],
+        },
+        'QUIC': {
+          'ports': ['443'],
+        },
+        'HTTP': {
+          'ports': ['80', '8080'],
+        },
+      },
+    };
+  }
+  rawConfig['rules'] = rules;
+  final yaml = await _encodeYaml(Map<String, dynamic>.from(rawConfig));
+  return PreparedProfile(yaml, yaml.toMd5(), laneRoutes);
+}
+
+Future<List<String>> shakingProfileTask(
+  VM2<Iterable<int>, Iterable<int>> data,
+) async {
+  return compute<
+    VM3<Iterable<int>, Iterable<int>, RootIsolateToken>,
+    List<String>
+  >(_shakingProfileTask, VM3(data.a, data.b, RootIsolateToken.instance!));
+}
+
+Future<List<String>> _shakingProfileTask(
+  VM3<Iterable<int>, Iterable<int>, RootIsolateToken> data,
+) async {
+  final profileIds = data.a;
+  final scriptIds = data.b;
+  final token = data.c;
+  BackgroundIsolateBinaryMessenger.ensureInitialized(token);
+  final profilesDir = Directory(await appPath.profilesPath);
+  final scriptsDir = Directory(await appPath.scriptsDirPath);
+  final providersDir = Directory(await appPath.getProvidersRootPath());
+  final List<String> targets = [];
+  void scanDirectory(
+    Directory dir,
+    Iterable<int> baseNames, {
+    bool skipProvidersFolder = false,
+  }) {
+    if (!dir.existsSync()) return;
+    final entities = dir.listSync(recursive: false, followLinks: false);
+
+    for (final entity in entities) {
+      if (entity is File) {
+        final id = basenameWithoutExtension(entity.path);
+        if (!baseNames.contains(int.tryParse(id))) {
+          targets.add(entity.path);
+        }
+      } else if (skipProvidersFolder && entity is Directory) {
+        if (basename(entity.path) == 'providers') {
+          continue;
+        }
+      }
+    }
+  }
+
+  scanDirectory(profilesDir, profileIds, skipProvidersFolder: true);
+  scanDirectory(providersDir, profileIds);
+  scanDirectory(scriptsDir, scriptIds);
+  return targets;
+}
+
+Future<String> encodeLogsTask(List<Log> data) async {
+  return compute<List<Log>, String>(_encodeLogsTask, data);
+}
+
+Future<String> _encodeLogsTask(List<Log> data) async {
+  final logsRaw = data.map((item) => item.toString());
+  final logsRawString = logsRaw.join('\n');
+  return logsRawString;
+}
+
+Future<MigrationData> oldToNowTask(Map<String, Object?> data) async {
+  final homeDir = await appPath.homeDirPath;
+  return compute<VM3<Map<String, Object?>, String, String>, MigrationData>(
+    _oldToNowTask,
+    VM3(data, homeDir, homeDir),
+  );
+}
+
+Future<MigrationData> _oldToNowTask(
+  VM3<Map<String, Object?>, String, String> data,
+) async {
+  final configMap = data.a;
+  final sourcePath = data.b;
+  final targetPath = data.c;
+
+  final accessControlMap = configMap['accessControl'];
+  final isAccessControl = configMap['isAccessControl'];
+  if (accessControlMap != null) {
+    (accessControlMap as Map)['enable'] = isAccessControl;
+    if (configMap['vpnProps'] != null) {
+      final vpnPropsRaw = configMap['vpnProps'] as Map;
+      vpnPropsRaw['accessControl'] = accessControlMap;
+    }
+  }
+  if (configMap['vpnProps'] != null) {
+    final vpnPropsRaw = configMap['vpnProps'] as Map;
+    vpnPropsRaw['accessControlProps'] = vpnPropsRaw['accessControl'];
+  }
+  configMap['davProps'] = configMap['dav'];
+  final appSettingProps =
+      configMap['appSetting'] as Map<String, dynamic>? ?? {};
+  appSettingProps['restoreStrategy'] = appSettingProps['recoveryStrategy'];
+  configMap['appSettingProps'] = appSettingProps;
+  configMap['proxiesStyleProps'] = configMap['proxiesStyle'];
+  configMap['proxiesStyleProps'] = configMap['proxiesStyle'];
+  // final overwriteMap = configMap['overwrite'] as Map? ?? {};
+  // configMap['overwriteType'] = overwriteMap['type'];
+  // configMap['scriptId'] = overwriteMap['scriptOverwrite'];
+  List rawScripts = configMap['scripts'] as List<dynamic>? ?? [];
+  if (rawScripts.isEmpty) {
+    final scriptPropsJson = configMap['scriptProps'] as Map<String, dynamic>?;
+    if (scriptPropsJson != null) {
+      rawScripts = scriptPropsJson['scripts'] as List<dynamic>? ?? [];
+    }
+  }
+  final Map<String, int> idMap = {};
+  final List<Script> scripts = [];
+  for (final rawScript in rawScripts) {
+    final id = rawScript['id'] as String?;
+    final content = rawScript['content'] as String?;
+    final label = rawScript['label'] as String?;
+    if (id == null || content == null || label == null) {
+      continue;
+    }
+    final newId = idMap.updateCacheValue(rawScript['id'], () => snowflake.id);
+    final path = _getScriptPath(targetPath, newId.toString());
+    final file = File(path);
+    await file.safeWriteAsString(content);
+    scripts.add(
+      Script(id: newId, label: label, lastUpdateTime: DateTime.now()),
+    );
+  }
+  final List rawRules = configMap['rules'] as List<dynamic>? ?? [];
+  final List<Rule> rules = [];
+  final List<ProfileRuleLink> links = [];
+  for (final rawRule in rawRules) {
+    final id = idMap.updateCacheValue(rawRule['id'], () => snowflake.id);
+    rawRule['id'] = id;
+    final value = rawRule['value'] ?? '';
+    rules.add(Rule.parse(value, id: id));
+    links.add(ProfileRuleLink(ruleId: id));
+  }
+  final List rawProfiles = configMap['profiles'] as List<dynamic>? ?? [];
+  final List<Profile> profiles = [];
+  for (final rawProfile in rawProfiles) {
+    final rawId = rawProfile['id'] as String?;
+    if (rawId == null) {
+      continue;
+    }
+    final profileId = idMap.updateCacheValue(rawId, () => snowflake.id);
+    rawProfile['id'] = profileId;
+    final overwrite = rawProfile['overwrite'] as Map?;
+    if (overwrite != null) {
+      final standardOverwrite = overwrite['standardOverwrite'] as Map?;
+      if (standardOverwrite != null) {
+        final addedRules = standardOverwrite['addedRules'] as List? ?? [];
+        for (final addRule in addedRules) {
+          final id = idMap.updateCacheValue(addRule['id'], () => snowflake.id);
+          final value = addRule['value'] ?? '';
+          rules.add(Rule.parse(value, id: id));
+          links.add(
+            ProfileRuleLink(
+              profileId: profileId,
+              ruleId: id,
+              scene: RuleScene.added,
+            ),
+          );
+        }
+        final disabledRuleIds = standardOverwrite['disabledRuleIds'] as List?;
+        if (disabledRuleIds != null) {
+          for (final disabledRuleId in disabledRuleIds) {
+            final newDisabledRuleId = idMap[disabledRuleId];
+            if (newDisabledRuleId != null) {
+              links.add(
+                ProfileRuleLink(
+                  profileId: profileId,
+                  ruleId: newDisabledRuleId,
+                  scene: RuleScene.disabled,
+                ),
+              );
+            }
+          }
+        }
+      }
+      final scriptOverwrite = overwrite['scriptOverwrite'] as Map?;
+      if (scriptOverwrite != null) {
+        final scriptId = scriptOverwrite['scriptId'] as String?;
+        rawProfile['scriptId'] = scriptId != null ? idMap[scriptId] : null;
+      }
+      rawProfile['overwriteType'] = overwrite['type'];
+    }
+
+    final sourceFile = File(_getProfilePath(sourcePath, rawId));
+    final targetFilePath = _getProfilePath(targetPath, profileId.toString());
+    await sourceFile.safeCopy(targetFilePath);
+    profiles.add(Profile.fromJson(rawProfile));
+  }
+  final currentProfileId = configMap['currentProfileId'];
+  configMap['currentProfileId'] = currentProfileId != null
+      ? idMap[currentProfileId]
+      : null;
+  return MigrationData(
+    configMap: configMap,
+    profiles: profiles,
+    rules: rules,
+    scripts: scripts,
+    links: links,
+  );
+}
+
+Future<String> backupTask(
+  Map<String, dynamic> configMap,
+  Iterable<String> fileNames,
+) async {
+  return compute<
+    VM3<Map<String, dynamic>, Iterable<String>, RootIsolateToken>,
+    String
+  >(_backupTask, VM3(configMap, fileNames, RootIsolateToken.instance!));
+}
+
+Future<String> _backupTask<T>(
+  VM3<Map<String, dynamic>, Iterable<String>, RootIsolateToken> args,
+) async {
+  final configMap = args.a;
+  final fileNames = args.b;
+  final token = args.c;
+  BackgroundIsolateBinaryMessenger.ensureInitialized(token);
+  final dbPath = await appPath.databasePath;
+  final configStr = json.encode(configMap);
+  final profilesDir = Directory(await appPath.profilesPath);
+  final scriptsDir = Directory(await appPath.scriptsDirPath);
+  final tempZipFilePath = await appPath.tempFilePath;
+  final tempDBFile = File(await appPath.tempFilePath);
+  final tempConfigFile = File(await appPath.tempFilePath);
+  final dbFile = File(dbPath);
+  if (await dbFile.exists()) {
+    await dbFile.copy(tempDBFile.path);
+  }
+  final encoder = ZipFileEncoder();
+  encoder.create(tempZipFilePath);
+  await tempConfigFile.writeAsString(configStr);
+  await encoder.addFile(tempDBFile, backupDatabaseName);
+  await encoder.addFile(tempConfigFile, configJsonName);
+  if (await profilesDir.exists()) {
+    await encoder.addDirectory(
+      profilesDir,
+      filter: (file, _) {
+        if (!fileNames.contains(basename(file.path))) {
+          return ZipFileOperation.skip;
+        }
+        return ZipFileOperation.include;
+      },
+    );
+  }
+  if (await scriptsDir.exists()) {
+    await encoder.addDirectory(
+      scriptsDir,
+      filter: (file, _) {
+        if (!fileNames.contains(basename(file.path))) {
+          return ZipFileOperation.skip;
+        }
+        return ZipFileOperation.include;
+      },
+    );
+  }
+  encoder.close();
+  await tempConfigFile.safeDelete();
+  await tempDBFile.safeDelete();
+  return tempZipFilePath;
+}
+
+Future<MigrationData> restoreTask() async {
+  return compute<RootIsolateToken, MigrationData>(
+    _restoreTask,
+    RootIsolateToken.instance!,
+  );
+}
+
+Future<MigrationData> _restoreTask(RootIsolateToken token) async {
+  BackgroundIsolateBinaryMessenger.ensureInitialized(token);
+  final backupFilePath = await appPath.backupFilePath;
+  final restoreDirPath = await appPath.restoreDirPath;
+  final homeDirPath = await appPath.homeDirPath;
+  final input = InputFileStream(backupFilePath);
+  try {
+    final archive = decodeBackupZip(input);
+    await extractBackupArchive(archive, Directory(restoreDirPath));
+  } finally {
+    await input.close();
+  }
+  final restoreConfigFile = File(join(restoreDirPath, configJsonName));
+  if (!await restoreConfigFile.exists()) {
+    throw currentAppLocalizations.invalidBackupFile;
+  }
+  final restoreConfigMap =
+      json.decode(await restoreConfigFile.readAsString())
+          as Map<String, Object?>?;
+  final version = restoreConfigMap?['version'] ?? 0;
+  MigrationData migrationData = MigrationData(configMap: restoreConfigMap);
+  if (version == 0 && restoreConfigMap != null) {
+    migrationData = await _oldToNowTask(
+      VM3(restoreConfigMap, restoreDirPath, homeDirPath),
+    );
+    return migrationData;
+  }
+  final backupDatabaseFile = File(join(restoreDirPath, backupDatabaseName));
+  if (!await backupDatabaseFile.exists()) {
+    return migrationData;
+  }
+  final database = Database(
+    driftDatabase(
+      name: 'database',
+      native: DriftNativeOptions(
+        databaseDirectory: () async => Directory(restoreDirPath),
+      ),
+    ),
+  );
+  final results = await Future.wait([
+    database.profilesDao.query().get(),
+    database.scriptsDao.query().get(),
+    database.rules.all().map((item) => item.toRule()).get(),
+    database.profileRuleLinks.all().map((item) => item.toLink()).get(),
+    database.proxyGroups.all().map((item) => item.toProxyGroup()).get(),
+  ]);
+  final profiles = results[0].cast<Profile>();
+  final scripts = results[1].cast<Script>();
+  final profilesMigration = profiles.map(
+    (item) => VM2(
+      _getProfilePath(restoreDirPath, item.id.toString()),
+      _getProfilePath(homeDirPath, item.id.toString()),
+    ),
+  );
+  final scriptsMigration = scripts.map(
+    (item) => VM2(
+      _getScriptPath(restoreDirPath, item.id.toString()),
+      _getScriptPath(homeDirPath, item.id.toString()),
+    ),
+  );
+  await _copyWithMapList([...profilesMigration, ...scriptsMigration]);
+  migrationData = migrationData.copyWith(
+    profiles: profiles,
+    scripts: scripts,
+    rules: results[2].cast<Rule>(),
+    links: results[3].cast<ProfileRuleLink>(),
+    proxyGroups: results[4].cast<ProxyGroup>(),
+  );
+  await database.close();
+  return migrationData;
+}
+
+Future<void> _copyWithMapList(List<VM2<String, String>> copyMapList) async {
+  await Future.wait(
+    copyMapList.map((item) => File(item.a).safeCopy(item.b)).toList(),
+  );
+}
+
+String _getScriptPath(String root, String fileName) {
+  return join(root, 'scripts', '$fileName.js');
+}
+
+String _getProfilePath(String root, String fileName) {
+  return join(root, 'profiles', '$fileName.yaml');
+}
+
+Future<List<T>> mapListTask<T, S>(List<S> results, T Function(S) mapper) async {
+  return compute<VM2<List<S>, T Function(S)>, List<T>>(
+    _mapListTask,
+    VM2(results, mapper),
+  );
+}
+
+Future<List<T>> _mapListTask<T, S>(VM2<List<S>, T Function(S)> vm2) async {
+  final results = vm2.a;
+  final mapper = vm2.b;
+  return results.map((item) => mapper(item)).toList();
+}

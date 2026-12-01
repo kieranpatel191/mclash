@@ -1,0 +1,212 @@
+# Mclash Windows x64 架构级云端封装流水线（兼容 `mdev build windows-x64`）
+# 触发：`mdev build windows-x64`（workflow_dispatch）或推送 `v*` 标签。
+# 产物：Mclash-<version>-windows-x64-setup.exe（Inno Setup 安装版）+
+#       Mclash-<version>-windows-x64-portable.zip（免安装绿色版）+ SHA256SUMS + 构建清单。
+name: windows-x64
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-x64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & Verify Mclash Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Enable Git Long Paths & Preserve LF Patch Line Endings
+        run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+
+      - name: Checkout Mclash Client
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Hydrate Bundled Local Plugins
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Test-Path "plugins/flutter_distributor/packages/flutter_distributor/pubspec.yaml")) {
+            Write-Host "Extracting bundled plugins archive..."
+            tar -xzf tools/ci/bundled_plugins.tar.gz
+          }
+          if (-not (Test-Path "plugins/tray_manager/packages/tray_manager/pubspec.yaml")) {
+            throw "tray_manager hydration failed"
+          }
+
+      - name: Reconstruct Pinned mihomo Engine (v1.19.34-mclash.1)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Test-Path "core/Clash.Meta") {
+            Remove-Item -Recurse -Force "core/Clash.Meta"
+          }
+          git clone --depth 1 --branch v1.19.34 https://github.com/MetaCubeX/mihomo.git core/Clash.Meta
+          Push-Location core/Clash.Meta
+          $baseSha = (git rev-parse HEAD).Trim()
+          if ($baseSha -ne "0455d0d28c4526937380505153e65a843d8612e8") {
+            throw "Unexpected v1.19.34 tag SHA: $baseSha"
+          }
+          git checkout -B mclash-engine
+          git config user.name "Mclash Release Builder"
+          git config user.email "release@morewater.top"
+          $patches = Get-ChildItem "../../tools/engine-patches/*.patch" | Sort-Object Name
+          foreach ($p in $patches) {
+            Write-Host "Applying engine patch: $($p.Name)"
+            git am --3way --ignore-space-change $p.FullName
+          }
+          $treeHash = (git rev-parse "HEAD^{tree}").Trim()
+          Write-Host "Reconstructed mihomo tree: $treeHash"
+          if ($treeHash -ne "d79d0da43cafe5e80cad59340714d30a2a196e46") {
+            throw "Engine tree mismatch! Expected d79d0da43cafe5e80cad59340714d30a2a196e46, got $treeHash"
+          }
+          Pop-Location
+
+      - name: Setup Go Toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: "^1.25.0"
+          cache-dependency-path: core/go.sum
+
+      - name: Verify Rust MSVC Toolchain & Inno Setup 6
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+            Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile rustup-init.exe
+            .\rustup-init.exe -y --default-toolchain stable --default-host x86_64-pc-windows-msvc
+            Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.cargo\bin"
+            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+          }
+          cargo --version
+          rustc --version
+
+          $innoDir = "C:\Program Files (x86)\Inno Setup 6"
+          if (-not (Test-Path "$innoDir\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          Add-Content $env:GITHUB_PATH $innoDir
+
+      - name: Setup Flutter 3.44.2
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.44.2"
+          cache: true
+
+      - name: Fetch Flutter Dependencies
+        run: |
+          flutter config --enable-windows-desktop
+          flutter --version
+          flutter pub get
+
+      - name: Run Go Core & Rust Helper Unit Tests (Windows Host)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Push-Location core
+          $env:CGO_ENABLED = "0"
+          go test -tags with_gvisor ./...
+          Pop-Location
+
+          $env:TOKEN = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          cargo test --manifest-path services/helper/Cargo.toml
+
+      - name: Package Windows x64 Installer & Portable Archive
+        run: dart setup.dart windows --env stable -v
+
+      - name: Architectural Integrity & PE Subsystem Verification Gate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rawVer = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
+          $verDash = $rawVer -replace '\+', '-'
+
+          $exePkg = Get-ChildItem -Path dist -Recurse -Filter "*.exe" | Select-Object -First 1
+          $zipPkg = Get-ChildItem -Path dist -Recurse -Filter "*.zip" | Select-Object -First 1
+          if (-not $exePkg) { throw "Inno Setup installer (.exe) was not produced under dist/" }
+          if (-not $zipPkg) { throw "Portable archive (.zip) was not produced under dist/" }
+
+          # Inspect portable bundle contents & cryptographic token binding
+          $verifyDir = Join-Path $env:RUNNER_TEMP "mclash-bundle-verify"
+          if (Test-Path $verifyDir) { Remove-Item -Recurse -Force $verifyDir }
+          Expand-Archive -Path $zipPkg.FullName -DestinationPath $verifyDir
+
+          $requiredFiles = @(
+            "Mclash.exe",
+            "FlClashCore.exe",
+            "MclashHelperService.exe",
+            "EnableLoopback.exe",
+            "flutter_windows.dll",
+            "proxy_plugin.dll",
+            "tray_manager_plugin.dll",
+            "window_ext_plugin.dll",
+            "rust_api.dll"
+          )
+          foreach ($req in $requiredFiles) {
+            $found = Get-ChildItem -Path $verifyDir -Recurse -Filter $req | Select-Object -First 1
+            if (-not $found) {
+              throw "Missing required Windows runtime component in bundle: $req"
+            }
+          }
+
+          $coreBin = (Get-ChildItem -Path $verifyDir -Recurse -Filter "FlClashCore.exe" | Select-Object -First 1).FullName
+          $actualCoreSha = (Get-FileHash -Path $coreBin -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedCoreSha = (Get-Content core_sha256.json | ConvertFrom-Json).CORE_SHA256.ToLowerInvariant()
+          if ($actualCoreSha -ne $expectedCoreSha) {
+            throw "CORE_SHA256 mismatch! Bundled FlClashCore.exe=$actualCoreSha vs env.json=$expectedCoreSha"
+          }
+
+          # Verify FlClashCore.exe uses WINDOWS_GUI (subsystem == 2) so Daily Mode never flashes a console
+          $bytes = [System.IO.File]::ReadAllBytes($coreBin)
+          $peOffset = [BitConverter]::ToInt32($bytes, 60)
+          $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
+          if ($machine -ne 0x8664) { throw "Unexpected PE machine: $machine (expected 0x8664 amd64)" }
+          if ($subsystem -ne 2) { throw "FlClashCore.exe PE subsystem=$subsystem (expected 2 WINDOWS_GUI)" }
+
+          New-Item -ItemType Directory -Force out | Out-Null
+          $setupName = "Mclash-$verDash-windows-x64-setup.exe"
+          $portableName = "Mclash-$verDash-windows-x64-portable.zip"
+          Copy-Item $exePkg.FullName (Join-Path "out" $setupName) -Force
+          Copy-Item $zipPkg.FullName (Join-Path "out" $portableName) -Force
+
+          $setupSha = (Get-FileHash -Path "out/$setupName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $portableSha = (Get-FileHash -Path "out/$portableName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$setupSha  $setupName",
+            "$portableSha  $portableName"
+          ) | Set-Content -Encoding ASCII "out/SHA256SUMS-windows-x64.txt"
+
+          $manifest = @{
+            project = "mclash"
+            version = $verDash
+            platform = "windows-x64"
+            coreSha256 = $actualCoreSha
+            engineTree = "d79d0da43cafe5e80cad59340714d30a2a196e46"
+            helperService = "MclashHelperService"
+            helperPort = 47895
+            artifacts = @(
+              @{ file = $setupName; sha256 = $setupSha; size = (Get-Item "out/$setupName").Length },
+              @{ file = $portableName; sha256 = $portableSha; size = (Get-Item "out/$portableName").Length }
+            )
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 "out/windows-x64-manifest.json"
+          Write-Host "Windows x64 verification gate PASSED: $setupName ($setupSha)"
+
+      - name: Upload Windows x64 Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: out/*
+          retention-days: 30

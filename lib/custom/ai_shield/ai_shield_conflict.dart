@@ -1,0 +1,154 @@
+import 'dart:io';
+
+import 'package:fl_clash/common/system.dart';
+
+import 'ai_shield_audit.dart';
+import 'ai_shield_models.dart';
+
+typedef PortBindCheck = Future<bool> Function(int port);
+
+/// macOS / 桌面端 AI 专口冲突探测与平滑接管检测器。
+///
+/// 关键工程细节：
+/// macOS 上第三方特权内核（如 `verge-mihomo`）以 `root` 身份运行时，普通用户执行 `lsof`
+/// 看不到 `root` 持有的监听 Socket。因此本检测器采用「TCP 试连/试绑确认占用 + `lsof` 与
+/// `pgrep` 双路归因」，确保 100% 精准识别端口占用而不漏报。
+class AiShieldConflictDetector {
+  final ProcessRunner _runProcess;
+  final AiTcpPortProbe _tcpProbe;
+  final PortBindCheck _canBindPort;
+
+  AiShieldConflictDetector({
+    ProcessRunner? runner,
+    AiTcpPortProbe? tcpProbe,
+    PortBindCheck? canBindPort,
+  }) : _runProcess = runner ?? Process.run,
+       _tcpProbe = tcpProbe ?? AiShieldAuditService.defaultTcpPortProbe,
+       _canBindPort = canBindPort ?? _defaultCanBindPort;
+
+  static Future<bool> _defaultCanBindPort(int port) async {
+    ServerSocket? server;
+    try {
+      server = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      await server?.close();
+    }
+  }
+
+  Future<int> findAvailableBackupPort({int preferredStart = 27891}) async {
+    for (var candidate = preferredStart; candidate < preferredStart + 25; candidate++) {
+      if (candidate == 7890 || candidate == 7891) continue;
+      if (await _canBindPort(candidate)) {
+        return candidate;
+      }
+    }
+    return preferredStart;
+  }
+
+  Future<AiPortConflictInfo> inspect({
+    required int port,
+    required bool ownedByMclash,
+  }) async {
+    final backupPort = await findAvailableBackupPort(
+      preferredStart: port == 27890 ? 27891 : 27890,
+    );
+    if (ownedByMclash) {
+      return AiPortConflictInfo(
+        hasConflict: false,
+        port: port,
+        ownerLabel: '',
+        hasClashVerge: false,
+        hasExternalGuardProcess: false,
+        suggestedBackupPort: backupPort,
+      );
+    }
+
+    final tcpOccupied = await _tcpProbe('127.0.0.1', port);
+    final bindable = tcpOccupied ? false : await _canBindPort(port);
+    if (!tcpOccupied && bindable) {
+      return AiPortConflictInfo(
+        hasConflict: false,
+        port: port,
+        ownerLabel: '',
+        hasClashVerge: false,
+        hasExternalGuardProcess: false,
+        suggestedBackupPort: backupPort,
+      );
+    }
+
+    var lsofCommandName = '';
+    var hasClashVerge = false;
+    var hasExternalGuard = false;
+
+    if (Platform.isMacOS || Platform.isLinux) {
+      try {
+        final lsof = await _runProcess('/usr/sbin/lsof', [
+          '-nP',
+          '-iTCP:$port',
+          '-sTCP:LISTEN',
+          '-Fc',
+        ]);
+        for (final line in lsof.stdout.toString().split('\n')) {
+          if (line.startsWith('c') && line.length > 1) {
+            final cmd = line.substring(1).trim();
+            if (cmd.isNotEmpty && cmd != 'FlClashCore' && cmd != 'com.follow.mclash.core') {
+              lsofCommandName = cmd;
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+
+      try {
+        final ps = await _runProcess('/usr/bin/pgrep', [
+          '-fl',
+          'verge-mihomo|clash-verge|Clash Verge|ai-exit-guard|SSAFE',
+        ]);
+        final out = ps.stdout.toString();
+        if (out.contains('verge-mihomo') ||
+            out.contains('clash-verge') ||
+            out.contains('Clash Verge')) {
+          hasClashVerge = true;
+        }
+        if (out.contains('ai-exit-guard') || out.contains('SSAFE')) {
+          hasExternalGuard = true;
+        }
+      } catch (_) {}
+    } else if (Platform.isWindows) {
+      try {
+        final tl = await _runProcess('tasklist', ['/FO', 'CSV', '/NH']);
+        final out = tl.stdout.toString().toLowerCase();
+        if (out.contains('verge-mihomo') || out.contains('clash-verge') || out.contains('clash verge')) {
+          hasClashVerge = true;
+        }
+      } catch (_) {}
+    }
+
+    final String ownerLabel;
+    if (hasClashVerge ||
+        lsofCommandName.toLowerCase().contains('verge') ||
+        lsofCommandName.toLowerCase().contains('mihomo')) {
+      ownerLabel = 'Clash Verge 本地核心';
+    } else if (lsofCommandName.isNotEmpty &&
+        !lsofCommandName.toUpperCase().contains('SSAFE') &&
+        !lsofCommandName.toLowerCase().contains('ai-exit-guard')) {
+      ownerLabel = lsofCommandName;
+    } else if (hasExternalGuard) {
+      ownerLabel = '外部本地代理服务';
+    } else {
+      ownerLabel = '其他本地代理进程';
+    }
+
+    return AiPortConflictInfo(
+      hasConflict: true,
+      port: port,
+      ownerLabel: ownerLabel,
+      hasClashVerge: hasClashVerge,
+      hasExternalGuardProcess: hasExternalGuard,
+      suggestedBackupPort: backupPort,
+    );
+  }
+}

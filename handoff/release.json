@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "project": "mclash",
+  "name": "Mclash",
+  "version": "0.9.1-2026100202",
+  "channel": "stable",
+  "websiteMode": "existing",
+  "websiteDecision": "explicit",
+  "releasedAt": "2026-10-02T12:15:58+00:00",
+  "notes": "0.9.1：修复全局模式只改模式标识、实际出口仍为 DIRECT 的问题。\n进入全局前确认内核出口，保存当前订阅的 GLOBAL 选择，并在重启与配置重载时恢复。\n修复延迟配置写入、取消操作和保存失败造成的模式与运行状态不一致。\n识别嵌套代理组失效后退回直连，保留用户明确选择的 DIRECT 与引擎自动策略。\n按现有“切换时关闭连接”设置处理旧连接，避免浏览器沿用原直连隧道。\n修复内核无回执被当作成功，以及重载先开始接流量、后恢复选择的时序。\n保留 mihomo 1.19.32、原应用身份、订阅与设置；全局路由与 TUN 接管保持独立。\n本安装包支持 Apple Silicon Mac，最低 macOS 13，不适用于 Intel Mac。\n安装后需导入自己的有效订阅或配置。",
+  "publisherSignature": "mowater.top · design by sky",
+  "downloads": [
+    {
+      "file": "Mclash-0.9.1-2026100202-macos-arm64.dmg",
+      "label": "下载 Mclash",
+      "platform": "macOS 13+ · Apple Silicon",
+      "sha256": "f900956d75e5907ed0b432ae6c1117514efc88828330ac08eeb2e7775381bc75",
+      "size": 76735451,
+      "url": "/downloads/stable/0.9.1-2026100202/Mclash-0.9.1-2026100202-macos-arm64.dmg"
+    }
+  ],
+  "jobId": "20261002-201557-21b8998f",
+  "artifacts": [
+    {
+      "file": "Mclash-0.9.1-2026100202-macos-arm64.dmg",
+      "label": "下载 Mclash",
+      "platform": "macOS 13+ · Apple Silicon",
+      "sha256": "f900956d75e5907ed0b432ae6c1117514efc88828330ac08eeb2e7775381bc75",
+      "size": 76735451
+    }
+  ]
+}

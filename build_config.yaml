@@ -1,0 +1,2 @@
+tags: with_gvisor
+go_ldflags: -w -s -X github.com/metacubex/mihomo/constant.Version=v1.19.34-mclash.1

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "slug": "mclash",
+  "name": "Mclash",
+  "projectDir": "/Users/fengyang-macbook-m2max/Desktop/myappcode/FlClash",
+  "channel": "stable",
+  "websiteMode": "existing",
+  "domain": "mclash.morewater.top",
+  "description": "Mclash for Mac，同时支持 Apple Silicon (arm64) 与 Intel (x86_64)，适用于 macOS 13 或更新版本。",
+  "publisherSignature": "morewater.top · design by sky",
+  "versionCommand": "awk '/^version:/ { print $2; exit }' pubspec.yaml | tr '+' '-'",
+  "buildCommand": "MCLASH_NOTARY_PROFILE='{notaryProfile}' bash tools/mclash_appops_build.sh",
+  "verifyCommands": [
+    "xcrun stapler validate 'dist/macos-release/Mclash-{version}-macos-arm64.dmg'",
+    "spctl --assess --type open --context context:primary-signature --verbose=2 'dist/macos-release/Mclash-{version}-macos-arm64.dmg'",
+    "xcrun stapler validate 'dist/macos-release/Mclash-{version}-macos-x64.dmg'",
+    "spctl --assess --type open --context context:primary-signature --verbose=2 'dist/macos-release/Mclash-{version}-macos-x64.dmg'"
+  ],
+  "releaseNotesCommand": "cat website/release-notes.txt",
+  "websiteDir": "/Users/fengyang-macbook-m2max/Desktop/myappcode/FlClash/website",
+  "websiteVersionCommand": "python3 publish.py version",
+  "websitePublishCommand": "python3 publish.py publish",
+  "websiteVerifyCommands": [
+    "python3 publish.py verify"
+  ],
+  "artifacts": [
+    {
+      "glob": "dist/macos-release/Mclash-{version}-macos-arm64.dmg",
+      "label": "下载 Apple Silicon 版",
+      "platform": "macOS 13+ · Apple Silicon (M1–M4)"
+    },
+    {
+      "glob": "dist/macos-release/Mclash-{version}-macos-x64.dmg",
+      "label": "下载 Intel 芯片版",
+      "platform": "macOS 13+ · Intel (x86_64)"
+    }
+  ],
+  "websiteDecision": "explicit"
+}

@@ -1,0 +1,16 @@
+export 'ai_shield_audit.dart';
+export 'ai_shield_compiler.dart';
+export 'ai_shield_conflict.dart';
+export 'ai_shield_models.dart';
+export 'ai_shield_provider.dart';
+export 'ai_shield_sidecar_stub.dart';
+export 'ai_shield_view.dart';
+export 'tabs/ai_apps_launcher_tab.dart';
+export 'tabs/ai_cockpit_tab.dart';
+export 'tabs/ai_defense_channels_tab.dart';
+export 'tabs/ai_logs_backups_tab.dart';
+export 'tabs/ai_purity_audit_tab.dart';
+export 'tabs/ai_telemetry_matrix_tab.dart';
+export 'widgets/ai_quick_guide_drawer.dart';
+export 'widgets/ai_telemetry_charts.dart';
+export 'widgets/ai_topology_3d_stage.dart';

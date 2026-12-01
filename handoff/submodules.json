@@ -1,0 +1,17 @@
+{
+  "core/Clash.Meta": {
+    "head": "ee6853e416784c0e63e7551ab9896b6463cad51d",
+    "tree": "373bbfd95d9fb53804631d6f29c399c52ea61878",
+    "commit": "tree 373bbfd95d9fb53804631d6f29c399c52ea61878\nparent 88dcbf7f1614a67c3b36b848ee3592dfa92ada36\nauthor chen08209 <chen08209@gmail.com> 1768986331 +0800\ncommitter dalan <dalan@dalanMac-mini.local> 1790859951 +0800\n\nfeat: support FlClash\n"
+  },
+  "plugins/flutter_distributor": {
+    "head": "cdeeef2d8f8325bb6ae0bc86b39f56e4325d1a58",
+    "tree": "f6f1e52fe6880d46908614653d72a8b03c1f42e9",
+    "commit": "tree f6f1e52fe6880d46908614653d72a8b03c1f42e9\nparent 4a8384e48a562bca652e1f9b3073e18999688f9d\nauthor chen08209 <chen08209@gmail.com> 1709477033 +0800\ncommitter chen08209 <chen08209@gmail.com> 1746102665 +0800\n\ninit FlClash\n"
+  },
+  "plugins/tray_manager": {
+    "head": "6163dc8f62f6f177a85072b0e1e2eee76fed54f0",
+    "tree": "92fc7d083c110f8e4ef9e653707e90f6b63bef69",
+    "commit": "tree 92fc7d083c110f8e4ef9e653707e90f6b63bef69\nparent d7ec4be4797a4f926d56ca513a62c697594d6d32\nauthor chen08209 <chen08209@gmail.com> 1739791090 +0800\ncommitter chen08209 <chen08209@gmail.com> 1764574495 +0800\n\nOptimize macos statusItem\n"
+  }
+}

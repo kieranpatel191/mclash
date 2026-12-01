@@ -1,0 +1,15 @@
+script_template: inno_setup.iss
+app_id: 8E6A4C92-3F1D-5B7E-9A24-6C8D1E0F4B3A
+app_name: Mclash
+publisher_name: morewater.top
+publisher_url: https://mclash.morewater.top
+display_name: Mclash
+executable_name: Mclash.exe
+install_dir_name: "{autopf64}\\Mclash"
+create_desktop_icon: true
+setup_icon_file: ..\windows\runner\resources\app_icon.ico
+locales:
+  - lang: zh
+    file: ..\windows\packaging\exe\ChineseSimplified.isl
+  - lang: en
+privileges_required: admin

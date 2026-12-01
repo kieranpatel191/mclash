@@ -1,0 +1,27 @@
+From 9c35d37b539d4880d3e06a63b8a192af0b027b86 Mon Sep 17 00:00:00 2001
+From: chen08209 <chen08209@gmail.com>
+Date: Sat, 21 Nov 2026 00:36:46 +0800
+Subject: [PATCH 2/3] fix: spell msftncsi in the default fake-ip filter
+
+---
+ config/config.go | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/config/config.go b/config/config.go
+index bd4ef13..b541ed2 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -529,8 +529,8 @@ func DefaultRawConfig() *RawConfig {
+ 				"tls://223.5.5.5:853",
+ 			},
+ 			FakeIPFilter: []string{
+-				"dns.msftnsci.com",
+-				"www.msftnsci.com",
++				"dns.msftncsi.com",
++				"www.msftncsi.com",
+ 				"www.msftconnecttest.com",
+ 			},
+ 			FakeIPFilterMode: C.FilterBlackList,
+-- 
+2.50.1 (Apple Git-155)
+
