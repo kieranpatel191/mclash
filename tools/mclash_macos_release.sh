@@ -119,13 +119,27 @@ notary_submit_reliable() {
   local attempt
   for attempt in 1 2 3; do
     echo "Submitting $(basename "$file_path") to Apple Notary (attempt $attempt/3)..."
-    if env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
-      python3 - "$file_path" "$NOTARY_PROFILE" "$NOTARY_TIMEOUT" <<'PY'
-import re, subprocess, sys
-path, profile, timeout_str = sys.argv[1], sys.argv[2], sys.argv[3]
+    if python3 - "$file_path" "$NOTARY_PROFILE" "$NOTARY_TIMEOUT" "$attempt" <<'PY'
+import os, re, socket, subprocess, sys
+path, profile, timeout_str, attempt = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 m = re.match(r"^(\d+)([smh]?)$", timeout_str.strip())
 mult = {"s": 1, "m": 60, "h": 3600, "": 1}
 py_timeout = (int(m.group(1)) * mult[m.group(2)] + 60) if m else 1860
+env = dict(os.environ)
+proxy_alive = False
+try:
+    with socket.create_connection(("127.0.0.1", 7890), timeout=0.5):
+        proxy_alive = True
+except OSError:
+    pass
+if proxy_alive and attempt != 3:
+    env["HTTPS_PROXY"] = "http://127.0.0.1:7890"
+    env["HTTP_PROXY"] = "http://127.0.0.1:7890"
+    env["https_proxy"] = "http://127.0.0.1:7890"
+    env["http_proxy"] = "http://127.0.0.1:7890"
+else:
+    for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        env.pop(k, None)
 try:
     proc = subprocess.run(
         [
@@ -134,6 +148,7 @@ try:
             "--wait",
             "--timeout", timeout_str,
         ],
+        env=env,
         timeout=py_timeout,
     )
     sys.exit(proc.returncode)
@@ -378,34 +393,38 @@ main() {
   require_notary_profile
 
   echo "Building macOS Release ($TARGET_ARCH)..."
-  unset PUB_HOSTED_URL
-  flutter pub get --offline --enforce-lockfile
-
-  if [[ "$TARGET_ARCH" == "arm64" ]]; then
-    bash tools/mclash_stage_ssafe_engine.sh --arch arm64
-    bash plugins/setup/buildkit/run_build_tool.sh macos --arch arm64
-  elif [[ "$TARGET_ARCH" == "x64" ]]; then
-    bash tools/mclash_stage_ssafe_engine.sh --arch x86_64
-    bash plugins/setup/buildkit/run_build_tool.sh macos --arch amd64
-  else
-    bash tools/mclash_stage_ssafe_engine.sh --universal
-    bash plugins/setup/buildkit/run_build_tool.sh macos --arch universal
-  fi
-
-  RUBYOPT=-rlogger flutter build macos --release --no-pub --dart-define=APP_ENV=stable
   mkdir -p "$OUT_DIR"
+  if [[ "${MCLASH_REUSE_BUILD:-0}" == "1" && -d "$BASE_APP_PATH" && -x "$ROOT_DIR/libclash/macos/FlClashCore-arm64" && -x "$ROOT_DIR/libclash/macos/FlClashCore-amd64" ]]; then
+    echo "Reusing already-compiled Release mclash.app and FlClashCore slices..."
+  else
+    unset PUB_HOSTED_URL
+    flutter pub get --offline --enforce-lockfile
 
-  if [[ "$TARGET_ARCH" == "dual" || "$TARGET_ARCH" == "arm64" || "$TARGET_ARCH" == "universal" ]]; then
-    run_core_smoke_and_tests "$ROOT_DIR/libclash/macos/FlClashCore-arm64" "arm64"
-  fi
-  if [[ "$TARGET_ARCH" == "dual" || "$TARGET_ARCH" == "x64" || "$TARGET_ARCH" == "universal" ]]; then
-    if can_run_x86_64_on_host; then
-      run_core_smoke_and_tests "$ROOT_DIR/libclash/macos/FlClashCore-amd64" "x86_64"
-      if [[ -x "$ROOT_DIR/libclash/macos/ssafe-engine-x86_64" ]]; then
-        /usr/bin/arch -x86_64 "$ROOT_DIR/libclash/macos/ssafe-engine-x86_64" --help >/dev/null
-      fi
+    if [[ "$TARGET_ARCH" == "arm64" ]]; then
+      bash tools/mclash_stage_ssafe_engine.sh --arch arm64
+      bash plugins/setup/buildkit/run_build_tool.sh macos --arch arm64
+    elif [[ "$TARGET_ARCH" == "x64" ]]; then
+      bash tools/mclash_stage_ssafe_engine.sh --arch x86_64
+      bash plugins/setup/buildkit/run_build_tool.sh macos --arch amd64
     else
-      echo "Skipping x86_64 runtime execution check (Rosetta 2 not installed on arm64 host)."
+      bash tools/mclash_stage_ssafe_engine.sh --universal
+      bash plugins/setup/buildkit/run_build_tool.sh macos --arch universal
+    fi
+
+    RUBYOPT=-rlogger flutter build macos --release --no-pub --dart-define=APP_ENV=stable
+
+    if [[ "$TARGET_ARCH" == "dual" || "$TARGET_ARCH" == "arm64" || "$TARGET_ARCH" == "universal" ]]; then
+      run_core_smoke_and_tests "$ROOT_DIR/libclash/macos/FlClashCore-arm64" "arm64"
+    fi
+    if [[ "$TARGET_ARCH" == "dual" || "$TARGET_ARCH" == "x64" || "$TARGET_ARCH" == "universal" ]]; then
+      if can_run_x86_64_on_host; then
+        run_core_smoke_and_tests "$ROOT_DIR/libclash/macos/FlClashCore-amd64" "x86_64"
+        if [[ -x "$ROOT_DIR/libclash/macos/ssafe-engine-x86_64" ]]; then
+          /usr/bin/arch -x86_64 "$ROOT_DIR/libclash/macos/ssafe-engine-x86_64" --help >/dev/null
+        fi
+      else
+        echo "Skipping x86_64 runtime execution check (Rosetta 2 not installed on arm64 host)."
+      fi
     fi
   fi
 
