@@ -204,6 +204,9 @@ func updateConfig(params *UpdateParams) error {
 		adapter.UnifiedDelay.Store(general.UnifiedDelay)
 	}
 	if params.Mode != nil {
+		if *params.Mode != tunnel.Rule && len(currentConfig.SubRules["mclash-ai-ingress"]) > 0 {
+			return fmt.Errorf("refusing mode switch to %s while AI Shield ingress uses rule-mode sub-rules; reload hard-locked profile first", params.Mode.String())
+		}
 		general.Mode = *params.Mode
 		tunnel.SetMode(general.Mode)
 	}
@@ -216,9 +219,13 @@ func updateConfig(params *UpdateParams) error {
 		resolver.DisableIPv6 = !general.IPv6
 	}
 	if params.ExternalController != nil {
+		if isPrivilegedProcess() && *params.ExternalController != "" {
+			return fmt.Errorf("privileged core forbids external-controller HTTP listener")
+		}
 		currentConfig.Controller.ExternalController = *params.ExternalController
 		route.ReCreateServer(&route.Config{
-			Addr: currentConfig.Controller.ExternalController,
+			Addr:   currentConfig.Controller.ExternalController,
+			Secret: currentConfig.Controller.Secret,
 		})
 	}
 

@@ -40,11 +40,12 @@ void main() {
       expect(redacted, isNot(contains('abc999')));
       expect(redacted, isNot(contains('alice')));
       expect(redacted, isNot(contains('Hunter2')));
-      expect(redacted, contains('https://sub.airport-secret.com/<REDACTED_SUBSCRIPTION_PATH>'));
+      expect(redacted, isNot(contains('sub.airport-secret.com')));
+      expect(redacted, contains('https://<REDACTED_HOST>/<REDACTED_SUBSCRIPTION_PATH>'));
       expect(redacted, contains('trojan://<REDACTED_ENDPOINT>'));
       expect(redacted, isNot(contains('240e:3b0::1')));
       expect(redacted, isNot(contains('2606:4700')));
-      expect(redacted, contains('<REDACTED_IPV6>'));
+      expect(redacted, contains('[<REDACTED_IPV6>]:443'));
       expect(redacted, isNot(contains('realperson')));
       expect(redacted, contains('/Users/<USER>/Downloads/Mclash.app'));
       expect(redacted, isNot(contains('550e8400-e29b-41d4-a716-446655440000')));

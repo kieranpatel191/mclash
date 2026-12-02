@@ -81,6 +81,7 @@ UpdateParams updateParams(Ref ref) {
   final routeMode = ref.watch(
     networkSettingProvider.select((state) => state.routeMode),
   );
+  final mixedPortOverride = ref.watch(transientMixedPortOverrideProvider);
   return ref.watch(
     patchClashConfigProvider.select(
       (state) => UpdateParams(
@@ -93,7 +94,7 @@ UpdateParams updateParams(Ref ref) {
         tcpConcurrent: state.tcpConcurrent,
         externalController: state.externalController,
         unifiedDelay: state.unifiedDelay,
-        mixedPort: state.mixedPort,
+        mixedPort: mixedPortOverride ?? state.mixedPort,
       ),
     ),
   );
@@ -103,22 +104,24 @@ UpdateParams updateParams(Ref ref) {
 ProxyState proxyState(Ref ref) {
   final suspend = ref.watch(suspendProvider);
   final isStart = ref.watch(runTimeProvider.select((state) => state != null));
+  final escalating = ref.watch(inPrivilegeEscalationProvider);
   final vm2 = ref.watch(
     networkSettingProvider.select(
       (state) => VM2(state.systemProxy, state.bypassDomain),
     ),
   );
+  final mixedPortOverride = ref.watch(transientMixedPortOverrideProvider);
   final mixedPort = ref.watch(
     patchClashConfigProvider.select((state) => state.mixedPort),
   );
+  final coreConnected = ref.watch(coreStatusProvider) == CoreStatus.connected;
   return ProxyState(
     isStart:
         !suspend &&
-        isStart &&
-        ref.watch(coreStatusProvider) == CoreStatus.connected,
+        ((isStart && coreConnected) || (escalating && vm2.a)),
     systemProxy: vm2.a,
     bassDomain: vm2.b,
-    port: mixedPort,
+    port: mixedPortOverride ?? mixedPort,
   );
 }
 

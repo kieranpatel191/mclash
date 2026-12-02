@@ -82,9 +82,9 @@ class SmartProxyProbeSample {
       candidate: candidate,
       eventType: eventType,
       delayMs: delayMs,
-      success: delayMs >= 0,
+      success: delayMs > 0,
       createdAt: createdAt,
-      failureReason: delayMs < 0 ? 'timeout' : null,
+      failureReason: delayMs <= 0 ? 'timeout' : null,
       testUrl: testUrl,
     );
   }

@@ -22,7 +22,7 @@ class AboutView extends StatelessWidget {
               ),
               const SizedBox(height: 24),
               Text(
-                '基于FICLASH内核改进，感谢JUNE2和ARUE。',
+                '基于 FlClash 内核改进，感谢 JUNE2 和 ARUE。',
                 textAlign: TextAlign.center,
                 style: context.textTheme.bodyLarge,
               ),

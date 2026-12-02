@@ -50,8 +50,9 @@ func TestSetupConfigSelectionBeforeRunning(t *testing.T) {
 	if home == "" {
 		// The real executor owns process-wide singletons and background workers.
 		// Isolate them instead of restoring a partially applied runtime in tests.
+		isolatedHome := scopedTestHomeDir(t)
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSetupConfigSelectionBeforeRunning$", "-test.v", "-test.timeout=20s")
-		cmd.Env = append(os.Environ(), homeEnv+"="+t.TempDir())
+		cmd.Env = append(os.Environ(), homeEnv+"="+isolatedHome)
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("isolated reload regression: %v\n%s", err, output)

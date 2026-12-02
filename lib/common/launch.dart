@@ -11,9 +11,10 @@ class AutoLaunch {
   static AutoLaunch? _instance;
 
   AutoLaunch._internal() {
+    final exe = Platform.resolvedExecutable;
     launchAtStartup.setup(
       appName: appName,
-      appPath: Platform.resolvedExecutable,
+      appPath: Platform.isWindows && !exe.startsWith('"') ? '"$exe"' : exe,
     );
   }
 

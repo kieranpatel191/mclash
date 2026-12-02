@@ -89,12 +89,28 @@ AiShieldCompileResult injectAiShieldConfig({
     suffix++;
   }
 
-  // AI 护航成员白名单：显式剔除 DIRECT / COMPATIBLE / REJECT，防止异常配置混入直连出口。
-  final selectableAiMembers = Set<String>.from(validProxyNames)
-    ..remove('DIRECT')
-    ..remove('COMPATIBLE')
-    ..remove('REJECT')
-    ..remove('PASS');
+  // AI 护航成员白名单：仅允许真实叶子代理节点（显式剔除 proxy-groups 子组及 DIRECT/REJECT/COMPATIBLE/PASS），
+  // 杜绝嵌套子组（如“自动选择”指向 HK/DIRECT）绕过区域与防直连校验。
+  final existingGroupNames = <String>{
+    for (final g in groups)
+      if (g is Map && g['name'] is String) g['name'] as String,
+  };
+  final leafProxyNames = <String>{
+    for (final p in List<dynamic>.from(rawConfig['proxies'] ?? const []))
+      if (p is Map && p['name'] is String && (p['name'] as String).isNotEmpty)
+        p['name'] as String,
+  };
+  final selectableAiMembers =
+      (leafProxyNames.isNotEmpty
+              ? Set<String>.from(leafProxyNames)
+              : Set<String>.from(validProxyNames))
+          .difference(existingGroupNames)
+        ..remove('DIRECT')
+        ..remove('COMPATIBLE')
+        ..remove('REJECT')
+        ..remove('REJECT-DROP')
+        ..remove('PASS')
+        ..remove('GLOBAL');
 
   final rawPinned = aiLane.target?.proxyName.trim() ?? '';
   final pinnedValid =
@@ -195,6 +211,56 @@ AiShieldCompileResult injectAiShieldConfig({
       'payload': kAiShieldBootstrapDomains,
     };
     aiRuleProviderNames.add(providerName);
+  }
+
+  // 防 TUN 模式下 AI 域名 DNS 泄露（redir-host / normal / fake-ip-filter 通配符旁路）：
+  // 将核心 AI 域名与 AI 规则集统一绑定到走 AI 护航组隧道的加密 DoH，并从 fake-ip-filter 剔除 AI 域名。
+  if (!isCircuitBroken && rawConfig['dns'] is Map) {
+    final dnsMap = Map<String, dynamic>.from(rawConfig['dns'] as Map);
+    if (dnsMap['enable'] == true ||
+        (rawConfig['tun'] is Map && rawConfig['tun']['enable'] == true)) {
+      final policy = dnsMap['nameserver-policy'] is Map
+          ? Map<String, dynamic>.from(dnsMap['nameserver-policy'] as Map)
+          : <String, dynamic>{};
+      final encryptedAiResolver = <String>[
+        'https://cloudflare-dns.com/dns-query#$groupName&h3=false',
+        'https://dns.google/dns-query#$groupName&h3=false',
+      ];
+      for (final providerName in aiRuleProviderNames) {
+        policy['rule-set:$providerName'] = encryptedAiResolver;
+      }
+      String bareDomain(String d) => d
+          .trim()
+          .toLowerCase()
+          .replaceFirst(RegExp(r'^(?:\+\.|\*\.|\.)+'), '')
+          .replaceFirst(RegExp(r'\.+$'), '');
+      final normalizedAiDomains = <String>{
+        ...kAiShieldBootstrapDomains.map(bareDomain),
+        if (shieldConfig.pinBrowserAuthDomains)
+          ...kAiShieldBrowserAuthDomains.map(bareDomain),
+        ...aiLane.extraDomains.map(bareDomain),
+      }..remove('');
+      for (final bare in normalizedAiDomains) {
+        policy['+.$bare'] = encryptedAiResolver;
+      }
+      dnsMap['nameserver-policy'] = policy;
+
+      if (dnsMap['enhanced-mode']?.toString().toLowerCase() == 'fake-ip' &&
+          dnsMap['fake-ip-filter'] is List) {
+        final protectedSuffixes = <String>{
+          ...kAiShieldBootstrapDomains.map(bareDomain),
+          ...kAiShieldBrowserAuthDomains.map(bareDomain),
+          ...aiLane.extraDomains.map(bareDomain),
+        }..remove('');
+        dnsMap['fake-ip-filter'] = (dnsMap['fake-ip-filter'] as List).where((
+          item,
+        ) {
+          final stripped = bareDomain(item.toString());
+          return !protectedSuffixes.contains(stripped);
+        }).toList();
+      }
+      rawConfig['dns'] = dnsMap;
+    }
   }
 
   // 注入独立禁 UDP 监听专口（127.0.0.1:<dedicatedPort>）及专属 sub-rules。

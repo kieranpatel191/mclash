@@ -223,8 +223,9 @@ class _LoopbackItem extends StatelessWidget {
       subtitle: Text(context.appLocalizations.loopbackDesc),
       onTap: () {
         windows?.runas(
-          '"${join(dirname(Platform.resolvedExecutable), "EnableLoopback.exe")}"',
+          join(dirname(Platform.resolvedExecutable), 'EnableLoopback.exe'),
           '',
+          showCmd: 1,
         );
       },
     );

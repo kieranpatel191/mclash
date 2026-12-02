@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:fl_clash/custom/custom.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -83,16 +84,31 @@ class AiBeginnerOnboardingRail extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < steps.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 10),
-                  Expanded(child: _buildStepCard(theme, steps[i])),
-                ],
-              ],
-            ),
+          LayoutBuilder(
+            builder: (context, stepConstraints) {
+              if (stepConstraints.maxWidth < 620) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < steps.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 8),
+                      _buildStepCard(theme, steps[i]),
+                    ],
+                  ],
+                );
+              }
+              return IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < steps.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 10),
+                      Expanded(child: _buildStepCard(theme, steps[i])),
+                    ],
+                  ],
+                ),
+              );
+            },
           ),
         ],
       ),
@@ -624,13 +640,20 @@ class AiQuickGuideDrawer extends StatelessWidget {
 
 /// 可视化固定海外节点选择抽屉（彻底替代密集的原生 DropdownButton）。
 Future<void> showAiNodePickerSheet(BuildContext context, WidgetRef ref) async {
-  final allCandidates = ref
-      .read(beginnerHomeControllerProvider)
-      .laneAllCandidates()
+  final rawAll = ref.read(beginnerHomeControllerProvider).laneAllCandidates();
+  final allCandidates = rawAll
       .where((c) => isAiSupportedRegion(c.countryCode) != false)
       .toList();
 
   if (allCandidates.isEmpty) {
+    final hasProfiles = ref.read(profilesProvider).isNotEmpty;
+    globalState.showNotifier(
+      !hasProfiles
+          ? '请先前往左侧「订阅」导入有效配置，再选择 AI 护航海外节点'
+          : (rawAll.isNotEmpty
+                ? '当前订阅仅检出受限地区节点（如 HK/CN/RU），AI 护航仅允许绑定美/日/新/英等合规地区节点'
+                : '当前尚未加载出可用代理节点，请先确认订阅有效或开启主连接刷新'),
+    );
     return;
   }
 

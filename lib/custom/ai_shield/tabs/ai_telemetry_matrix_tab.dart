@@ -214,56 +214,71 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
                 ],
               ),
               const SizedBox(height: 14),
-              // 3 KPI Wells
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: _kpiWell(
-                        theme: theme,
-                        title: '层2 本机自动化静默',
-                        value: host != null
-                            ? '${host.automatedProtectedCount}/${host.automatedTotalCount}'
-                            : '待检测',
-                        sub: host?.shellBlockInstalled == true
-                            ? '~/.zshrc 托管静默块与配置文件已启用'
-                            : '点击上方按钮自动备份并写入静默项',
-                        ok: host != null &&
-                            host.automatedTotalCount > 0 &&
-                            host.automatedProtectedCount ==
-                                host.automatedTotalCount,
-                      ),
+              // 3 KPI Wells (stack below 640px)
+              LayoutBuilder(
+                builder: (context, kpiConstraints) {
+                  final wells = <Widget>[
+                    _kpiWell(
+                      theme: theme,
+                      title: '层2 本机自动化静默',
+                      value: host != null && host.automatedTotalCount > 0
+                          ? '${host.automatedProtectedCount}/${host.automatedTotalCount}'
+                          : '就绪',
+                      sub: host?.shellBlockInstalled == true
+                          ? '本机托管静默块与配置文件已启用'
+                          : '点击上方按钮自动备份并写入静默项',
+                      ok: host != null &&
+                          host.automatedTotalCount > 0 &&
+                          host.automatedProtectedCount ==
+                              host.automatedTotalCount,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _kpiWell(
-                        theme: theme,
-                        title: '层3 内核精确域阻断',
-                        value: cfg.blockAgentTelemetryDomains
-                            ? '${host?.proxyRulesExpectedCount ?? 3}/${host?.proxyRulesExpectedCount ?? 3}'
-                            : '0/3',
-                        sub: '双轨拦截：专口子规则优先 REJECT + 全局进程规则',
-                        ok: cfg.blockAgentTelemetryDomains,
-                      ),
+                    _kpiWell(
+                      theme: theme,
+                      title: '层3 内核精确域阻断',
+                      value: cfg.blockAgentTelemetryDomains
+                          ? '${host?.proxyRulesExpectedCount ?? 3}/${host?.proxyRulesExpectedCount ?? 3}'
+                          : '0/3',
+                      sub: '双轨拦截：专口子规则优先 REJECT + 全局进程规则',
+                      ok: cfg.blockAgentTelemetryDomains,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _kpiWell(
-                        theme: theme,
-                        title: '层1 账号/应用内隐私核对',
-                        value: host != null
-                            ? '${host.manualConfirmedCount}/${host.manualTotalCount}'
-                            : '按指引核对',
-                        sub: (host?.dshTraceCount ?? 0) > 0
-                            ? '另只读检出 DSH 历史会话留痕 ${host!.dshTraceCount} 项'
-                            : '云端开关不由脚本代改，可按卡片指引确认',
-                        ok: host != null &&
-                            host.manualConfirmedCount >= host.manualTotalCount,
-                      ),
+                    _kpiWell(
+                      theme: theme,
+                      title: '层1 账号/应用内隐私核对',
+                      value: host != null && host.manualTotalCount > 0
+                          ? '${host.manualConfirmedCount}/${host.manualTotalCount}'
+                          : '按指引核对',
+                      sub: (host?.dshTraceCount ?? 0) > 0
+                          ? '另只读检出 DSH 历史会话留痕 ${host!.dshTraceCount} 项'
+                          : '云端开关不由脚本代改，可按卡片指引确认',
+                      ok: host != null &&
+                          host.manualTotalCount > 0 &&
+                          host.manualConfirmedCount >= host.manualTotalCount,
                     ),
-                  ],
-                ),
+                  ];
+                  if (kpiConstraints.maxWidth < 640) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < wells.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 8),
+                          wells[i],
+                        ],
+                      ],
+                    );
+                  }
+                  return IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: wells[0]),
+                        const SizedBox(width: 10),
+                        Expanded(child: wells[1]),
+                        const SizedBox(width: 10),
+                        Expanded(child: wells[2]),
+                      ],
+                    ),
+                  );
+                },
               ),
               const SizedBox(height: 12),
               // Policy Switches Strip

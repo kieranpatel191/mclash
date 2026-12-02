@@ -34,7 +34,11 @@ class CoreStartupFailure {
 
   bool get isCpuArchMismatch {
     final lower = rawError.toLowerCase();
-    if (lower.contains('bad cpu type') || lower.contains('exec format error')) {
+    if (lower.contains('bad cpu type') ||
+        lower.contains('exec format error') ||
+        lower.contains('os error 193') ||
+        lower.contains('os error 216') ||
+        lower.contains('not a valid win32 application')) {
       return true;
     }
     if (hostArch.isEmpty || coreArchs.isEmpty) {
@@ -62,8 +66,11 @@ class CoreStartupFailure {
   String get userMessage {
     if (isCpuArchMismatch) {
       final coreLabel = coreArchs.isEmpty ? '不兼容架构' : coreArchs.join('/');
+      if (Platform.isWindows) {
+        return '当前安装的内核架构 ($coreLabel) 与本机 Windows 系统（$hostArch）不兼容，因此节点列表无法加载。请前往官网下载对应的 Windows 64 位安装包覆盖安装，已有订阅会自动保留。';
+      }
       if (hostArch == 'x86_64' || hostArch == 'amd64') {
-        return '当前安装的内核仅支持 $coreLabel，无法在 Intel (x86_64) Mac 上启动，因此节点列表无法加载。请前往官网下载 Intel 芯片版（或通用版）覆盖安装，已有订阅会自动保留。';
+        return '当前安装的内核仅支持 $coreLabel，无法在 Intel (x86_64) Mac 上启动，因此节点列表无法加载。请前往官网下载 Intel 芯片版覆盖安装，已有订阅会自动保留。';
       }
       return '当前安装的内核仅支持 $coreLabel，与本机芯片（$hostArch）不匹配。请前往官网下载对应芯片版本覆盖安装。';
     }

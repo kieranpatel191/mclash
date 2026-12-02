@@ -124,9 +124,19 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   }
 
   rawConfig['external-controller'] = realPatchConfig.externalController.value;
+  rawConfig.remove('external-controller-unix');
+  rawConfig.remove('external-controller-pipe');
+  rawConfig.remove('external-controller-tls');
+  rawConfig.remove('external-doh-server');
+  rawConfig.remove('external-ui-name');
   rawConfig['external-ui'] = '';
   rawConfig['interface-name'] = '';
   rawConfig['external-ui-url'] = '';
+  if (rawConfig['ntp'] is Map) {
+    final ntpCopy = Map<String, dynamic>.from(rawConfig['ntp'] as Map);
+    ntpCopy['write-to-system'] = false;
+    rawConfig['ntp'] = ntpCopy;
+  }
   rawConfig['tcp-concurrent'] = realPatchConfig.tcpConcurrent;
   rawConfig['unified-delay'] = realPatchConfig.unifiedDelay;
   rawConfig['ipv6'] = realPatchConfig.ipv6;
@@ -141,10 +151,10 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   rawConfig['tproxy-port'] = realPatchConfig.tproxyPort;
   rawConfig['find-process-mode'] = realPatchConfig.findProcessMode.name;
   rawConfig['allow-lan'] = realPatchConfig.allowLan;
-  // A freshly constructed GLOBAL selector defaults to DIRECT until SetupAction
-  // confirms and applies the saved GLOBAL route; stage YAML in 'rule' mode while
-  // keeping realPatchConfig.mode intact for AI Shield listener hard-lock rules.
-  rawConfig['mode'] = realPatchConfig.mode == Mode.global
+  // Stage YAML in 'rule' mode whenever realPatchConfig.mode is non-rule so
+  // AI Shield listeners (:27890) can safely compile into hard-locked 'proxy:'
+  // mode BEFORE SetupAction commits Mode.global / Mode.direct live on the tunnel.
+  rawConfig['mode'] = realPatchConfig.mode != Mode.rule
       ? Mode.rule.name
       : realPatchConfig.mode.name;
   if (rawConfig['tun'] == null || rawConfig['tun'] is! Map) {
@@ -301,8 +311,10 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   // 注意必须在 proxy-groups 定稿后“追加”，绝不能覆盖（standard 模式下订阅自带组不在 data.proxyGroups 里）。
   final lanes = data.lanes.where((lane) {
     if (!lane.enable) return false;
-    // toDirect 场景(直连/游戏)不需要节点；其余场景需绑定节点。
-    return laneSceneInfoOf(lane.scene).toDirect || lane.target != null;
+    // AI 护航即使 target == null 也必须进入编译器触发 Fail-Closed REJECT 熔断组与 :27890 保护。
+    return lane.scene == LaneScene.ai ||
+        laneSceneInfoOf(lane.scene).toDirect ||
+        lane.target != null;
   }).toList();
   if (lanes.isNotEmpty) {
     final ruleProviders = Map<String, dynamic>.from(

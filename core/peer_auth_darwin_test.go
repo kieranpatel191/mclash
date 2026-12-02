@@ -3,6 +3,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -116,3 +117,61 @@ func TestSignedMclashProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLocalPeerTokenAndPidVersionMatchLiveSocket(t *testing.T) {
+	dir := "/tmp"
+	sockPath := filepath.Join(dir, "mclash_peertok_"+strconv.Itoa(os.Getpid())+".sock")
+	_ = os.Remove(sockPath)
+	defer os.Remove(sockPath)
+
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
+	if err != nil {
+		t.Fatalf("ListenUnix failed: %v", err)
+	}
+	defer ln.Close()
+
+	accepted := make(chan *net.UnixConn, 1)
+	go func() {
+		c, err := ln.AcceptUnix()
+		if err == nil {
+			accepted <- c
+		}
+	}()
+
+	client, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: sockPath, Net: "unix"})
+	if err != nil {
+		t.Fatalf("DialUnix failed: %v", err)
+	}
+	defer client.Close()
+
+	serverSide := <-accepted
+	defer serverSide.Close()
+
+	raw, err := client.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tok peerAuditIdentity
+	var tokErr error
+	if err := raw.Control(func(fd uintptr) {
+		tok, tokErr = getsockoptPeerAuditToken(int(fd))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if tokErr != nil {
+		t.Fatalf("getsockoptPeerAuditToken failed: %v", tokErr)
+	}
+	if tok.pid != os.Getpid() {
+		t.Fatalf("expected peer pid %d, got %d", os.Getpid(), tok.pid)
+	}
+	if tok.ruid != uint32(os.Getuid()) || tok.euid != uint32(os.Geteuid()) {
+		t.Fatalf("unexpected peer uids: %+v", tok)
+	}
+	if liveVer, ok := procPidVersion(os.Getpid()); !ok || liveVer != tok.pidVersion {
+		t.Fatalf("expected live pidversion (%d, ok=%v) to match socket audit token (%d)", liveVer, ok, tok.pidVersion)
+	}
+	if flags, sec, _, bsdErr := procBsdStartAndFlags(os.Getpid()); bsdErr != nil || sec == 0 || flags&procFlagTraced != 0 {
+		t.Fatalf("unexpected procBsdStartAndFlags: flags=0x%x sec=%d err=%v", flags, sec, bsdErr)
+	}
+}
+

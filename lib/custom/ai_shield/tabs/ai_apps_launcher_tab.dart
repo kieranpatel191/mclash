@@ -106,19 +106,27 @@ class AiAppsLauncherTab extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    MorewaterPulseDot(color: theme.sand, size: 8),
-                    const SizedBox(width: 8),
-                    Text(
-                      '连接提醒 · 建议切入专口（${issueApps.length} 款）',
-                      style: TextStyle(
-                        color: theme.sand,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        MorewaterPulseDot(color: theme.sand, size: 8),
+                        const SizedBox(width: 8),
+                        Text(
+                          '连接提醒 · 建议切入专口（${issueApps.length} 款）',
+                          style: TextStyle(
+                            color: theme.sand,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
                     ),
-                    const Spacer(),
                     Text(
                       '这些进程可能是在开启专口前启动的，安全重启即可锁定固定海外专线',
                       style: TextStyle(color: theme.muted, fontSize: 10.5),
@@ -156,7 +164,11 @@ class AiAppsLauncherTab extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       '正在运行受护（${healthyRunning.length} 款）',
@@ -166,7 +178,6 @@ class AiAppsLauncherTab extends ConsumerWidget {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const Spacer(),
                     Text(
                       '活跃连接经专口隔离或处于安全静默态',
                       style: TextStyle(color: theme.muted, fontSize: 10.5),
@@ -204,7 +215,11 @@ class AiAppsLauncherTab extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     '已安装待命入口（${standbyApps.length} 款）',
@@ -214,7 +229,6 @@ class AiAppsLauncherTab extends ConsumerWidget {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const Spacer(),
                   if (uninstalledCount > 0)
                     Text(
                       '已自动隐藏 $uninstalledCount 款本机未安装工具',

@@ -157,6 +157,11 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
           clearActivePort: true,
           clearRestoredMixedPort: !hasKeepRunIntent,
         );
+        if (!hasKeepRunIntent) {
+          ref
+              .read(transientMixedPortOverrideProvider.notifier)
+              .setOverride(null);
+        }
         pushEvent(
           severity: 'warn',
           title: hasKeepRunIntent ? '正在切换内核状态' : '主代理已停止运行',
@@ -166,9 +171,11 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
         );
         if (restoreMixed != null) {
           Future.microtask(() {
-            ref
-                .read(patchClashConfigProvider.notifier)
-                .update((s) => s.copyWith(mixedPort: restoreMixed));
+            if (ref.read(patchClashConfigProvider).mixedPort != restoreMixed) {
+              ref
+                  .read(patchClashConfigProvider.notifier)
+                  .update((s) => s.copyWith(mixedPort: restoreMixed));
+            }
           });
         }
       } else if (prev != true && next) {
@@ -396,7 +403,11 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
     }
   }
 
-  return [...verifiedTierBPlus, ...pendingUntested];
+  // Decision A4 backup qualification: Tier B+ audited nodes take top priority;
+  // untested same-country supported-region leaf nodes follow so Mihomo fallback
+  // + runAuditAndEnforceGate() can audit and auto-quarantine any <B node over :27890,
+  // while quarantined or cached <B nodes are permanently excluded.
+  return [...verifiedTierBPlus, ...pendingUntested].take(4).toList();
 });
 
 /// 派生当前 AI 护航实时展示状态（供「AI 护航」页签与首页 AI 微动效卡片同源订阅）。
@@ -492,7 +503,11 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
     status = AiShieldChannelStatus.portConflict;
   } else if (!isStart || runtime.isBusy) {
     status = AiShieldChannelStatus.starting;
-  } else if (activeExit == 'REJECT') {
+  } else if (aiGroup == null ||
+      activeExit == null ||
+      activeExit.isEmpty ||
+      activeExit == 'REJECT' ||
+      activeExit == 'DIRECT') {
     status = AiShieldChannelStatus.circuitBroken;
   } else if (mode != Mode.rule) {
     status = AiShieldChannelStatus.nonRuleHardLocked;
@@ -667,56 +682,86 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
     AiDomainStateItem(
       id: 'cliSandbox',
       layer: 'isolation',
-      title: '命令行内核网络牢笼',
-      phaseLabel: (host?.sandboxInstalled == true &&
-              (host?.installedWrappers.isNotEmpty ?? false))
-          ? '${host!.installedWrappers.length}/3 已同步'
-          : '可一键同步',
-      severity: (host?.sandboxInstalled == true &&
-              (host?.installedWrappers.isNotEmpty ?? false))
-          ? 'ok'
-          : 'warn',
-      summary: (host?.sandboxInstalled == true)
-          ? 'macOS Seatbelt 内核沙盒已封锁 CLI 外网直连、本机 DNS 与日常端口串线'
-          : '同步后可在系统内核层给 claude / codex / agy 套上防绕路围栏',
-      technicalHint: 'sandbox-exec (.sb) 阻断外网直连与 /var/run/mDNSResponder',
+      title: Platform.isMacOS ? '命令行内核网络牢笼' : '终端专口与虚拟网卡隔离',
+      phaseLabel: !Platform.isMacOS
+          ? (portOpen ? '专口隔离已启' : '按需启用')
+          : ((host?.sandboxInstalled == true &&
+                    (host?.installedWrappers.isNotEmpty ?? false))
+                ? '${host!.installedWrappers.length}/3 已同步'
+                : '可一键同步'),
+      severity: !Platform.isMacOS
+          ? (portOpen ? 'ok' : 'idle')
+          : ((host?.sandboxInstalled == true &&
+                    (host?.installedWrappers.isNotEmpty ?? false))
+                ? 'ok'
+                : 'warn'),
+      summary: !Platform.isMacOS
+          ? 'Windows/Linux 终端工具通过 :${summary.dedicatedPort} PowerShell 专口变量或深度代理 Wintun 隧道隔离'
+          : ((host?.sandboxInstalled == true)
+                ? 'macOS Seatbelt 内核沙盒已封锁 CLI 外网直连、本机 DNS 与日常端口串线'
+                : '同步后可在系统内核层给 claude / codex / agy 套上防绕路围栏'),
+      technicalHint: Platform.isMacOS
+          ? 'sandbox-exec (.sb) 阻断外网直连与 /var/run/mDNSResponder'
+          : 'PowerShell HTTPS_PROXY 专口锁定 + Wintun 规则分流',
     ),
     AiDomainStateItem(
       id: 'desktopTakeover',
       layer: 'isolation',
-      title: '桌面单图标无感守护',
-      phaseLabel: host?.desktopTakeoverActive == true ? '守护运行中' : '按需开启',
-      severity: host?.desktopTakeoverActive == true ? 'ok' : 'idle',
-      summary: host?.desktopTakeoverActive == true
-          ? '从程序坞直接点击 Claude / Codex / Orca 时自动挂载 :${summary.dedicatedPort} 专口'
-          : '开启后直接点程序坞图标也能自动注入专口环境变量',
-      technicalHint: '监听 NSWorkspace 启动事件自动注入专口参数，保持单图标',
+      title: Platform.isMacOS ? '桌面单图标无感守护' : '桌面客户端专口保护',
+      phaseLabel: !Platform.isMacOS
+          ? (portOpen ? '规则/专口就绪' : '待开启')
+          : (host?.desktopTakeoverActive == true ? '守护运行中' : '按需开启'),
+      severity: !Platform.isMacOS
+          ? (portOpen ? 'ok' : 'idle')
+          : (host?.desktopTakeoverActive == true ? 'ok' : 'idle'),
+      summary: !Platform.isMacOS
+          ? '开启 AI 护航后，系统代理与深度代理下的 AI 流量自动锁定独立纯净出口组'
+          : (host?.desktopTakeoverActive == true
+                ? '从程序坞直接点击 Claude / Codex / Orca 时自动挂载 :${summary.dedicatedPort} 专口'
+                : '开启后直接点程序坞图标也能自动注入专口环境变量'),
+      technicalHint: Platform.isMacOS
+          ? '监听 NSWorkspace 启动事件自动注入专口参数，保持单图标'
+          : '顶层 AI 规则集与登录域同源绑定自动接管桌面客户端',
     ),
     AiDomainStateItem(
       id: 'shellClobber',
       layer: 'isolation',
       title: '子进程代理防覆盖',
-      phaseLabel: (host?.shellClobberCount ?? 0) == 0
-          ? '零冲突'
-          : '${host!.shellClobberCount} 处覆盖',
-      severity: (host?.shellClobberCount ?? 0) == 0 ? 'ok' : 'warn',
-      summary: (host?.shellClobberCount ?? 0) == 0
-          ? '~/.zshrc 未发现无条件写死日常代理，Codex 子进程专口不会被冲掉'
-          : '检测到 ${host!.shellClobberFiles.join('、')} 写死日常端口，可一键无损改为防覆盖写法',
-      technicalHint: '使用 \${HTTP_PROXY:-...} 保留父进程专口代理',
+      phaseLabel: host == null
+          ? '待扫描'
+          : ((host.shellClobberCount == 0)
+                ? '零冲突'
+                : '${host.shellClobberCount} 处覆盖'),
+      severity: host == null
+          ? 'idle'
+          : (host.shellClobberCount == 0 ? 'ok' : 'warn'),
+      summary: host == null
+          ? '刷新后检测终端配置文件是否硬编码覆盖专口代理变量'
+          : (host.shellClobberCount == 0
+                ? '${Platform.isWindows ? "PowerShell Profile" : "~/.zshrc"} 未发现硬编码覆盖日常代理，AI 子进程专口不会被冲掉'
+                : '检测到 ${host.shellClobberFiles.join('、')} 写死日常端口，建议改为条件保留写法'),
+      technicalHint: Platform.isWindows
+          ? '使用 if (-not \$env:HTTP_PROXY) 保留父进程专口代理'
+          : '使用 \${HTTP_PROXY:-...} 保留父进程专口代理',
     ),
     AiDomainStateItem(
       id: 'ipv6Guard',
       layer: 'environment',
       title: '物理网卡 IPv6 防漏',
-      phaseLabel: (host?.ipv6EnabledCount ?? 0) == 0
-          ? '已全部防漏'
-          : '${host!.ipv6EnabledCount} 块开启',
-      severity: (host?.ipv6EnabledCount ?? 0) == 0 ? 'ok' : 'warn',
-      summary: (host?.ipv6EnabledCount ?? 0) == 0
-          ? '本机活跃物理网卡均无全局 IPv6 旁路，杜绝双栈地区分裂'
-          : '检测到网卡开启公网 IPv6，建议关闭以防真实地区旁路暴露',
-      technicalHint: '扫描 en0/en1 全局 inet6 地址状态',
+      phaseLabel: host == null
+          ? '检测中'
+          : (host.ipv6EnabledCount == 0
+                ? '已全部防漏'
+                : '${host.ipv6EnabledCount} 块开启'),
+      severity: host == null
+          ? 'idle'
+          : (host.ipv6EnabledCount == 0 ? 'ok' : 'warn'),
+      summary: host == null
+          ? '正在检测本机活跃物理网卡是否存在公网 IPv6 双栈旁路'
+          : (host.ipv6EnabledCount == 0
+                ? '本机活跃物理网卡均无全局 IPv6 旁路，杜绝双栈地区分裂'
+                : '检测到网卡开启公网 IPv6，建议关闭或启用深度代理以防真实地区旁路暴露'),
+      technicalHint: '扫描本机活跃物理网卡全局 IPv6 地址状态',
     ),
     AiDomainStateItem(
       id: 'timeZoneAlign',
@@ -734,12 +779,16 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
       id: 'locationAndDns',
       layer: 'environment',
       title: '系统定位与远端解析',
-      phaseLabel: (host?.locationServicesState ?? 'off') == 'off'
+      phaseLabel: (host?.locationServicesState ?? 'unknown') == 'off'
           ? '定位已关 · 远端解析'
-          : '定位开启（留意）',
-      severity: (host?.locationServicesState ?? 'off') == 'off' ? 'ok' : 'idle',
-      summary: 'AI 域名经专口在远端出口解析，且从不向系统申请地理定位权限',
-      technicalHint: '只读核验定位总开关与 socks5h / HTTP CONNECT 远端解析',
+          : ((host?.locationServicesState ?? 'unknown') == 'unknown'
+                ? '远端加密解析'
+                : '定位开启（留意）'),
+      severity: (host?.locationServicesState ?? 'unknown') == 'off'
+          ? 'ok'
+          : 'idle',
+      summary: 'AI 域名经专口与隧道加密 DoH 在远端出口解析，且从不向系统申请地理定位权限',
+      technicalHint: 'AI 域名强制绑定加密 DoH 隧道解析与远端 CONNECT',
     ),
   ];
 
@@ -990,7 +1039,7 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
     if (report != null && !report.allDomainsConsistent) score -= 14;
     if (report?.purity.score != null && report!.purity.score! < 70) score -= 10;
     if ((host?.ipv6EnabledCount ?? 0) > 0) score -= 8;
-    if (host != null && !host.sandboxInstalled) score -= 4;
+    if (Platform.isMacOS && host != null && !host.sandboxInstalled) score -= 4;
     if ((host?.shellClobberCount ?? 0) > 0) score -= 4;
     if ((host?.sockets.everyday ?? 0) > 0) score -= 6;
     score = score.clamp(38, 100);
@@ -1233,20 +1282,14 @@ class AiShieldController {
             );
             runtimeNotifier.recordCoexistenceMixedPortRestore(currentMixedPort);
             ref
-                .read(patchClashConfigProvider.notifier)
-                .update(
-                  (s) => s
-                      .copyWith(mixedPort: bypassMixed, mode: Mode.rule)
-                      .copyWith
-                      .tun(enable: false),
-                );
-          } else {
-            ref
-                .read(patchClashConfigProvider.notifier)
-                .update(
-                  (s) => s.copyWith(mode: Mode.rule).copyWith.tun(enable: false),
-                );
+                .read(transientMixedPortOverrideProvider.notifier)
+                .setOverride(bypassMixed);
           }
+          ref
+              .read(patchClashConfigProvider.notifier)
+              .update(
+                (s) => s.copyWith(mode: Mode.rule).copyWith.tun(enable: false),
+              );
           ref
               .read(networkSettingProvider.notifier)
               .update((s) => s.copyWith(systemProxy: false));
@@ -1562,7 +1605,11 @@ class AiShieldController {
         .read(aiHostProtectionBridgeProvider)
         .buildSafeZshrcSnippet(everydayPort);
     await Clipboard.setData(ClipboardData(text: text));
-    globalState.showNotifier('已复制 ~/.zshrc 防覆盖代理写法');
+    globalState.showNotifier(
+      Platform.isWindows
+          ? '已复制 PowerShell Profile 防覆盖代理写法'
+          : '已复制 ~/.zshrc 防覆盖代理写法',
+    );
   }
 
   Future<void> copyCliWrapperCommand(String cliName) async {
@@ -1582,14 +1629,11 @@ class AiShieldController {
   }) async {
     final bridge = ref.read(aiHostProtectionBridgeProvider);
     final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
-    AiHostProtectionSnapshot? snap;
-    if (bridge.isSidecarAvailable) {
-      final port = ref.read(aiShieldConfigProvider).dedicatedPort;
-      final everydayPort = ref.read(patchClashConfigProvider).mixedPort;
-      snap = await bridge.queryStatus(port: port, everydayPort: everydayPort);
-      if (!_disposed && snap != null) {
-        runtimeNotifier.recordHostSnapshot(snap);
-      }
+    final port = ref.read(aiShieldConfigProvider).dedicatedPort;
+    final everydayPort = ref.read(patchClashConfigProvider).mixedPort;
+    final snap = await bridge.queryStatus(port: port, everydayPort: everydayPort);
+    if (!_disposed && snap != null) {
+      runtimeNotifier.recordHostSnapshot(snap);
     }
     if (!_disposed && recordOscilloscopeSample) {
       sampleLiveTelemetryTick();

@@ -50,6 +50,8 @@ void main() {
       expect(innoIss, contains('MclashHelperService'));
       expect(innoIss, contains('Mclash.exe'));
       expect(innoIss, contains('InitializeUninstall'));
+      expect(innoIss, contains('CurStepChanged'));
+      expect(innoIss, contains('CurUninstallStepChanged'));
     });
 
     test('embeds multi-resolution PNG frames in Windows app and tray ICO assets', () {

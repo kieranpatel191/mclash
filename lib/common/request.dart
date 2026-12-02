@@ -143,15 +143,41 @@ class Request {
     return res;
   }
 
+  Future<Map<String, String>> _helperHeaders() async {
+    if (!Platform.isWindows) return const {};
+    try {
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final programData =
+          Platform.environment['PROGRAMDATA'] ?? r'C:\ProgramData';
+      final candidates = <File>[
+        File('$exeDir\\helper.secret'),
+        File('$programData\\com.follow.mclash\\helper.secret'),
+      ];
+      for (final secretFile in candidates) {
+        if (await secretFile.exists()) {
+          final secret = (await secretFile.readAsString()).trim();
+          if (secret.isNotEmpty) {
+            return {'X-Mclash-Helper-Auth': secret};
+          }
+        }
+      }
+    } catch (_) {}
+    return const {};
+  }
+
   Future<bool> pingHelper() async {
     if (kDebugMode) return true;
     try {
+      final headers = await _helperHeaders();
       final response = await dio
           .get(
             'http://$localhost:$helperPort/ping',
-            options: Options(responseType: ResponseType.plain),
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: headers,
+            ),
           )
-          .timeout(const Duration(milliseconds: 2000));
+          .timeout(const Duration(milliseconds: 4000));
       if (response.statusCode != HttpStatus.ok) {
         return false;
       }
@@ -163,13 +189,17 @@ class Request {
 
   Future<bool> startCoreByHelper(String arg) async {
     try {
+      final headers = await _helperHeaders();
       final response = await dio
           .post(
             'http://$localhost:$helperPort/start',
             data: json.encode({'path': appPath.corePath, 'arg': arg}),
-            options: Options(responseType: ResponseType.plain),
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: headers,
+            ),
           )
-          .timeout(const Duration(milliseconds: 2000));
+          .timeout(const Duration(milliseconds: 12000));
       if (response.statusCode != HttpStatus.ok) {
         return false;
       }
@@ -182,12 +212,16 @@ class Request {
 
   Future<bool> stopCoreByHelper() async {
     try {
+      final headers = await _helperHeaders();
       final response = await dio
           .post(
             'http://$localhost:$helperPort/stop',
-            options: Options(responseType: ResponseType.plain),
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: headers,
+            ),
           )
-          .timeout(const Duration(milliseconds: 2000));
+          .timeout(const Duration(milliseconds: 5000));
       if (response.statusCode != HttpStatus.ok) {
         return false;
       }

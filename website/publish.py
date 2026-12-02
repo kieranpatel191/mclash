@@ -116,7 +116,35 @@ def ensure_vps_immutable_release(appops, config, project, job_id: str) -> None:
         capture_output=True,
         text=True,
     )
-    if probe.returncode == 0 and probe.stdout.strip() == local_sums:
+    if probe.returncode == 0:
+        remote_sums = probe.stdout.strip()
+        if remote_sums == local_sums:
+            return
+        remote_map = dict(
+            (parts[1], parts[0])
+            for line in remote_sums.splitlines()
+            if len(parts := line.split()) == 2
+        )
+        local_map = dict(
+            (parts[1], parts[0])
+            for line in local_sums.splitlines()
+            if len(parts := line.split()) == 2
+        )
+        # Strictly forbid mutating any already-published artifact hash; allow additive multi-OS promotion.
+        for fname, rsha in remote_map.items():
+            if local_map.get(fname) != rsha:
+                raise ValueError(f"Immutable artifact hash changed for {fname}")
+        vps_release_dir = f"{config['vps']['releasesRoot']}/{project['slug']}/{project['channel']}/{VERSION}"
+        new_files = [
+            str(local_release_dir / fname)
+            for fname in local_map
+            if fname not in remote_map
+        ] + [
+            str(local_release_dir / "release.json"),
+            str(local_release_dir / "SHA256SUMS.txt"),
+        ]
+        appops.run(["rsync", "-az", *new_files, f"{config['vps']['host']}:{vps_release_dir}/"])
+        appops.run(["ssh", config["vps"]["host"], f"cd '{vps_release_dir}' && sha256sum -c SHA256SUMS.txt"])
         return
     vps_release_dir = f"{config['vps']['releasesRoot']}/{project['slug']}/{project['channel']}/{VERSION}"
     basis_release = next(
@@ -156,6 +184,36 @@ def _local_artifact_entry(flavor: str, label: str, platform: str) -> dict:
     }
 
 
+def _local_windows_entries() -> list[dict]:
+    entries = []
+    specs = [
+        (
+            f"Mclash-{VERSION}-windows-x64-setup.exe",
+            "下载 Windows 安装版",
+            "Windows 10/11 · 64 位安装版 (x64)",
+        ),
+        (
+            f"Mclash-{VERSION}-windows-x64-portable.zip",
+            "下载 Windows 免安装版",
+            "Windows 10/11 · 便携压缩包 (x64 ZIP)",
+        ),
+    ]
+    for name, label, platform in specs:
+        for folder in (PROJECT / "dist/windows-release", PROJECT / "dist/windows-x64"):
+            candidate = folder / name
+            if candidate.exists():
+                entries.append(
+                    {
+                        "url": f"/downloads/stable/{VERSION}/{name}",
+                        "file": name,
+                        "label": label,
+                        "platform": platform,
+                        "size": candidate.stat().st_size,
+                        "sha256": hashlib.sha256(candidate.read_bytes()).hexdigest(),
+                    }
+                )
+                break
+    return entries
 def metadata(online):
     if online:
         raw = subprocess.check_output(
@@ -180,15 +238,20 @@ def metadata(online):
             if data.get("project") == "mclash" and data.get("version") == VERSION:
                 data["_previewPublished"] = True
                 return data
+    downloads = [
+        _local_artifact_entry("arm64", "下载 Apple Silicon 版", "macOS 13+ · Apple Silicon (M1–M4)"),
+        _local_artifact_entry("x64", "下载 Intel 芯片版", "macOS 13+ · Intel (x86_64)"),
+        *_local_windows_entries(),
+    ]
     return {
         "project": "mclash",
         "channel": "stable",
         "version": VERSION,
         "notes": (ROOT / "release-notes.txt").read_text().strip(),
         "releasedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "downloads": [
-            _local_artifact_entry("arm64", "下载 Apple Silicon 版", "macOS 13+ · Apple Silicon (M1–M4)"),
-            _local_artifact_entry("x64", "下载 Intel 芯片版", "macOS 13+ · Intel (x86_64)"),
+        "downloads": downloads,
+        "artifacts": [
+            {k: v for k, v in item.items() if k != "url"} for item in downloads
         ],
     }
 
@@ -252,6 +315,10 @@ def build(online=False):
             f'<a class="button button-dark-outline download" href="{win_url_esc}" '
             f'data-download="win-x64" download><i data-lucide="monitor"></i>Windows 64 位版<span>Win 10/11 · {win_size_esc} MB</span></a>'
         )
+        escaped["win_guide_button"] = (
+            f'<a class="button button-outline download" href="{win_url_esc}" '
+            f'data-download="win-x64" download><i data-lucide="monitor"></i>Windows 64 位版<span>{win_size_esc} MB</span></a>'
+        )
         zip_item = ""
         if win_zip_artifact:
             zip_sha_esc = html.escape(win_zip_artifact["sha256"], quote=True)
@@ -270,7 +337,13 @@ def build(online=False):
     else:
         escaped["win_hero_button"] = ""
         escaped["win_download_button"] = ""
+        escaped["win_guide_button"] = ""
         escaped["win_checksum_items"] = ""
+    if "artifacts" not in data or len(data.get("artifacts", [])) < len(data.get("downloads", [])):
+        data["artifacts"] = [
+            {k: v for k, v in item.items() if k != "url"}
+            for item in data.get("downloads", [])
+        ]
     for part in ("header", "footer"):
         escaped[part] = Template((ROOT / f"{part}.template.html").read_text()).substitute(escaped)
     if OUT.exists():
@@ -306,12 +379,9 @@ def verify():
             f"https://{DOMAIN}/downloads/stable/{VERSION}/SHA256SUMS.txt",
         ]
     ).decode()
-    for expected_name in (
-        f"Mclash-{VERSION}-macos-arm64.dmg",
-        f"Mclash-{VERSION}-macos-x64.dmg",
-    ):
-        artifact = next(item for item in release["downloads"] if item["file"] == expected_name)
-        if not any(line.split() == [artifact["sha256"], expected_name] for line in checksums.splitlines()):
+    for item in release["downloads"]:
+        expected_name = item["file"]
+        if not any(line.split() == [item["sha256"], expected_name] for line in checksums.splitlines()):
             raise ValueError(f"Published checksum mismatch for {expected_name}")
         subprocess.run(
             [

@@ -30,8 +30,14 @@ func validateHomeDirectory(home string) error {
 	if err != nil {
 		return err
 	}
-	if filepath.Clean(home) != filepath.Join(userHome, appSupportRelative) {
+	expected := filepath.Join(userHome, appSupportRelative)
+	if filepath.Clean(home) != expected {
 		return fmt.Errorf("privileged core requires the real user's Mclash data directory")
+	}
+	if info, lerr := os.Lstat(expected); lerr == nil {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("privileged core data directory must not be a symlink")
+		}
 	}
 	return nil
 }

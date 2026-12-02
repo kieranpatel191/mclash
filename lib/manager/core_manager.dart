@@ -123,35 +123,43 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
     if (!mounted) return;
     if (hadRunIntent && !_autoHealing) {
-      final now = DateTime.now();
-      _recentAutoHealAttempts.removeWhere(
-        (t) => now.difference(t) > const Duration(minutes: 5),
-      );
-      if (_recentAutoHealAttempts.length < 2) {
-        _recentAutoHealAttempts.add(now);
-        _autoHealing = true;
-        commonPrint.log(
-          '[SELF-HEAL] 正在执行有界内核自动自愈恢复 (第 ${_recentAutoHealAttempts.length}/2 次)…',
-          logLevel: LogLevel.warning,
-        );
-        try {
-          await Future<void>.delayed(const Duration(milliseconds: 1200));
-          // Abort auto-heal if the user explicitly toggled start/stop during backoff.
-          if (!mounted ||
-              !setupNotifier.hasRunIntent ||
-              setupNotifier.runGeneration != postClearGen) {
+      _autoHealing = true;
+      try {
+        while (mounted && setupNotifier.hasRunIntent) {
+          final now = DateTime.now();
+          _recentAutoHealAttempts.removeWhere(
+            (t) => now.difference(t) > const Duration(minutes: 5),
+          );
+          if (_recentAutoHealAttempts.length >= 2) {
+            break;
+          }
+          _recentAutoHealAttempts.add(now);
+          final attemptIndex = _recentAutoHealAttempts.length;
+          commonPrint.log(
+            '[SELF-HEAL] 正在执行有界内核自动自愈恢复 (第 $attemptIndex/2 次)…',
+            logLevel: LogLevel.warning,
+          );
+          final backoffMs = attemptIndex == 1 ? 1200 : 2800;
+          await Future<void>.delayed(Duration(milliseconds: backoffMs));
+          // Abort auto-heal only if user explicitly cancelled run intent.
+          if (!mounted || !setupNotifier.hasRunIntent) {
+            return;
+          }
+          if (attemptIndex == 1 &&
+              setupNotifier.runGeneration != postClearGen &&
+              ref.read(isStartProvider)) {
             return;
           }
           final recovered = await ref
               .read(coreActionProvider.notifier)
               .restartCore(true);
-          if (recovered) {
+          if (recovered && ref.read(isStartProvider)) {
             commonPrint.log('[SELF-HEAL] 内核与代理服务已自动恢复在线');
             return;
           }
-        } finally {
-          _autoHealing = false;
         }
+      } finally {
+        _autoHealing = false;
       }
     }
 

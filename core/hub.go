@@ -16,6 +16,7 @@ import (
 	"github.com/metacubex/mihomo/constant/features"
 	cp "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
@@ -51,6 +52,14 @@ func handleInitClash(paramsString string) bool {
 	if err := validateHomeDirectory(params.HomeDir); err != nil {
 		log.Errorln("[APP] Invalid home directory: %v", err)
 		return false
+	}
+	if isPrivilegedProcess() {
+		root, rootErr := openDataRoot(params.HomeDir)
+		if rootErr != nil {
+			log.Errorln("[APP] Invalid privileged data root: %v", rootErr)
+			return false
+		}
+		_ = root.Close()
 	}
 	constant.SetHomeDir(params.HomeDir)
 	isInit.Store(true)
@@ -102,7 +111,10 @@ func handleShutdown() bool {
 }
 
 func handleValidateConfig(path string) string {
-	buf, err := readFile(path)
+	buf, err := readConfigScoped(path)
+	if err != nil {
+		return err.Error()
+	}
 	_, err = config.UnmarshalRawConfig(buf)
 	if err != nil {
 		return err.Error()
@@ -391,15 +403,34 @@ func handleUpdateGeoData(geoType string, geoName string, fn func(value string)) 
 
 func handleUpdateExternalProvider(providerName string, fn func(value string)) {
 	go func() {
+		runLock.Lock()
 		externalProvider, exist := externalProviders[providerName]
+		home := constant.Path.HomeDir()
+		runLock.Unlock()
 		if !exist {
 			fn("external provider is not exist")
 			return
+		}
+		if isPrivilegedProcess() {
+			if info, err := toExternalProvider(externalProvider); err == nil && info.Path != "" {
+				if scopeErr := validatePrivilegedProviderPath(home, info.Path); scopeErr != nil {
+					fn(scopeErr.Error())
+					return
+				}
+			}
 		}
 		err := externalProvider.Update()
 		if err != nil {
 			fn(err.Error())
 			return
+		}
+		if isPrivilegedProcess() {
+			if info, err := toExternalProvider(externalProvider); err == nil && info.Path != "" {
+				if scopeErr := validatePrivilegedProviderPath(home, info.Path); scopeErr != nil {
+					fn(scopeErr.Error())
+					return
+				}
+			}
 		}
 		fn("")
 	}()
@@ -486,7 +517,7 @@ func handleGetMemory(fn func(value string)) {
 }
 
 func handleGetConfig(path string) (*config.RawConfig, error) {
-	bytes, err := readFile(path)
+	bytes, err := readConfigScoped(path)
 	if err != nil {
 		return nil, err
 	}
@@ -547,6 +578,7 @@ func handleSetupConfig(bytes []byte) string {
 }
 
 func init() {
+	route.SetEmbedMode(true)
 	adapter.UrlTestHook = func(url string, name string, delay uint16) {
 		delayData := &Delay{
 			Url:  url,

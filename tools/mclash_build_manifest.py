@@ -1,6 +1,7 @@
 """Record the signed embedded core and exact source identities before app sealing."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +19,7 @@ def git(path, *args):
 data = {
     "clientCommit": git(ROOT, "rev-parse", "HEAD"),
     "clientTrackedChanges": bool(git(ROOT, "diff", "HEAD", "--name-only")),
+    "clientDirty": bool(git(ROOT, "status", "--porcelain")),
     "engineCommit": git(ROOT / "core/Clash.Meta", "rev-parse", "HEAD"),
     "engineTree": git(ROOT / "core/Clash.Meta", "rev-parse", "HEAD^{tree}"),
     "engineDirty": bool(git(ROOT / "core/Clash.Meta", "status", "--porcelain")),
@@ -33,4 +35,8 @@ data = {
 }
 if data["engineDirty"]:
     raise RuntimeError("Engine changes must be committed before packaging")
+if data["clientDirty"] and os.environ.get("MCLASH_ALLOW_DIRTY_CLIENT") != "1":
+    raise RuntimeError(
+        "Client repository has uncommitted/untracked changes; commit before release packaging (or set MCLASH_ALLOW_DIRTY_CLIENT=1 for local dev smoke)"
+    )
 (app / "Contents/Resources/mclash-build.json").write_text(json.dumps(data, indent=2) + "\n")

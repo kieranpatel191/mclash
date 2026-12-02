@@ -134,27 +134,39 @@ class ServiceLogBuffer extends ChangeNotifier {
   }
 
   static final RegExp _urlRegex = RegExp(
-    r'(https?|wss?|socks5h?|trojan|vless|vmess|ss|ssr|hysteria2?|hy2|tuic)://(?:[^\s/@"\x27<>]+@)?([^\s/?#"\x27<>]+)([^\s"\x27<>]*)?',
+    r'([a-z][a-z0-9+.-]{1,15})://(?:[^\s/@"\x27<>]+@)?([^\s/?#"\x27<>]+)([^\s"\x27<>]*)?',
     caseSensitive: false,
   );
   static final RegExp _secretKvRegex = RegExp(
-    r'\b(token|password|passwd|secret|uuid|auth|key|sig|signature)\s*([=:])\s*([^\s,&"\x27]+)',
+    r'(?:^|(?<![A-Za-z0-9]))([A-Za-z0-9_-]*?(?:token|password|passwd|secret|uuid|auth|authorization|key|pbk|sid|sig|signature))\s*([=:]|%3D)\s*([^\s,&"\x27<>]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _authHeaderRegex = RegExp(
+    r'\b(Authorization\s*:\s*(?:Bearer|Basic|Digest|Token)|Bearer)\s+[A-Za-z0-9._~+/=-]+',
     caseSensitive: false,
   );
   static final RegExp _uuidRegex = RegExp(
     r'\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b',
     caseSensitive: false,
   );
-  static final RegExp _bearerRegex = RegExp(
-    r'\bBearer\s+[A-Za-z0-9._~+/=-]+',
+  static final RegExp _winKnownSubdirHomeRegex = RegExp(
+    r'([A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/))([^/\\\r\n"\x27]+?)((?:\\\\|\\|/)(?:AppData|Desktop|Documents|Downloads|Local Settings)\b)',
     caseSensitive: false,
   );
   static final RegExp _userHomeRegex = RegExp(
-    r'(/Users/|/home/|C:\\Users\\)([^/\\\s"\x27]+)',
+    r'(/Users/|/home/|[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/))([^/\\\s\r\n"\x27<>]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _dnsOrCertHostRegex = RegExp(
+    r'\b(lookup|certificate is valid for)\s+([A-Za-z0-9*._-]+\.[A-Za-z]{2,24})\b',
+    caseSensitive: false,
+  );
+  static final RegExp _bareHostPortRegex = RegExp(
+    r'(?<![A-Za-z0-9._/-])((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}):(\d{1,5})\b',
   );
   // Matches full, zero-compressed (::), and IPv4-mapped RFC 5952 IPv6 literals.
   static final RegExp _ipv6Regex = RegExp(
-    r'(?<![0-9A-Za-z:])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?:(?::[0-9a-fA-F]{1,4}){1,6})|:(?:(?::[0-9a-fA-F]{1,4}){1,7}|:))(?!:[0-9a-fA-F])',
+    r'(?<![0-9A-Za-z:])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?:(?::[0-9a-fA-F]{1,4}){1,6})|:(?:(?::[0-9a-fA-F]{1,4}){1,7}|:)|(?:[0-9a-fA-F]{1,4}:){1,7}:)(?![0-9a-fA-F]|:([0-9a-fA-F]))',
   );
 
   static final RegExp _ipv4Regex = RegExp(
@@ -171,6 +183,17 @@ class ServiceLogBuffer extends ChangeNotifier {
     '223.5.5.5',
     '223.6.6.6',
     '119.29.29.29',
+  };
+
+  static const Set<String> _safePublicHosts = {
+    'www.gstatic.com',
+    'connectivitycheck.gstatic.com',
+    'cp.cloudflare.com',
+    'challenges.cloudflare.com',
+    'cloudflare-dns.com',
+    'dns.google',
+    'captive.apple.com',
+    'mclash.morewater.top',
   };
 
   static bool _isSafeDiagnosticIp(String ip) {
@@ -190,34 +213,60 @@ class ServiceLogBuffer extends ChangeNotifier {
     if (input.isEmpty) return input;
     var out = input.replaceAllMapped(_urlRegex, (m) {
       final scheme = (m.group(1) ?? 'https').toLowerCase();
-      final host = m.group(2) ?? '';
+      final hostPort = m.group(2) ?? '';
       final rest = m.group(3) ?? '';
-      final lowerHost = host.toLowerCase();
+      final lowerHostPort = hostPort.toLowerCase();
+      final bareHost = lowerHostPort.split(':').first;
       final isHttp = scheme == 'http' || scheme == 'https';
-      if (isHttp &&
-          !m.group(0)!.contains('@') &&
-          (lowerHost.contains('gstatic.com') ||
-              lowerHost.contains('morewater.top') ||
-              lowerHost.contains('cloudflare.com') ||
-              lowerHost.contains('apple.com') ||
-              lowerHost.startsWith('127.0.0.1') ||
-              lowerHost.startsWith('localhost'))) {
-        return m.group(0)!;
-      }
       if (!isHttp) {
         return '$scheme://<REDACTED_ENDPOINT>';
       }
-      if (rest.isEmpty || rest == '/') {
-        return '$scheme://$host/';
+      if (!m.group(0)!.contains('@') && _safePublicHosts.contains(bareHost)) {
+        return m.group(0)!;
       }
-      return '$scheme://$host/<REDACTED_SUBSCRIPTION_PATH>';
+      if (!m.group(0)!.contains('@') &&
+          (bareHost == '127.0.0.1' || bareHost == 'localhost')) {
+        if (rest.isEmpty || rest == '/') {
+          return '$scheme://$hostPort$rest';
+        }
+        return '$scheme://$hostPort/<REDACTED_LOCAL_PATH>';
+      }
+      if (rest.isEmpty || rest == '/') {
+        return '$scheme://<REDACTED_HOST>/';
+      }
+      return '$scheme://<REDACTED_HOST>/<REDACTED_SUBSCRIPTION_PATH>';
+    });
+    out = out.replaceAllMapped(_authHeaderRegex, (m) {
+      return '${m.group(1)} <REDACTED>';
     });
     out = out.replaceAllMapped(_secretKvRegex, (m) {
       return '${m.group(1)}${m.group(2)}<REDACTED>';
     });
     out = out.replaceAll(_uuidRegex, '<REDACTED_UUID>');
-    out = out.replaceAll(_bearerRegex, 'Bearer <REDACTED>');
-    out = out.replaceAllMapped(_userHomeRegex, (m) => '${m.group(1)}<USER>');
+    out = out.replaceAllMapped(
+      _winKnownSubdirHomeRegex,
+      (m) => '${m.group(1)}<USER>${m.group(3)}',
+    );
+    out = out.replaceAllMapped(_userHomeRegex, (m) {
+      final userSeg = m.group(2) ?? '';
+      if (userSeg == '<USER>') return m.group(0)!;
+      return '${m.group(1)}<USER>';
+    });
+    out = out.replaceAllMapped(_dnsOrCertHostRegex, (m) {
+      final host = (m.group(2) ?? '').toLowerCase();
+      if (_safePublicHosts.contains(host) || host == 'localhost') {
+        return m.group(0)!;
+      }
+      return '${m.group(1)} <REDACTED_HOST>';
+    });
+    out = out.replaceAllMapped(_bareHostPortRegex, (m) {
+      final host = (m.group(1) ?? '').toLowerCase();
+      final port = m.group(2) ?? '';
+      if (_safePublicHosts.contains(host) || host == 'localhost') {
+        return m.group(0)!;
+      }
+      return '<REDACTED_HOST>:$port';
+    });
     out = out.replaceAllMapped(_ipv4Regex, (m) {
       final ip = m.group(1)!;
       return _isSafeDiagnosticIp(ip) ? ip : '<REDACTED_IP>';

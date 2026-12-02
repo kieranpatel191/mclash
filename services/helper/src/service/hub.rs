@@ -3,19 +3,24 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, Error, ErrorKind, Read};
+use std::io::{BufRead, Error, ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::{io, thread};
-use warp::{Filter, Reply};
+use warp::http::StatusCode;
+use warp::Filter;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::fs::OpenOptionsExt;
+#[cfg(target_os = "windows")]
+use std::os::windows::io::AsRawHandle;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
 const LISTEN_PORT: u16 = 47895;
 const EXPECTED_PIPE_PREFIX: &str = r"\\.\pipe\MclashCore_";
+const AUTH_HEADER_NAME: &str = "x-mclash-helper-auth";
 #[cfg(target_os = "windows")]
 const FILE_SHARE_READ_ONLY: u32 = 0x00000001;
 #[cfg(target_os = "windows")]
@@ -25,6 +30,352 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub struct StartParams {
     pub path: String,
     pub arg: String,
+}
+
+#[cfg(target_os = "windows")]
+mod win_sec {
+    use std::ffi::c_void;
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use std::ptr;
+
+    #[repr(C)]
+    struct SecurityAttributes {
+        n_length: u32,
+        lp_security_descriptor: *mut c_void,
+        b_inherit_handle: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    const SDDL_REVISION_1: u32 = 1;
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x00000002;
+    const OWNER_SECURITY_INFORMATION: u32 = 0x00000001;
+    const GROUP_SECURITY_INFORMATION: u32 = 0x00000002;
+    const DACL_SECURITY_INFORMATION: u32 = 0x00000004;
+    const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x80000000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x00000400;
+    const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFFFFFF;
+    pub const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x00002000;
+
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(
+            h_algorithm: *mut c_void,
+            pb_buffer: *mut u8,
+            cb_buffer: u32,
+            dw_flags: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            string_security_descriptor: *const u16,
+            string_sd_revision: u32,
+            security_descriptor: *mut *mut c_void,
+            security_descriptor_size: *mut u32,
+        ) -> i32;
+        fn SetFileSecurityW(
+            lp_file_name: *const u16,
+            security_information: u32,
+            p_security_descriptor: *mut c_void,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
+        fn GetFileAttributesW(lp_file_name: *const u16) -> u32;
+        fn CreateDirectoryW(
+            lp_path_name: *const u16,
+            lp_security_attributes: *const SecurityAttributes,
+        ) -> i32;
+        fn CreateJobObjectW(
+            lp_job_attributes: *const SecurityAttributes,
+            lp_name: *const u16,
+        ) -> *mut c_void;
+        fn SetInformationJobObject(
+            h_job: *mut c_void,
+            job_object_information_class: i32,
+            lp_job_object_information: *const c_void,
+            cb_job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    pub fn generate_random_hex_32() -> io::Result<String> {
+        let mut buf = [0u8; 32];
+        let status = unsafe {
+            BCryptGenRandom(
+                ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                format!("BCryptGenRandom failed: 0x{:08x}", status),
+            ));
+        }
+        Ok(buf.iter().map(|b| format!("{:02x}", b)).collect())
+    }
+
+    pub fn has_reparse_point(path: &Path) -> bool {
+        let wide = to_wide(&path.to_string_lossy());
+        let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
+        attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+
+    pub fn apply_interactive_only_dacl(path: &Path, is_dir: bool) -> io::Result<()> {
+        if has_reparse_point(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "refusing to set DACL on reparse point",
+            ));
+        }
+        // Claim SYSTEM Owner/Group + Protected DACL: SY = SYSTEM, BA = Builtin Admins,
+        // IU = Interactive logged-on users (read-only). Eliminates CREATOR OWNER WRITE_DAC.
+        let sddl = if is_dir {
+            "O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;IU)"
+        } else {
+            "O:SYG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;IU)"
+        };
+        let wide_sddl = to_wide(sddl);
+        let mut sd: *mut c_void = ptr::null_mut();
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide_sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                ptr::null_mut(),
+            )
+        };
+        if ok == 0 || sd.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let wide_path = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>();
+        if is_dir && !path.exists() {
+            let sa = SecurityAttributes {
+                n_length: std::mem::size_of::<SecurityAttributes>() as u32,
+                lp_security_descriptor: sd,
+                b_inherit_handle: 0,
+            };
+            let _ = unsafe { CreateDirectoryW(wide_path.as_ptr(), &sa) };
+        }
+        let set_ok = unsafe {
+            SetFileSecurityW(
+                wide_path.as_ptr(),
+                OWNER_SECURITY_INFORMATION
+                    | GROUP_SECURITY_INFORMATION
+                    | DACL_SECURITY_INFORMATION
+                    | PROTECTED_DACL_SECURITY_INFORMATION,
+                sd,
+            )
+        };
+        unsafe {
+            LocalFree(sd);
+        }
+        if set_ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub struct KillOnCloseJob(*mut c_void);
+    unsafe impl Send for KillOnCloseJob {}
+    unsafe impl Sync for KillOnCloseJob {}
+
+    impl KillOnCloseJob {
+        pub fn new() -> Option<Self> {
+            let job = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JobObjectExtendedLimitInformation = unsafe { std::mem::zeroed() };
+            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = unsafe {
+                SetInformationJobObject(
+                    job,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                    (&info as *const JobObjectExtendedLimitInformation).cast(),
+                    std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+                )
+            };
+            if ok == 0 {
+                return None;
+            }
+            Some(Self(job))
+        }
+
+        pub fn assign(&self, process_handle: *mut c_void) {
+            unsafe {
+                let _ = AssignProcessToJobObject(self.0, process_handle);
+            }
+        }
+    }
+}
+
+fn secret_file_path() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                return dir.join("helper.secret");
+            }
+        }
+        let program_data =
+            std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
+        PathBuf::from(program_data)
+            .join("com.follow.mclash")
+            .join("helper.secret")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::temp_dir()
+            .join("com.follow.mclash")
+            .join("helper.secret")
+    }
+}
+
+fn init_or_generate_auth_secret() -> String {
+    let secret = {
+        #[cfg(target_os = "windows")]
+        {
+            win_sec::generate_random_hex_32().unwrap_or_default()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let mut buf = [0u8; 32];
+            if let Ok(mut f) = File::open("/dev/urandom") {
+                let _ = f.read_exact(&mut buf);
+            }
+            buf.iter().map(|b| format!("{:02x}", b)).collect::<String>()
+        }
+    };
+    let path = secret_file_path();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(parent) = path.parent() {
+            if win_sec::has_reparse_point(parent) || win_sec::has_reparse_point(&path) {
+                return secret;
+            }
+        }
+        let mut opts = OpenOptions::new();
+        opts.create(true)
+            .write(true)
+            .truncate(true)
+            .custom_flags(win_sec::FILE_FLAG_OPEN_REPARSE_POINT);
+        if let Ok(mut f) = opts.open(&path) {
+            let _ = f.write_all(secret.as_bytes());
+            let _ = f.sync_all();
+        }
+        let _ = win_sec::apply_interactive_only_dacl(&path, false);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&path)
+        {
+            let _ = f.write_all(secret.as_bytes());
+            let _ = f.sync_all();
+        }
+    }
+    secret
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() || ab.is_empty() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn is_authorized_core_path(requested_path: &str) -> Result<PathBuf, String> {
+    let requested = Path::new(requested_path);
+    let canon_req = std::fs::canonicalize(requested)
+        .map_err(|e| format!("Failed to resolve requested core path: {}", e))?;
+    if cfg!(debug_assertions) {
+        return Ok(canon_req);
+    }
+    let self_exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|e| format!("Failed to resolve helper executable path: {}", e))?;
+    let expected = self_exe
+        .parent()
+        .ok_or_else(|| "Helper executable has no parent directory".to_string())?
+        .join("FlClashCore.exe");
+    let canon_expected = std::fs::canonicalize(&expected)
+        .map_err(|e| format!("Failed to resolve installed FlClashCore.exe: {}", e))?;
+    if canon_req != canon_expected {
+        return Err(format!(
+            "Rejected untrusted core path: expected co-installed {}",
+            canon_expected.display()
+        ));
+    }
+    Ok(canon_req)
 }
 
 fn open_and_hash_locked(path: &str) -> Result<(File, String), Error> {
@@ -67,8 +418,26 @@ static LOGS: Lazy<Arc<Mutex<VecDeque<String>>>> =
     Lazy::new(|| Arc::new(Mutex::new(VecDeque::with_capacity(100))));
 static PROCESS: Lazy<Arc<Mutex<Option<std::process::Child>>>> =
     Lazy::new(|| Arc::new(Mutex::new(None)));
+static PROCESS_OP_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+static AUTH_SECRET: Lazy<String> = Lazy::new(init_or_generate_auth_secret);
+#[cfg(target_os = "windows")]
+static CORE_JOB: Lazy<Option<win_sec::KillOnCloseJob>> = Lazy::new(win_sec::KillOnCloseJob::new);
 
-fn start(start_params: StartParams) -> impl Reply {
+fn stop_locked(process: &mut Option<std::process::Child>) {
+    if let Some(mut child) = process.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+pub fn stop_sync() -> String {
+    let _op_guard = PROCESS_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut process = PROCESS.lock().unwrap_or_else(|e| e.into_inner());
+    stop_locked(&mut process);
+    "".to_string()
+}
+
+fn start_sync(start_params: StartParams) -> String {
     if !is_valid_pipe_arg(&start_params.arg) {
         let msg = format!(
             "Rejected invalid IPC pipe argument: expected {}<id>",
@@ -78,13 +447,26 @@ fn start(start_params: StartParams) -> impl Reply {
         return msg;
     }
 
+    let verified_path = match is_authorized_core_path(&start_params.path) {
+        Ok(p) => p,
+        Err(msg) => {
+            log_message(msg.clone());
+            return msg;
+        }
+    };
+    let verified_path_str = verified_path.to_string_lossy().to_string();
+
+    // Serialize all stop/verify/spawn transitions so concurrent /start calls
+    // can never race or orphan a second SYSTEM FlClashCore.exe process.
+    let _op_guard = PROCESS_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
     let _locked_core_file: Option<File>;
     if !cfg!(debug_assertions) {
         let expected_token = env!("TOKEN");
         if expected_token.trim().is_empty() {
             return "Helper TOKEN was not embedded at compile time.".to_string();
         }
-        match open_and_hash_locked(&start_params.path) {
+        match open_and_hash_locked(&verified_path_str) {
             Ok((locked_file, sha256)) => {
                 if sha256 != expected_token {
                     return format!(
@@ -108,9 +490,10 @@ fn start(start_params: StartParams) -> impl Reply {
         _locked_core_file = None;
     }
 
-    stop();
-    let mut process = PROCESS.lock().unwrap();
-    let mut cmd = Command::new(&start_params.path);
+    let mut process = PROCESS.lock().unwrap_or_else(|e| e.into_inner());
+    stop_locked(&mut process);
+
+    let mut cmd = Command::new(&verified_path);
     cmd.stderr(Stdio::piped()).arg(&start_params.arg);
     #[cfg(target_os = "windows")]
     {
@@ -122,25 +505,27 @@ fn start(start_params: StartParams) -> impl Reply {
     drop(_locked_core_file);
 
     match spawn_res {
-        Ok(child) => {
-            *process = Some(child);
-            if let Some(ref mut child) = *process {
-                if let Some(stderr) = child.stderr.take() {
-                    let reader = io::BufReader::new(stderr);
-                    thread::spawn(move || {
-                        for line in reader.lines() {
-                            match line {
-                                Ok(output) => {
-                                    log_message(output);
-                                }
-                                Err(_) => {
-                                    break;
-                                }
+        Ok(mut child) => {
+            #[cfg(target_os = "windows")]
+            if let Some(ref job) = *CORE_JOB {
+                job.assign(child.as_raw_handle() as *mut std::ffi::c_void);
+            }
+            if let Some(stderr) = child.stderr.take() {
+                let reader = io::BufReader::new(stderr);
+                thread::spawn(move || {
+                    for line in reader.lines() {
+                        match line {
+                            Ok(output) => {
+                                log_message(output);
+                            }
+                            Err(_) => {
+                                break;
                             }
                         }
-                    });
-                }
+                    }
+                });
             }
+            *process = Some(child);
             "".to_string()
         }
         Err(e) => {
@@ -150,46 +535,103 @@ fn start(start_params: StartParams) -> impl Reply {
     }
 }
 
-fn stop() -> impl Reply {
-    let mut process = PROCESS.lock().unwrap();
-    if let Some(mut child) = process.take() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    *process = None;
-    "".to_string()
-}
-
 fn log_message(message: String) {
-    let mut log_buffer = LOGS.lock().unwrap();
+    let mut log_buffer = LOGS.lock().unwrap_or_else(|e| e.into_inner());
     if log_buffer.len() == 100 {
         log_buffer.pop_front();
     }
     log_buffer.push_back(format!("{}\n", message));
 }
 
-fn get_logs() -> impl Reply {
-    let log_buffer = LOGS.lock().unwrap();
-    let value = log_buffer
+fn get_logs() -> String {
+    let log_buffer = LOGS.lock().unwrap_or_else(|e| e.into_inner());
+    log_buffer
         .iter()
         .cloned()
         .collect::<Vec<String>>()
-        .join("\n");
-    warp::reply::with_header(value, "Content-Type", "text/plain")
+        .join("\n")
+}
+
+fn is_request_authorized(header_val: Option<String>) -> bool {
+    let expected = AUTH_SECRET.as_str();
+    if expected.is_empty() {
+        return cfg!(debug_assertions);
+    }
+    match header_val {
+        Some(provided) => constant_time_eq(provided.trim(), expected),
+        None => false,
+    }
 }
 
 pub async fn run_service() -> anyhow::Result<()> {
-    let api_ping = warp::get().and(warp::path("ping")).map(|| env!("TOKEN"));
+    // Eagerly materialize helper.secret before binding 127.0.0.1:47895.
+    let _ = AUTH_SECRET.as_str();
+
+    let auth_header = warp::header::optional::<String>(AUTH_HEADER_NAME);
+
+    let api_ping = warp::get()
+        .and(warp::path("ping"))
+        .and(warp::path::end())
+        .and(auth_header)
+        .map(|hdr: Option<String>| {
+            if !is_request_authorized(hdr) {
+                return warp::reply::with_status("unauthorized".to_string(), StatusCode::UNAUTHORIZED);
+            }
+            warp::reply::with_status(env!("TOKEN").to_string(), StatusCode::OK)
+        });
 
     let api_start = warp::post()
         .and(warp::path("start"))
+        .and(warp::path::end())
+        .and(auth_header)
         .and(warp::body::content_length_limit(4096))
         .and(warp::body::json())
-        .map(|start_params: StartParams| start(start_params));
+        .and_then(|hdr: Option<String>, start_params: StartParams| async move {
+            if !is_request_authorized(hdr) {
+                return Ok::<_, std::convert::Infallible>(warp::reply::with_status(
+                    "unauthorized".to_string(),
+                    StatusCode::UNAUTHORIZED,
+                ));
+            }
+            let body = tokio::task::spawn_blocking(move || start_sync(start_params))
+                .await
+                .unwrap_or_else(|e| format!("helper spawn_blocking error: {}", e));
+            Ok(warp::reply::with_status(body, StatusCode::OK))
+        });
 
-    let api_stop = warp::post().and(warp::path("stop")).map(|| stop());
+    let api_stop = warp::post()
+        .and(warp::path("stop"))
+        .and(warp::path::end())
+        .and(auth_header)
+        .and_then(|hdr: Option<String>| async move {
+            if !is_request_authorized(hdr) {
+                return Ok::<_, std::convert::Infallible>(warp::reply::with_status(
+                    "unauthorized".to_string(),
+                    StatusCode::UNAUTHORIZED,
+                ));
+            }
+            let body = tokio::task::spawn_blocking(stop_sync)
+                .await
+                .unwrap_or_else(|e| format!("helper stop error: {}", e));
+            Ok(warp::reply::with_status(body, StatusCode::OK))
+        });
 
-    let api_logs = warp::get().and(warp::path("logs")).map(|| get_logs());
+    let api_logs = warp::get()
+        .and(warp::path("logs"))
+        .and(warp::path::end())
+        .and(auth_header)
+        .map(|hdr: Option<String>| {
+            if !is_request_authorized(hdr) {
+                return warp::reply::with_status(
+                    warp::reply::with_header("unauthorized".to_string(), "Content-Type", "text/plain"),
+                    StatusCode::UNAUTHORIZED,
+                );
+            }
+            warp::reply::with_status(
+                warp::reply::with_header(get_logs(), "Content-Type", "text/plain"),
+                StatusCode::OK,
+            )
+        });
 
     warp::serve(api_ping.or(api_start).or(api_stop).or(api_logs))
         .run(([127, 0, 0, 1], LISTEN_PORT))
@@ -219,5 +661,13 @@ mod tests {
         let (_f, digest) = open_and_hash_locked(tmp.to_str().unwrap()).unwrap();
         assert_eq!(digest.len(), 64);
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn constant_time_secret_comparison_rejects_mismatches() {
+        assert!(constant_time_eq("abcdef012345", "abcdef012345"));
+        assert!(!constant_time_eq("abcdef012345", "abcdef012346"));
+        assert!(!constant_time_eq("abcdef012345", "short"));
+        assert!(!constant_time_eq("", ""));
     }
 }

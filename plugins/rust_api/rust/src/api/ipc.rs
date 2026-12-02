@@ -12,7 +12,9 @@ use std::thread;
 use std::time::Duration;
 
 #[cfg(unix)]
-use std::os::unix::io::RawFd;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+
+const MAX_IPC_FRAME_BYTES: usize = 32 * 1024 * 1024;
 
 macro_rules! ipc_debug {
     ($($arg:tt)*) => {
@@ -26,7 +28,161 @@ static CONNECTED: AtomicBool = AtomicBool::new(false);
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 #[cfg(unix)]
-static SHUTDOWN_FD: Mutex<Option<RawFd>> = Mutex::new(None);
+static SHUTDOWN_FD: Mutex<Option<OwnedFd>> = Mutex::new(None);
+#[cfg(windows)]
+static READER_THREAD_HANDLE: Mutex<Option<usize>> = Mutex::new(None);
+
+#[cfg(windows)]
+mod win_ipc {
+    use interprocess::os::windows::security_descriptor::SecurityDescriptor;
+    use std::ffi::c_void;
+    use std::io;
+    use std::ptr;
+    use widestring::U16CString;
+
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_USER_CLASS: i32 = 1;
+    const DUPLICATE_SAME_ACCESS: u32 = 0x00000002;
+
+    #[repr(C)]
+    struct SidAndAttributes {
+        sid: *mut c_void,
+        attributes: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn GetCurrentThread() -> *mut c_void;
+        fn DuplicateHandle(
+            h_source_process_handle: *mut c_void,
+            h_source_handle: *mut c_void,
+            h_target_process_handle: *mut c_void,
+            lp_target_handle: *mut *mut c_void,
+            dw_desired_access: u32,
+            b_inherit_handle: i32,
+            dw_options: u32,
+        ) -> i32;
+        fn CancelSynchronousIo(h_thread: *mut c_void) -> i32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+        fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(
+            process_handle: *mut c_void,
+            desired_access: u32,
+            token_handle: *mut *mut c_void,
+        ) -> i32;
+        fn GetTokenInformation(
+            token_handle: *mut c_void,
+            token_information_class: i32,
+            token_information: *mut c_void,
+            token_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+        fn ConvertSidToStringSidW(sid: *mut c_void, string_sid: *mut *mut u16) -> i32;
+    }
+
+    fn current_user_sid_string() -> Option<String> {
+        let mut token: *mut c_void = ptr::null_mut();
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0
+            || token.is_null()
+        {
+            return None;
+        }
+        let mut needed: u32 = 0;
+        unsafe {
+            let _ = GetTokenInformation(token, TOKEN_USER_CLASS, ptr::null_mut(), 0, &mut needed);
+        }
+        if needed == 0 {
+            unsafe {
+                let _ = CloseHandle(token);
+            }
+            return None;
+        }
+        let mut buf = vec![0u8; needed as usize];
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TOKEN_USER_CLASS,
+                buf.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
+            )
+        };
+        unsafe {
+            let _ = CloseHandle(token);
+        }
+        if ok == 0 {
+            return None;
+        }
+        let sid_attr = unsafe { &*(buf.as_ptr() as *const SidAndAttributes) };
+        let mut wide_ptr: *mut u16 = ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(sid_attr.sid, &mut wide_ptr) } == 0
+            || wide_ptr.is_null()
+        {
+            return None;
+        }
+        let mut len = 0usize;
+        unsafe {
+            while *wide_ptr.add(len) != 0 {
+                len += 1;
+            }
+        }
+        let slice = unsafe { std::slice::from_raw_parts(wide_ptr, len) };
+        let out = String::from_utf16_lossy(slice);
+        unsafe {
+            let _ = LocalFree(wide_ptr.cast());
+        }
+        Some(out)
+    }
+
+    pub fn build_pipe_security_descriptor() -> io::Result<SecurityDescriptor> {
+        // Restrict pipe access strictly to NT AUTHORITY\SYSTEM (SY), Builtin\Admins (BA),
+        // and the exact current interactive user SID (blocks Everyone/Anonymous/other users).
+        let sddl = match current_user_sid_string() {
+            Some(user_sid) => format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{})", user_sid),
+            None => "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)".to_string(),
+        };
+        let wide = U16CString::from_str(&sddl)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+        SecurityDescriptor::deserialize(wide.as_ucstr())
+    }
+
+    pub fn duplicate_current_thread_handle() -> Option<usize> {
+        let mut dup: *mut c_void = ptr::null_mut();
+        let proc_h = unsafe { GetCurrentProcess() };
+        let thread_h = unsafe { GetCurrentThread() };
+        let ok = unsafe {
+            DuplicateHandle(
+                proc_h,
+                thread_h,
+                proc_h,
+                &mut dup,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        if ok == 0 || dup.is_null() {
+            None
+        } else {
+            Some(dup as usize)
+        }
+    }
+
+    pub fn cancel_and_close_thread_handle(raw: usize) {
+        if raw != 0 {
+            let h = raw as *mut c_void;
+            unsafe {
+                let _ = CancelSynchronousIo(h);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+}
 
 struct ServerState {
     tx: Option<Sender<Vec<u8>>>,
@@ -115,9 +271,10 @@ pub fn restart_ipc_server(
 #[cfg(unix)]
 fn shutdown_old_fd() {
     if let Ok(mut guard) = SHUTDOWN_FD.lock() {
-        if let Some(fd) = guard.take() {
-            ipc_debug!("[IPC] shutdown_old_fd: shutting down fd={fd}");
-            if unsafe { libc::shutdown(fd, libc::SHUT_RDWR) } != 0 {
+        if let Some(owned) = guard.take() {
+            let raw = owned.as_raw_fd();
+            ipc_debug!("[IPC] shutdown_old_fd: shutting down fd={raw}");
+            if unsafe { libc::shutdown(raw, libc::SHUT_RDWR) } != 0 {
                 ipc_debug!(
                     "[IPC] shutdown_old_fd: shutdown failed: {}",
                     io::Error::last_os_error()
@@ -127,7 +284,16 @@ fn shutdown_old_fd() {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn shutdown_old_fd() {
+    if let Ok(mut guard) = READER_THREAD_HANDLE.lock() {
+        if let Some(raw) = guard.take() {
+            win_ipc::cancel_and_close_thread_handle(raw);
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn shutdown_old_fd() {}
 
 #[frb]
@@ -193,6 +359,12 @@ fn read_frame(mut reader: impl Read) -> io::Result<Vec<u8>> {
     let mut len_buf = [0u8; 4];
     reader.read_exact(&mut len_buf)?;
     let len = u32::from_le_bytes(len_buf) as usize;
+    if len == 0 || len > MAX_IPC_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid IPC frame length: {}", len),
+        ));
+    }
     let mut payload = vec![0u8; len];
     reader.read_exact(&mut payload)?;
     Ok(payload)
@@ -205,14 +377,24 @@ fn is_current_gen(gen: u64) -> bool {
 fn save_shutdown_fd(stream: &LocalSocketStream) {
     #[cfg(unix)]
     {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::io::AsFd;
         let LocalSocketStream::UdSocket(ref s) = stream;
-        if let Ok(mut guard) = SHUTDOWN_FD.lock() {
-            *guard = Some(s.as_fd().as_raw_fd());
+        if let Ok(cloned) = s.as_fd().try_clone_to_owned() {
+            if let Ok(mut guard) = SHUTDOWN_FD.lock() {
+                *guard = Some(cloned);
+            }
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let _ = stream;
+        if let Ok(mut guard) = READER_THREAD_HANDLE.lock() {
+            if let Some(prev) = guard.take() {
+                win_ipc::cancel_and_close_thread_handle(prev);
+            }
+            *guard = win_ipc::duplicate_current_thread_handle();
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = stream;
     }
@@ -223,6 +405,14 @@ fn clear_shutdown_fd() {
     {
         if let Ok(mut guard) = SHUTDOWN_FD.lock() {
             *guard = None;
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(mut guard) = READER_THREAD_HANDLE.lock() {
+            if let Some(raw) = guard.take() {
+                win_ipc::cancel_and_close_thread_handle(raw);
+            }
         }
     }
 }
@@ -242,7 +432,41 @@ fn io_loop(name: String, sink: StreamSink<Vec<u8>, SseCodec>, gen: u64) {
         }
     };
 
-    let listener = match ListenerOptions::new().name(fs_name).create_sync() {
+    #[cfg(unix)]
+    if let Some(parent) = Path::new(&name).parent() {
+        use std::os::unix::fs::DirBuilderExt;
+        let _ = std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent);
+    }
+
+    let listener_opts = {
+        let base = ListenerOptions::new().name(fs_name);
+        #[cfg(windows)]
+        {
+            use interprocess::os::windows::local_socket::ListenerOptionsExt;
+            match win_ipc::build_pipe_security_descriptor() {
+                Ok(sd) => base.security_descriptor(sd),
+                Err(e) => {
+                    let _ = sink.add(make_frame(
+                        TYPE_ERROR,
+                        format!("pipe security descriptor error: {e}").as_bytes(),
+                    ));
+                    if is_current_gen(gen) {
+                        RUNNING.store(false, Ordering::SeqCst);
+                    }
+                    return;
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            base
+        }
+    };
+
+    let listener = match listener_opts.create_sync() {
         Ok(l) => l,
         Err(e) => {
             ipc_debug!("[IPC] io_loop[{gen}]: bind error: {e}");
@@ -253,6 +477,13 @@ fn io_loop(name: String, sink: StreamSink<Vec<u8>, SseCodec>, gen: u64) {
             return;
         }
     };
+
+    #[cfg(unix)]
+    if let Ok(c_path) = std::ffi::CString::new(name.as_bytes()) {
+        unsafe {
+            let _ = libc::chmod(c_path.as_ptr(), 0o600);
+        }
+    }
 
     if let Err(e) = listener.set_nonblocking(ListenerNonblockingMode::Accept) {
         ipc_debug!("[IPC] io_loop[{gen}]: set_nonblocking error: {e}");
@@ -310,6 +541,7 @@ fn io_loop(name: String, sink: StreamSink<Vec<u8>, SseCodec>, gen: u64) {
         if sink.add(make_frame(TYPE_CONNECTED, &[])).is_err() {
             ipc_debug!("[IPC] io_loop[{gen}]: sink closed on TYPE_CONNECTED");
             CONNECTED.store(false, Ordering::SeqCst);
+            clear_shutdown_fd();
             break;
         }
 

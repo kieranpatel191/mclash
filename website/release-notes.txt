@@ -1,5 +1,5 @@
-0.9.6：深度代理（TUN）跨机全链路加固 + 新增「服务运行状态与问题日志」一键脱敏导出。
-1. 根治 Intel Mac 及 OpenCore 跨机环境下开启「深度代理（TUN）」报 Core exited before IPC connection 的鉴权兼容问题：重构双层密码学父进程鉴权与帧级双向握手确权，升级安装自动替换旧版特权 Helper。
-2. 强化 TUN × AI 护航全链路协同与零断网回滚：补齐全局/直连模式下 :27890 专口硬锁死防漏、无条件封堵 AI 域名 UDP 443 QUIC 穿透、内核级真实 utun 网卡就绪核验，以及切深失败 0 秒无感退回日常代理保活。
-3. 新增「服务运行状态与问题日志」中心（首屏右上角「服务日志」胶囊 / 工具页首项 / 异常横幅直达）：实时展示内核、特权 Helper、utun 网卡与动态 DNS 状态，支持一键导出 .log 或复制脱敏诊断报告（自动隐藏订阅路径、密码、Token、本机用户名与公网 IPv4/IPv6）。
-4. 72 小时+ 长时效运行加固：消除每秒流量 RPC 悬空定时器与子进程重入堆积，内置 5 分钟最多 2 次有界崩溃自愈恢复。
+0.9.7：全栈零包袱安全与并发架构精修（macOS Apple Silicon / Intel + Windows x64 四包同发）。
+1. 特权内核与 IPC 密码学边界加固：macOS 落地 XNU LOCAL_PEERTOKEN (audit_token_t) + p_idversion 双检防竞态与整包验签；Windows 落地 SECURITY_ANONYMOUS 管道、GetNamedPipeServerProcessId 同目录验真、NTFS Junction 拦截及 256 位 SDDL 守护密钥。
+2. AI 护航 (:27890) × 深度代理（TUN）零漏包闭环：全局/直连模式预编译硬锁防死锁、剔除嵌套子组防绕过、#Mclash-AI-Ingress&h3=false 加密 DoH 解析策略与 fake-ip-filter 净化，提权切换失败 0 秒无损回退日常代理。
+3. Windows x64 安装卸载与多端共存完善：卸载/升级同步清理 WinInet DefaultConnectionSettings 杜绝残留死代理，完善单实例唤醒、mclash:// 协议共存、多语言端口占用识别与窄窗 380px 自适应。
+4. 对抗级隐私日志脱敏与双端官网升级：一键导出 .log 自动遮蔽订阅域名、节点 URI、RFC 5952 IPv6 与多盘符用户名；官网支持 Windows / macOS 智能识别与四包 SHA-256 校验。

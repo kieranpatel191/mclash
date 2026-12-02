@@ -1,10 +1,14 @@
+import 'dart:io';
+
 class MclashRelease {
   static final website = Uri.parse('https://mclash.morewater.top/');
   static final manifest = website.resolve('latest.json');
-  static const _validMacSuffixes = <String>[
+  static const _validArtifactSuffixes = <String>[
     '-macos-arm64.dmg',
     '-macos-x64.dmg',
     '-macos-universal.dmg',
+    '-windows-x64-setup.exe',
+    '-windows-x64-portable.zip',
   ];
 
   final String version;
@@ -18,6 +22,15 @@ class MclashRelease {
   });
 
   Uri downloadUrlForArch(String hostArch) {
+    if (Platform.isWindows) {
+      for (final url in artifactUrls) {
+        if (url.path.endsWith('-windows-x64-setup.exe')) return url;
+      }
+      for (final url in artifactUrls) {
+        if (url.path.endsWith('-windows-x64-portable.zip')) return url;
+      }
+      return website;
+    }
     final normalized = hostArch.trim().toLowerCase();
     final wantX64 = normalized == 'x86_64' || normalized == 'amd64';
     final preferredSuffix = wantX64 ? '-macos-x64.dmg' : '-macos-arm64.dmg';
@@ -48,18 +61,19 @@ class MclashRelease {
       final rawUrl = download['url'];
       if (rawUrl is! String) continue;
       final url = website.resolve(rawUrl);
-      final isOfficialMac = url.scheme == 'https' &&
+      final isOfficialArtifact =
+          url.scheme == 'https' &&
           url.host == website.host &&
           url.port == 443 &&
           url.userInfo.isEmpty &&
           url.path.startsWith('/downloads/stable/$version/') &&
-          _validMacSuffixes.any(url.path.endsWith);
-      if (isOfficialMac) {
+          _validArtifactSuffixes.any(url.path.endsWith);
+      if (isOfficialArtifact) {
         validatedUrls.add(url);
       }
     }
     if (validatedUrls.isEmpty) {
-      throw const FormatException('Release has no official Mac artifact');
+      throw const FormatException('Release has no official desktop artifact');
     }
     return MclashRelease(
       version: version.replaceFirst('-', '+'),

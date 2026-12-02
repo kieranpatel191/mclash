@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -199,71 +200,80 @@ class _AiTopology3dStageState extends State<AiTopology3dStage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Stage Header
-              Row(
+              // Stage Header (Wrap prevents overflow on narrow 380px windows)
+              Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    '01 本机进程阵列',
+                    '本机进程阵列',
                     style: TextStyle(
                       color: theme.muted,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const Spacer(),
                   Text(
-                    '02 水线隔离闸与物理熔断刀闸',
+                    '水线隔离闸与物理熔断刀闸',
                     style: TextStyle(
                       color: accent,
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const Spacer(),
-                  Text(
-                    '03 远端固定出口 / 日常分流',
-                    style: TextStyle(
-                      color: theme.muted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () => setState(() {
-                      _enable3dTilt = !_enable3dTilt;
-                      if (!_enable3dTilt) _pointerTilt = Offset.zero;
-                    }),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _enable3dTilt
-                            ? theme.glow.withValues(alpha: 0.14)
-                            : theme.panel,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: theme.line),
-                      ),
-                      child: Text(
-                        _enable3dTilt ? '3D 视差已开' : '2D 平面',
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '远端固定出口 / 日常分流',
                         style: TextStyle(
-                          color: _enable3dTilt ? theme.glow : theme.muted,
-                          fontSize: 10,
+                          color: theme.muted,
+                          fontSize: 11,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => setState(() {
+                          _enable3dTilt = !_enable3dTilt;
+                          if (!_enable3dTilt) _pointerTilt = Offset.zero;
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _enable3dTilt
+                                ? theme.glow.withValues(alpha: 0.14)
+                                : theme.panel,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: theme.line),
+                          ),
+                          child: Text(
+                            _enable3dTilt ? '3D 视差已开' : '2D 平面',
+                            style: TextStyle(
+                              color: _enable3dTilt ? theme.glow : theme.muted,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
               const SizedBox(height: 10),
               // Interactive 3-Zone Spatial Canvas + Overlay Plates
-              SizedBox(
-                height: 204,
-                child: Stack(
+              // Uses MediaQuery width instead of LayoutBuilder so IntrinsicHeight on >=860px wide rows never throws.
+              Builder(
+                builder: (context) {
+                  final compactStage = MediaQuery.sizeOf(context).width < 760;
+                  final stageStack = Stack(
                   children: [
                     Positioned.fill(
                       child: RepaintBoundary(
@@ -401,31 +411,33 @@ class _AiTopology3dStageState extends State<AiTopology3dStage>
                                             children: [
                                               _microPill(
                                                 theme: theme,
-                                                label:
-                                                    '沙盒 ${widget.host?.installedWrappers.length ?? 0}/3',
-                                                ok:
-                                                    widget
-                                                        .host
-                                                        ?.sandboxInstalled ==
-                                                    true,
+                                                label: Platform.isMacOS
+                                                    ? '沙盒 ${widget.host?.installedWrappers.length ?? 0}/3'
+                                                    : '专口硬锁',
+                                                ok: Platform.isMacOS
+                                                    ? widget
+                                                              .host
+                                                              ?.sandboxInstalled ==
+                                                          true
+                                                    : widget.summary.enabled,
                                               ),
                                               const SizedBox(width: 4),
                                               _microPill(
                                                 theme: theme,
-                                                label:
-                                                    (widget
-                                                                .host
-                                                                ?.ipv6EnabledCount ??
-                                                            0) ==
-                                                        0
-                                                    ? '无 IPv6 漏'
-                                                    : 'IPv6 开',
+                                                label: widget.host == null
+                                                    ? 'IPv6 待检'
+                                                    : (widget
+                                                                  .host!
+                                                                  .ipv6EnabledCount ==
+                                                              0
+                                                          ? '无 IPv6 漏'
+                                                          : 'IPv6 开'),
                                                 ok:
-                                                    (widget
-                                                                .host
-                                                                ?.ipv6EnabledCount ??
-                                                            0) ==
-                                                    0,
+                                                    widget.host != null &&
+                                                    widget
+                                                            .host!
+                                                            .ipv6EnabledCount ==
+                                                        0,
                                               ),
                                               const SizedBox(width: 4),
                                               _microPill(
@@ -571,7 +583,20 @@ class _AiTopology3dStageState extends State<AiTopology3dStage>
                       ),
                     ),
                   ],
-                ),
+                );
+                  if (compactStage) {
+                    return FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: SizedBox(
+                        width: 560,
+                        height: 204,
+                        child: stageStack,
+                      ),
+                    );
+                  }
+                  return SizedBox(height: 204, child: stageStack);
+                },
               ),
             ],
           ),

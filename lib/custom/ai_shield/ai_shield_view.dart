@@ -173,27 +173,33 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           alignment: WrapAlignment.spaceBetween,
                           children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                MorewaterShieldGlyph(
-                                  size: 25,
-                                  color: summary.enabled
-                                      ? theme.glow
-                                      : theme.ink,
-                                  active: summary.enabled,
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    MorewaterShieldGlyph(
+                                      size: 25,
+                                      color: summary.enabled
+                                          ? theme.glow
+                                          : theme.ink,
+                                      active: summary.enabled,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      'AI 护航',
+                                      style: TextStyle(
+                                        color: theme.ink,
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.3,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 10),
-                                Text(
-                                  'AI 护航',
-                                  style: TextStyle(
-                                    color: theme.ink,
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.3,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
                                 // Live State Machine Pill
                                 Container(
                                   padding: const EdgeInsets.symmetric(
@@ -233,7 +239,6 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                                     ],
                                   ),
                                 ),
-                                const SizedBox(width: 8),
                                 // Clickable Active Exit Node Capsule (Opens Visual Node Sheet)
                                 InkWell(
                                   borderRadius: BorderRadius.circular(999),
@@ -264,7 +269,7 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                                         const SizedBox(width: 6),
                                         ConstrainedBox(
                                           constraints: const BoxConstraints(
-                                            maxWidth: 150,
+                                            maxWidth: 136,
                                           ),
                                           child: Text(
                                             stripLeadingFlagEmoji(
@@ -292,15 +297,16 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                               ],
                             ),
                             // Right Controls: Standard/Pro Switch + Guide + Primary Enable/Disable
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 _buildInterfaceModeToggle(
                                   theme,
                                   runtime.interfaceMode,
                                   ctrl,
                                 ),
-                                const SizedBox(width: 8),
                                 OutlinedButton(
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: theme.soft,
@@ -322,7 +328,6 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
                                 FilledButton(
                                   style: FilledButton.styleFrom(
                                     backgroundColor: summary.enabled
@@ -339,7 +344,7 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                                           )
                                         : BorderSide.none,
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
+                                      horizontal: 14,
                                       vertical: 10,
                                     ),
                                   ),

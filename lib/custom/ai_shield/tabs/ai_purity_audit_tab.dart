@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
@@ -63,45 +64,43 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Text(
-                              '12 项全链路纯净度与 IP 风控体检中心',
-                              style: TextStyle(
-                                color: theme.ink,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                              ),
+              LayoutBuilder(
+                builder: (context, deckConstraints) {
+                  final titleBlock = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            '12 项全链路纯净度与 IP 风控体检中心',
+                            style: TextStyle(
+                              color: theme.ink,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
                             ),
-                            const SizedBox(width: 8),
-                            _pill(
-                              theme: theme,
-                              label: '零明文 IP 留存',
-                              color: theme.aqua,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '一次并发完成「6 大核心 AI 域同出口核验 + 出口住宅/机房/VPN/黑名单匿名属性透视 + 4 项内核沙盒实测 + 100 权重本机环境归因」。',
-                          style: TextStyle(
-                            color: theme.soft,
-                            fontSize: 11.5,
-                            height: 1.4,
                           ),
+                          _pill(
+                            theme: theme,
+                            label: '零明文 IP 留存',
+                            color: theme.aqua,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '一次并发完成「6 大核心 AI 域同出口核验 + 出口住宅/机房/VPN/黑名单匿名属性透视 + 4 项内核沙盒实测 + 100 权重本机环境归因」。',
+                        style: TextStyle(
+                          color: theme.soft,
+                          fontSize: 11.5,
+                          height: 1.4,
                         ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  OutlinedButton(
+                      ),
+                    ],
+                  );
+                  final copyBtn = OutlinedButton(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: theme.ink,
                       side: BorderSide(color: theme.line),
@@ -120,9 +119,8 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
+                  );
+                  final runBtn = FilledButton(
                     style: FilledButton.styleFrom(
                       backgroundColor: theme.glow,
                       foregroundColor: const Color(0xFF041017),
@@ -153,8 +151,32 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ),
-                ],
+                  );
+                  if (deckConstraints.maxWidth < 680) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        titleBlock,
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [copyBtn, runBtn],
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: titleBlock),
+                      const SizedBox(width: 12),
+                      copyBtn,
+                      const SizedBox(width: 8),
+                      runBtn,
+                    ],
+                  );
+                },
               ),
               if (summary.isAuditing) ...[
                 const SizedBox(height: 12),
@@ -742,7 +764,9 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '内核网络沙盒 4 项主动防漏探针（macOS Seatbelt）',
+                      Platform.isMacOS
+                          ? '内核网络沙盒 4 项主动防漏探针（macOS Seatbelt）'
+                          : '终端专口与虚拟网卡隔离说明（Seatbelt 内核沙盒仅适用于 macOS）',
                       style: TextStyle(
                         color: theme.ink,
                         fontSize: 13.5,
@@ -751,40 +775,41 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      sandbox?.summary ??
-                          (host?.sandboxInstalled == true
-                              ? '内核沙盒已安装，点击体检或右侧按钮可执行实时拦截演练'
-                              : '一键同步后将在系统内核层为 claude / codex / agy 建立防泄漏围栏'),
+                      !Platform.isMacOS
+                          ? '当前系统通过 127.0.0.1 独立禁 UDP 专口、加密 DoH 解析与深度代理虚拟网卡完成防漏隔离。'
+                          : (sandbox?.summary ??
+                                (host?.sandboxInstalled == true
+                                    ? '内核沙盒已安装，点击体检或右侧按钮可执行实时拦截演练'
+                                    : '一键同步后将在系统内核层为 claude / codex / agy 建立防泄漏围栏')),
                       style: TextStyle(color: theme.soft, fontSize: 11),
                     ),
                   ],
                 ),
               ),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: theme.ink,
-                  side: BorderSide(color: theme.line),
-                ),
-                onPressed: isHostBusy ? null : onSyncAndAudit,
-                child: Text(
-                  isHostBusy ? '正在同步实测…' : '同步并实测内核沙盒',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
+              if (Platform.isMacOS)
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.ink,
+                    side: BorderSide(color: theme.line),
+                  ),
+                  onPressed: isHostBusy ? null : onSyncAndAudit,
+                  child: Text(
+                    isHostBusy ? '正在同步实测…' : '同步并实测内核沙盒',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
-          const SizedBox(height: 10),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < checks.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 9),
-                  Expanded(
-                    child: Container(
+          if (Platform.isMacOS) ...[
+            const SizedBox(height: 10),
+            LayoutBuilder(
+              builder: (context, sbConstraints) {
+                final cardList = <Widget>[
+                  for (var i = 0; i < checks.length; i++)
+                    Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
                         color: theme.background.withValues(alpha: 0.5),
@@ -848,11 +873,32 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
                         ],
                       ),
                     ),
+                ];
+                if (sbConstraints.maxWidth < 680) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < cardList.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 8),
+                        cardList[i],
+                      ],
+                    ],
+                  );
+                }
+                return IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < cardList.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 9),
+                        Expanded(child: cardList[i]),
+                      ],
+                    ],
                   ),
-                ],
-              ],
+                );
+              },
             ),
-          ),
+          ],
         ],
       ),
     );

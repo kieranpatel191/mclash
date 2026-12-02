@@ -33,6 +33,7 @@ class WindowExtPlugin : public flutter::Plugin {
 
   int window_proc_id = -1;
   UINT WM_TASKBARCREATED = 0;
+  UINT WM_MCLASH_WAKE = 0;
   flutter::PluginRegistrarWindows *registrar;
 };
 

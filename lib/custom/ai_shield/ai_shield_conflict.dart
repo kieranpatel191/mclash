@@ -119,10 +119,43 @@ class AiShieldConflictDetector {
       } catch (_) {}
     } else if (Platform.isWindows) {
       try {
-        final tl = await _runProcess('tasklist', ['/FO', 'CSV', '/NH']);
-        final out = tl.stdout.toString().toLowerCase();
-        if (out.contains('verge-mihomo') || out.contains('clash-verge') || out.contains('clash verge')) {
-          hasClashVerge = true;
+        int? ownerPid;
+        final netstat = await _runProcess('netstat', ['-ano', '-p', 'TCP']);
+        for (final line in netstat.stdout.toString().split('\n')) {
+          final trimmed = line.trim();
+          final cols = trimmed.split(RegExp(r'\s+'));
+          if (cols.length >= 5 &&
+              cols[0].toUpperCase() == 'TCP' &&
+              (cols[3] == 'LISTENING' ||
+                  cols[2] == '0.0.0.0:0' ||
+                  cols[2] == '[::]:0') &&
+              cols[1].endsWith(':$port')) {
+            ownerPid = int.tryParse(cols.last);
+            if (ownerPid != null && ownerPid > 0) break;
+          }
+        }
+        if (ownerPid != null) {
+          final tl = await _runProcess('tasklist', [
+            '/FI',
+            'PID eq $ownerPid',
+            '/FO',
+            'CSV',
+            '/NH',
+          ]);
+          final row = tl.stdout.toString().trim();
+          final firstQuoteEnd = row.startsWith('"') ? row.indexOf('"', 1) : -1;
+          if (firstQuoteEnd > 1) {
+            lsofCommandName = row.substring(1, firstQuoteEnd);
+          }
+          final lower = lsofCommandName.toLowerCase();
+          if (lower.contains('verge-mihomo') ||
+              lower.contains('clash-verge') ||
+              lower.contains('clash verge')) {
+            hasClashVerge = true;
+          } else if (lower.contains('ai-exit-guard') ||
+              lower.contains('ssafe')) {
+            hasExternalGuard = true;
+          }
         }
       } catch (_) {}
     }

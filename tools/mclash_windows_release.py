@@ -130,8 +130,33 @@ def stage_into_appops(setup_path: Path, portable_path: Path, version: str) -> Pa
         if d.get("file") not in {setup_path.name, portable_path.name}
     ]
     rel_data["downloads"] = existing + win_entries
+    win_artifact_entries = [
+        {
+            "file": e["file"],
+            "label": e["label"],
+            "platform": e["platform"],
+            "size": e["size"],
+            "sha256": e["sha256"],
+        }
+        for e in win_entries
+    ]
+    existing_artifacts = [
+        a for a in rel_data.get("artifacts", [])
+        if a.get("file") not in {setup_path.name, portable_path.name}
+    ]
+    rel_data["artifacts"] = existing_artifacts + win_artifact_entries
     release_json_path.write_text(
         json.dumps(rel_data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    ledger_artifacts = [
+        a for a in record.get("artifacts", [])
+        if a.get("file") not in {setup_path.name, portable_path.name}
+    ]
+    record["artifacts"] = ledger_artifacts + win_artifact_entries
+    ledger.write_text(
+        json.dumps(record, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 

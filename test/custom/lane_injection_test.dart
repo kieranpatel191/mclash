@@ -140,7 +140,7 @@ void main() {
     expect(aiIdx, lessThan(cnIdx));
   });
 
-  test('未启用 / 无节点 的专线不注入任何东西', () async {
+  test('未启用的专线不注入任何东西；无节点非AI专线跳过，而AI专线触发Fail-Closed熔断保护', () async {
     final disabled = await makeRealProfileTask(
       _state(const [
         ProxyLane(
@@ -152,10 +152,16 @@ void main() {
     );
     expect(disabled.a, isNot(contains('Mclash-AI-Ingress')));
 
-    final noTarget = await makeRealProfileTask(
+    final noTargetStreaming = await makeRealProfileTask(
+      _state(const [ProxyLane(scene: LaneScene.streaming, enable: true)]),
+    );
+    expect(noTargetStreaming.a, isNot(contains('Mclash-Streaming')));
+
+    final noTargetAi = await makeRealProfileTask(
       _state(const [ProxyLane(scene: LaneScene.ai, enable: true)]),
     );
-    expect(noTarget.a, isNot(contains('Mclash-AI-Ingress')));
+    expect(noTargetAi.a, contains('Mclash-AI-Ingress'));
+    expect(_proxiesOfGroup(noTargetAi.a, 'Mclash-AI-Ingress'), ['REJECT']);
   });
 
   test('toDirect 场景(直连)：规则指向 DIRECT、不建组、无需节点', () async {

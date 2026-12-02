@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"sync"
 	"time"
@@ -65,15 +64,21 @@ func send(data []byte) {
 	if conn == nil {
 		return
 	}
-	if netConn, ok := conn.(net.Conn); ok {
-		_ = netConn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if wd, ok := conn.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		_ = wd.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	}
 	if err := writeFrame(conn, data); err != nil {
 		fmt.Fprintf(os.Stderr, "[CORE-ERR] server write error: %v\n", err)
+		_ = conn.Close()
+		conn = nil
 	}
 }
 
 func startServer(arg string) {
+	if err := rejectUnsafePrivilegedEnv(); err != nil {
+		logError("[PRIV-AUTH] unsafe environment rejected (uid=%d euid=%d ppid=%d): %v", os.Getuid(), os.Geteuid(), os.Getppid(), err)
+		os.Exit(78)
+	}
 	var err error
 	conn, err = dial(arg)
 	if err != nil {

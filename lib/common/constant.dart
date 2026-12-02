@@ -1,5 +1,6 @@
 // ignore_for_file: constant_identifier_names
 
+import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
 
@@ -14,9 +15,31 @@ const appHelperService = 'MclashHelperService';
 const coreName = 'clash.meta';
 const browserUa =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+String _secureRandomHex(int byteLength) {
+  final rng = Random.secure();
+  final buf = StringBuffer();
+  for (var i = 0; i < byteLength; i++) {
+    buf.write(rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
+  }
+  return buf.toString();
+}
+
+String _buildPrivateUnixSocketPath() {
+  final token = _secureRandomHex(12);
+  try {
+    final sysTmp = Directory.systemTemp.path;
+    final candidate = '$sysTmp/mc_$token.sock';
+    // POSIX / XNU sun_path cap is 104 bytes; keep comfortable headroom.
+    if (candidate.length <= 96) {
+      return candidate;
+    }
+  } catch (_) {}
+  return '/tmp/mc_$token.sock';
+}
+
 const packageName = 'com.follow.clash';
-final unixSocketPath = '/tmp/FlClashSocket_${Random().nextInt(10000)}.sock';
-final windowsPipeName = '\\\\.\\pipe\\MclashCore_${Random().nextInt(100000)}';
+final unixSocketPath = _buildPrivateUnixSocketPath();
+final windowsPipeName = '\\\\.\\pipe\\MclashCore_${_secureRandomHex(16)}';
 const helperPort = 47895;
 const maxTextScale = 1.4;
 const minTextScale = 0.8;

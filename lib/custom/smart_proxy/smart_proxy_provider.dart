@@ -519,6 +519,38 @@ class SmartProxyProbeController {
       ref
           .read(profilesProvider.notifier)
           .put(profile.copyWith(selectedMap: selectedMap));
+      // Carry over active AI Shield Fail-Closed state to the backup vendor profile
+      // so cross-vendor failover never disarms :27890 or TUN AI domain rules.
+      if (currentProfileId != null) {
+        final homeProps = ref.read(beginnerHomeProvider);
+        final prevAiLane = homeProps.profiles['$currentProfileId']?.lanes
+            .where((l) => l.scene == LaneScene.ai && l.enable)
+            .firstOrNull;
+        if (prevAiLane != null) {
+          final nextKey = '$profileId';
+          final existingPreset =
+              homeProps.profiles[nextKey] ?? const BeginnerProfilePreset();
+          final hasAiAlready = existingPreset.lanes.any(
+            (l) => l.scene == LaneScene.ai && l.enable,
+          );
+          if (!hasAiAlready) {
+            // Preserve target if same proxyName exists on backup vendor; otherwise
+            // pass target: null so injectAiShieldConfig activates REJECT circuit-breaker!
+            final carriedLane = prevAiLane.copyWith(target: prevAiLane.target);
+            final mergedLanes = <ProxyLane>[
+              for (final l in existingPreset.lanes)
+                if (l.scene != LaneScene.ai) l,
+              carriedLane,
+            ];
+            final nextProfiles = Map<String, BeginnerProfilePreset>.from(
+              homeProps.profiles,
+            )..[nextKey] = existingPreset.copyWith(lanes: mergedLanes);
+            ref
+                .read(beginnerHomeProvider.notifier)
+                .update((s) => s.copyWith(profiles: nextProfiles));
+          }
+        }
+      }
       ref.read(currentProfileIdProvider.notifier).value = profileId;
       final backupTarget = target.copyWith(
         type: plan.target.type,
@@ -643,15 +675,73 @@ List<BeginnerProxyTarget> orderFailoverTargets({
   return [...sameCountry, ...otherCountries];
 }
 
+const Set<String> _kNonCandidateProxyNames = {
+  'DIRECT',
+  'REJECT',
+  'REJECT-DROP',
+  'COMPATIBLE',
+  'PASS',
+  'GLOBAL',
+};
+
+const Set<String> _kGroupProxyTypes = {
+  'Selector',
+  'URLTest',
+  'Fallback',
+  'Relay',
+  'LoadBalance',
+  'select',
+  'url-test',
+  'fallback',
+  'relay',
+  'load-balance',
+};
+
+bool _isSubscriptionMetadataNode(String name) {
+  final lower = name.toLowerCase();
+  return name.contains('剩余流量') ||
+      name.contains('套餐到期') ||
+      name.contains('距离下次重置') ||
+      name.contains('官网') ||
+      name.contains('网址') ||
+      lower.contains('expire:') ||
+      lower.contains('traffic:');
+}
+
+String? _inferCandidateCountry({
+  required String groupName,
+  required String proxyName,
+}) {
+  final fromProxy = inferSmartProxyCountryCode(proxyName);
+  if (fromProxy != null) return fromProxy;
+  final groupCountries = _allMatchedSmartProxyCountries(groupName);
+  if (groupCountries.length == 1) {
+    return groupCountries.first;
+  }
+  return null;
+}
+
 List<SmartProxyCandidate> buildSmartProxyCandidates({
   required String profileId,
   required List<Group> groups,
   String? countryCode,
 }) {
+  final groupNames = groups.map((g) => g.name).toSet();
   final candidates = <SmartProxyCandidate>[];
   for (final group in groups) {
     for (final proxy in group.all) {
-      final code = inferSmartProxyCountryCode('${group.name} ${proxy.name}');
+      final trimmed = proxy.name.trim();
+      if (trimmed.isEmpty ||
+          _kNonCandidateProxyNames.contains(trimmed.toUpperCase()) ||
+          groupNames.contains(trimmed) ||
+          _kGroupProxyTypes.contains(proxy.type) ||
+          _isSubscriptionMetadataNode(trimmed)) {
+        continue;
+      }
+      final code = _inferCandidateCountry(
+        groupName: group.name,
+        proxyName: trimmed,
+      );
       if (code == null) continue;
       if (countryCode != null && code != countryCode.toUpperCase()) {
         continue;
@@ -677,6 +767,10 @@ List<SmartProxyCandidate> buildSmartProxyCandidatesFromConfigMap({
 }) {
   final groups = configMap['proxy-groups'];
   if (groups is! List) return const [];
+  final groupNames = <String>{
+    for (final item in groups)
+      if (item is Map && item['name'] != null) item['name'].toString(),
+  };
   final candidates = <SmartProxyCandidate>[];
   for (final item in groups) {
     if (item is! Map) continue;
@@ -684,15 +778,24 @@ List<SmartProxyCandidate> buildSmartProxyCandidatesFromConfigMap({
     final proxies = item['proxies'];
     if (groupName == null || proxies is! List) continue;
     for (final proxy in proxies) {
-      final proxyName = proxy.toString();
-      final code = inferSmartProxyCountryCode('$groupName $proxyName');
+      final proxyName = proxy.toString().trim();
+      if (proxyName.isEmpty ||
+          _kNonCandidateProxyNames.contains(proxyName.toUpperCase()) ||
+          groupNames.contains(proxyName) ||
+          _isSubscriptionMetadataNode(proxyName)) {
+        continue;
+      }
+      final code = _inferCandidateCountry(
+        groupName: groupName,
+        proxyName: proxyName,
+      );
       if (code == null) continue;
       if (countryCode != null && code != countryCode.toUpperCase()) continue;
       candidates.add(
         SmartProxyCandidate(
           profileId: profileId,
           groupName: groupName,
-          proxyName: proxyName,
+          proxyName: proxy.toString(),
           countryCode: code,
           source: source,
         ),
@@ -718,35 +821,63 @@ List<SmartProxyCandidate> selectSmartProxyProbeCandidates({
   return deduped.values.toList();
 }
 
-String? inferSmartProxyCountryCode(String value) {
-  final normalized = value.toUpperCase();
-  final tokens = normalized
-      .split(RegExp(r'[^A-Z0-9]+'))
-      .where((token) => token.isNotEmpty)
-      .toSet();
-  const aliases = {
-    'HK': ['HK', '香港', 'HONG KONG'],
-    'JP': ['JP', '日本', 'JAPAN', 'TOKYO', 'OSAKA'],
-    'SG': ['SG', '新加坡', 'SINGAPORE'],
-    'US': ['US', '美国', 'UNITED STATES', 'USA', 'LOS ANGELES'],
-    'TW': ['TW', '台湾', 'TAIWAN'],
-    'KR': ['KR', '韩国', 'KOREA', 'SEOUL'],
-    'GB': ['GB', 'UK', '英国', 'UNITED KINGDOM', 'LONDON'],
-    'DE': ['DE', '德国', 'GERMANY'],
-    'FR': ['FR', '法国', 'FRANCE'],
-  };
-  for (final entry in aliases.entries) {
-    if (entry.value.any((alias) {
-      final normalizedAlias = alias.toUpperCase();
-      if (RegExp(r'^[A-Z]{2}$').hasMatch(normalizedAlias)) {
-        return tokens.contains(normalizedAlias);
+const Map<String, List<String>> _kSmartProxyCountryAliases = {
+  'HK': ['🇭🇰', 'HK', '香港', 'HONG KONG', 'HONGKONG'],
+  'JP': ['🇯🇵', 'JP', '日本', 'JAPAN', 'TOKYO', 'OSAKA'],
+  'SG': ['🇸🇬', 'SG', '新加坡', '狮城', 'SINGAPORE'],
+  'US': ['🇺🇸', 'US', '美国', 'UNITED STATES', 'USA', 'LOS ANGELES', 'SAN JOSE', 'SEATTLE'],
+  'TW': ['🇹🇼', 'TW', '台湾', '台灣', 'TAIWAN', 'TAIPEI'],
+  'KR': ['🇰🇷', 'KR', '韩国', '韓國', 'KOREA', 'SEOUL'],
+  'GB': ['🇬🇧', 'GB', 'UK', '英国', '英國', 'UNITED KINGDOM', 'LONDON'],
+  'DE': ['🇩🇪', 'DE', '德国', '德國', 'GERMANY', 'FRANKFURT'],
+  'FR': ['🇫🇷', 'FR', '法国', '法國', 'FRANCE', 'PARIS'],
+  'CN': ['🇨🇳', 'CN', '中国', '中國', '大陆', '回国', 'CHINA', 'SHANGHAI', 'BEIJING', 'SHENZHEN'],
+  'RU': ['🇷🇺', 'RU', '俄罗斯', '俄羅斯', 'RUSSIA', 'MOSCOW'],
+  'CA': ['🇨🇦', 'CA', '加拿大', 'CANADA', 'TORONTO', 'VANCOUVER'],
+  'AU': ['🇦🇺', 'AU', '澳大利亚', '澳洲', 'AUSTRALIA', 'SYDNEY'],
+  'NL': ['🇳🇱', 'NL', '荷兰', '荷蘭', 'NETHERLANDS', 'AMSTERDAM'],
+  'IN': ['🇮🇳', 'IN', '印度', 'INDIA', 'MUMBAI'],
+  'TR': ['🇹🇷', 'TR', '土耳其', 'TURKEY', 'ISTANBUL'],
+};
+
+List<String> _allMatchedSmartProxyCountries(String value) {
+  if (value.isEmpty) return const [];
+  final upper = value.toUpperCase();
+  final hits = <({String code, int pos})>[];
+  final tokenRegex = RegExp(r'[A-Z]{2,}');
+  final tokenMatches = tokenRegex.allMatches(upper).toList();
+
+  for (final entry in _kSmartProxyCountryAliases.entries) {
+    var bestPos = -1;
+    for (final alias in entry.value) {
+      final upperAlias = alias.toUpperCase();
+      if (RegExp(r'^[A-Z]{2}$').hasMatch(upperAlias)) {
+        for (final m in tokenMatches) {
+          if (m.group(0) == upperAlias && m.start > bestPos) {
+            bestPos = m.start;
+          }
+        }
+      } else {
+        final idx = upper.lastIndexOf(upperAlias);
+        if (idx > bestPos) {
+          bestPos = idx;
+        }
       }
-      return normalized.contains(normalizedAlias);
-    })) {
-      return entry.key;
+    }
+    if (bestPos >= 0) {
+      hits.add((code: entry.key, pos: bestPos));
     }
   }
-  return null;
+  hits.sort((a, b) => a.pos.compareTo(b.pos));
+  return [for (final h in hits) h.code];
+}
+
+String? inferSmartProxyCountryCode(String value) {
+  final matches = _allMatchedSmartProxyCountries(value);
+  if (matches.isEmpty) return null;
+  // Take the last matched country token so relay labels like "[HK-Relay] -> 美国 01"
+  // resolve to the actual egress country ('US') rather than the entry hop ('HK').
+  return matches.last;
 }
 
 extension SmartProxyStabilityLevelText on SmartProxyStabilityLevel {

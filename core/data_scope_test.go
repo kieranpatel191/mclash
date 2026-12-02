@@ -3,11 +3,24 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
+func scopedTestHomeDir(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		dir := filepath.Join(t.TempDir(), "AppData", "Roaming", "com.follow", "mclash")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	return t.TempDir()
+}
+
 func TestDeleteConfinedToDataSubdirectories(t *testing.T) {
-	home := t.TempDir()
+	home := scopedTestHomeDir(t)
 	for _, path := range []string{"profiles/one.yaml", "scripts/one.js", "database.sqlite"} {
 		full := filepath.Join(home, path)
 		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
@@ -33,12 +46,15 @@ func TestDeleteConfinedToDataSubdirectories(t *testing.T) {
 }
 
 func TestDeleteCannotTraverseDirectorySymlink(t *testing.T) {
-	home, outside := t.TempDir(), t.TempDir()
+	home, outside := scopedTestHomeDir(t), t.TempDir()
 	marker := filepath.Join(outside, "marker")
 	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(home, "profiles")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("Windows symlink creation requires SeCreateSymbolicLinkPrivilege (covered by NTFS junction test): %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := removeAppData(home, filepath.Join(home, "profiles", "marker")); err == nil {
@@ -56,12 +72,15 @@ func TestDeleteCannotTraverseDirectorySymlink(t *testing.T) {
 }
 
 func TestDeleteCannotEscapeWhitelistInsideHome(t *testing.T) {
-	home := t.TempDir()
+	home := scopedTestHomeDir(t)
 	marker := filepath.Join(home, "database.sqlite")
 	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(".", filepath.Join(home, "profiles")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("Windows symlink creation requires SeCreateSymbolicLinkPrivilege: %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := removeAppData(home, filepath.Join(home, "profiles", "database.sqlite")); err == nil {
@@ -83,3 +102,27 @@ func TestDeleteCannotEscapeWhitelistInsideHome(t *testing.T) {
 		t.Fatal("database was removed", err)
 	}
 }
+
+func TestValidatePrivilegedProviderPathRejectsEscapeAndSymlinks(t *testing.T) {
+	home := scopedTestHomeDir(t)
+	outside := t.TempDir()
+	if err := validatePrivilegedProviderPath(home, filepath.Join(outside, "evil.yaml")); err == nil {
+		t.Fatal("expected outside path to be rejected")
+	}
+	if err := os.MkdirAll(filepath.Join(home, "profiles"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePrivilegedProviderPath(home, filepath.Join(home, "profiles", "clean.yaml")); err != nil {
+		t.Fatalf("expected clean subpath inside home to pass: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(home, "profiles", "link")); err != nil {
+		if runtime.GOOS == "windows" {
+			return
+		}
+		t.Fatal(err)
+	}
+	if err := validatePrivilegedProviderPath(home, filepath.Join(home, "profiles", "link", "p.yaml")); err == nil {
+		t.Fatal("expected symlink traversal to be rejected")
+	}
+}
+

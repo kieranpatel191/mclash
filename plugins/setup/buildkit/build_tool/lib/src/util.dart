@@ -60,12 +60,15 @@ Future<void> runCommandStream(
     includeParentEnvironment: true,
     runInShell: Platform.isWindows,
   );
-  process.stdout.transform(utf8.decoder).listen((data) {
+  final streamDecoder = Platform.isWindows
+      ? systemEncoding.decoder
+      : const Utf8Decoder(allowMalformed: true);
+  process.stdout.transform(streamDecoder).listen((data) {
     for (final line in data.split('\n')) {
       if (line.isNotEmpty) _log.info(line);
     }
   });
-  process.stderr.transform(utf8.decoder).listen((data) {
+  process.stderr.transform(streamDecoder).listen((data) {
     for (final line in data.split('\n')) {
       if (line.isNotEmpty) _log.warning(line);
     }

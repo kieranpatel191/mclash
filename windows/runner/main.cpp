@@ -1,3 +1,4 @@
+#include <app_links/app_links_plugin_c_api.h>
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
@@ -7,6 +8,26 @@
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  HANDLE single_instance_mutex =
+      ::CreateMutexW(nullptr, TRUE, L"Local\\ComFollowMclashSingleInstance");
+  if (single_instance_mutex != nullptr &&
+      ::GetLastError() == ERROR_ALREADY_EXISTS) {
+    HWND existing_hwnd = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Mclash");
+    if (existing_hwnd != nullptr) {
+      SendAppLink(existing_hwnd);
+      ::AllowSetForegroundWindow(ASFW_ANY);
+      UINT wake_msg = ::RegisterWindowMessageW(L"MclashShowExistingInstance");
+      if (wake_msg != 0) {
+        ::PostMessageW(existing_hwnd, wake_msg, 0, 0);
+      }
+      if (::IsIconic(existing_hwnd)) {
+        ::ShowWindow(existing_hwnd, SW_RESTORE);
+      }
+      ::SetForegroundWindow(existing_hwnd);
+    }
+    ::CloseHandle(single_instance_mutex);
+    return EXIT_SUCCESS;
+  }
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -39,5 +60,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   ::CoUninitialize();
+  if (single_instance_mutex != nullptr) {
+    ::CloseHandle(single_instance_mutex);
+  }
   return EXIT_SUCCESS;
 }

@@ -479,16 +479,27 @@ class _MclashMasterConnectionHeroState
       LaneScene.streaming: streamingPresence,
     };
 
+    final currentRoutingMode = ref.watch(
+      patchClashConfigProvider.select((s) => s.mode),
+    );
+    final exitIsCn =
+        networkDetection.ipInfo?.countryCode.toUpperCase() == 'CN';
     final isCustomActive = isStart && activeMode == null;
     final headline = isStart
         ? (hasIssue
               ? '当前节点响应异常，建议点下方换一条线路'
-              : '海外网络已连通 · 水流平稳运行中')
+              : (currentRoutingMode == Mode.direct || exitIsCn
+                    ? '当前处于本地直连出口（未经过海外代理）'
+                    : '海外网络已连通 · 水流平稳运行中'))
         : '准备就绪 · 点击主开关即可连网';
     final subheadline = isStart
-        ? (isCustomActive
-              ? '当前由专业自定义配置驱动 · 国内软件保持直连分流'
-              : '正在使用「${effectiveMode.label}」 · 微信与国内网银自动走本地网络')
+        ? (currentRoutingMode == Mode.global
+              ? '当前处于「全局代理 (GLOBAL)」模式：所有国内软件与网银也将经过海外节点'
+              : (currentRoutingMode == Mode.direct
+                    ? '当前处于「全直连 (DIRECT)」模式：外网流量未走代理，切回日常/深度代理即可恢复分流'
+                    : (isCustomActive
+                          ? '当前由专业自定义规则驱动 · 国内软件保持直连分流'
+                          : '正在使用「${effectiveMode.label}」 · 微信与国内网银自动走本地网络')))
         : (effectiveMode == BeginnerHomeMode.daily
               ? '当前预选「日常代理」（推荐）：接管浏览器与常用软件，免管理员授权'
               : '当前预选「深度代理」：虚拟网卡接管全机流量（适合终端命令行与顽固应用）');
@@ -1219,6 +1230,17 @@ class _DomesticSplitTunnelBarState
   Widget build(BuildContext context) {
     final theme = widget.theme;
     final enabled = widget.directLaneEnabled;
+    final routingMode = ref.watch(
+      patchClashConfigProvider.select((s) => s.mode),
+    );
+    final rulesInactive = routingMode != Mode.rule;
+    final bannerText = rulesInactive
+        ? (routingMode == Mode.global
+              ? '注意：当前处于全局 (GLOBAL) 模式，国内分流与护网银规则暂不生效'
+              : '当前处于全直连 (DIRECT) 模式，全机流量直走本地宽带')
+        : (enabled
+              ? '国内外智能分流（强效护网银已开）：开着代理刷外网时，微信 · 淘宝 · 网银置顶走本地宽带，免来回开关'
+              : '国内外智能分流生效中：开着代理也不影响微信与国内网站 · 可点右侧一键开启 6 万域名强效护网银');
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
@@ -1226,89 +1248,147 @@ class _DomesticSplitTunnelBarState
         borderRadius: BorderRadius.circular(12),
         color: theme.panelDeep,
         border: Border.all(
-          color: enabled ? theme.aqua.withValues(alpha: 0.36) : theme.line,
+          color: rulesInactive
+              ? theme.sand.withValues(alpha: 0.45)
+              : (enabled ? theme.aqua.withValues(alpha: 0.36) : theme.line),
         ),
       ),
-      child: Row(
-        children: [
-          _MclashGlyph(
-            type: _MclashGlyphType.laneDirect,
-            size: 16,
-            color: enabled ? theme.aqua : theme.soft,
-            active: enabled,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              enabled
-                  ? '国内外智能分流（强效护网银已开）：开着代理刷外网时，微信 · 淘宝 · 网银置顶走本地宽带，免来回开关'
-                  : '国内外智能分流生效中：开着代理也不影响微信与国内网站 · 可点右侧一键开启 6 万域名强效护网银',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.textTheme.bodySmall?.copyWith(
-                color: enabled ? theme.ink : theme.soft,
-                fontSize: 11.5,
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          InkWell(
-            borderRadius: BorderRadius.circular(6),
-            onTap: () => _showExplainDialog(context),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-              child: Text(
-                '有什么用？',
-                style: context.textTheme.labelSmall?.copyWith(
-                  color: theme.muted,
-                  decoration: TextDecoration.underline,
-                  decorationColor: theme.muted,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          InkWell(
-            key: const ValueKey('home-domestic-split-toggle'),
-            borderRadius: BorderRadius.circular(999),
-            onTap: _busy ? null : _toggleDirectLane,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: ShapeDecoration(
-                color: enabled ? theme.aqua.withValues(alpha: 0.16) : theme.panel,
-                shape: StadiumBorder(
-                  side: BorderSide(
-                    color: enabled
-                        ? theme.aqua.withValues(alpha: 0.65)
-                        : theme.line,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final narrow = constraints.maxWidth < 480;
+          final actionsRow = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => _showExplainDialog(context),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 3,
                   ),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    enabled
-                        ? Icons.verified_user_rounded
-                        : Icons.add_moderator_outlined,
-                    size: 12,
-                    color: enabled ? theme.aqua : theme.soft,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    _busy
-                        ? '处理中…'
-                        : (enabled ? '强效护网银：已开' : '开启强效护网银'),
+                  child: Text(
+                    '有什么用？',
                     style: context.textTheme.labelSmall?.copyWith(
-                      color: enabled ? theme.aqua : theme.soft,
-                      fontWeight: FontWeight.w600,
+                      color: theme.muted,
+                      decoration: TextDecoration.underline,
+                      decorationColor: theme.muted,
                     ),
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
-        ],
+              const SizedBox(width: 6),
+              InkWell(
+                key: const ValueKey('home-domestic-split-toggle'),
+                borderRadius: BorderRadius.circular(999),
+                onTap: _busy ? null : _toggleDirectLane,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: enabled
+                        ? theme.aqua.withValues(alpha: 0.16)
+                        : theme.panel,
+                    shape: StadiumBorder(
+                      side: BorderSide(
+                        color: enabled
+                            ? theme.aqua.withValues(alpha: 0.65)
+                            : theme.line,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        enabled
+                            ? Icons.verified_user_rounded
+                            : Icons.add_moderator_outlined,
+                        size: 12,
+                        color: enabled ? theme.aqua : theme.soft,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _busy
+                            ? '处理中…'
+                            : (enabled ? '强效护网银：已开' : '开启强效护网银'),
+                        style: context.textTheme.labelSmall?.copyWith(
+                          color: enabled ? theme.aqua : theme.soft,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+          if (narrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    _MclashGlyph(
+                      type: _MclashGlyphType.laneDirect,
+                      size: 16,
+                      color: rulesInactive
+                          ? theme.sand
+                          : (enabled ? theme.aqua : theme.soft),
+                      active: enabled && !rulesInactive,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        bannerText,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.textTheme.bodySmall?.copyWith(
+                          color: rulesInactive
+                              ? theme.sand
+                              : (enabled ? theme.ink : theme.soft),
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Align(alignment: Alignment.centerRight, child: actionsRow),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              _MclashGlyph(
+                type: _MclashGlyphType.laneDirect,
+                size: 16,
+                color: rulesInactive
+                    ? theme.sand
+                    : (enabled ? theme.aqua : theme.soft),
+                active: enabled && !rulesInactive,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  bannerText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.textTheme.bodySmall?.copyWith(
+                    color: rulesInactive
+                        ? theme.sand
+                        : (enabled ? theme.ink : theme.soft),
+                    fontSize: 11.5,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              actionsRow,
+            ],
+          );
+        },
       ),
     );
   }
@@ -2319,7 +2399,9 @@ class _MclashTelemetryStrip extends ConsumerWidget {
     final regionStatus = !isStart
         ? '开启主连接后自动核验出口'
         : ipInfo != null
-        ? '海外出口连通正常（零明文 IP 保护）'
+        ? (regionCode == 'CN'
+              ? '当前为国内本地出口（未走海外代理）'
+              : '海外出口连通正常（零明文 IP 保护）')
         : isLoading
         ? '正在核验出口连通性…'
         : '连通核验超时，建议切换线路';

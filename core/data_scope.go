@@ -8,9 +8,57 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/config"
+	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
+	"github.com/metacubex/mihomo/log"
 	rp "github.com/metacubex/mihomo/rules/provider"
 )
+
+func rejectUnsafePrivilegedEnv() error {
+	if !isPrivilegedProcess() {
+		return nil
+	}
+	for _, entry := range os.Environ() {
+		key, val, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		upper := strings.ToUpper(strings.TrimSpace(key))
+		switch {
+		case strings.HasPrefix(upper, "DYLD_"),
+			strings.HasPrefix(upper, "LD_"):
+			return fmt.Errorf("forbidden loader environment variable %q in privileged core", key)
+		case (upper == "SKIP_SAFE_PATH_CHECK" || upper == "SAFE_PATHS") && strings.TrimSpace(val) != "":
+			return fmt.Errorf("forbidden mihomo path-override environment variable %q in privileged core", key)
+		}
+	}
+	return nil
+}
+
+func readConfigScoped(path string) ([]byte, error) {
+	if !isPrivilegedProcess() {
+		return readFile(path)
+	}
+	if !isInit.Load() {
+		return nil, fmt.Errorf("privileged core is not initialized")
+	}
+	home := constant.Path.HomeDir()
+	if err := validatePrivilegedProviderPath(home, path); err != nil {
+		return nil, err
+	}
+	cleanHome := filepath.Clean(home)
+	cleanTarget := filepath.Clean(path)
+	rel, err := filepath.Rel(cleanHome, cleanTarget)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("config path %q escapes data root %q", path, cleanHome)
+	}
+	root, err := openDataRoot(cleanHome)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(rel)
+}
 
 func validatePrivilegedProviderPath(home, target string) error {
 	cleanHome := filepath.Clean(home)
@@ -43,9 +91,33 @@ func validatePrivilegedConfigScope(home string, cfg *config.Config) error {
 	if !isPrivilegedProcess() || cfg == nil {
 		return nil
 	}
-	if err := validateHomeDirectory(home); err != nil {
+	root, err := openDataRoot(home)
+	if err != nil {
 		return err
 	}
+	_ = root.Close()
+
+	if cfg.Controller != nil {
+		if cfg.Controller.ExternalControllerUnix != "" ||
+			cfg.Controller.ExternalControllerPipe != "" ||
+			cfg.Controller.ExternalControllerTLS != "" ||
+			cfg.Controller.ExternalDohServer != "" {
+			return fmt.Errorf("privileged core forbids external-controller unix/pipe/tls/doh listeners")
+		}
+		if cfg.Controller.ExternalUI != "" ||
+			cfg.Controller.ExternalUIURL != "" ||
+			cfg.Controller.ExternalUIName != "" {
+			return fmt.Errorf("privileged core forbids external-ui extraction")
+		}
+		if cfg.Controller.ExternalController != "" {
+			log.Warnln("[PRIV-SCOPE] Disabled external-controller HTTP listener in privileged core; IPC remains active")
+			cfg.Controller.ExternalController = ""
+		}
+	}
+	if cfg.NTP != nil && cfg.NTP.WriteToSystem {
+		return fmt.Errorf("privileged core forbids ntp.write-to-system")
+	}
+
 	for name, p := range cfg.Providers {
 		if p == nil || p.VehicleType() == cp.Compatible {
 			continue

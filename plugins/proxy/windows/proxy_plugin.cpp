@@ -71,7 +71,7 @@ bool SetOptionsForConnection(
 
 bool ApplyOptionsToConnections(INTERNET_PER_CONN_OPTION_LIST& list)
 {
-  bool success = SetOptionsForConnection(list, nullptr);
+  bool lanSuccess = SetOptionsForConnection(list, nullptr);
 
   DWORD size = 0;
   DWORD count = 0;
@@ -88,20 +88,12 @@ bool ApplyOptionsToConnections(INTERNET_PER_CONN_OPTION_LIST& list)
     {
       for (DWORD i = 0; i < count; i++)
       {
-        success = SetOptionsForConnection(list, entries[i].szEntryName) && success;
+        SetOptionsForConnection(list, entries[i].szEntryName);
       }
     }
-    else
-    {
-      success = false;
-    }
-  }
-  else if (ret != ERROR_SUCCESS)
-  {
-    success = false;
   }
 
-  return success;
+  return lanSuccess;
 }
 
 bool NotifySettingsChanged()

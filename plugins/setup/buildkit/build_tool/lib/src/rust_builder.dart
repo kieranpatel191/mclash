@@ -18,7 +18,15 @@ class RustBuilder {
   String get _outputPath => p.join(rootDir, config.outputDir);
 
   Future<String> build(Target target, String token, {bool release = true}) async {
-    final args = ['build'];
+    final rustTriple = switch ((target.goos, target.goarch)) {
+      ('windows', 'arm64') => 'aarch64-pc-windows-msvc',
+      ('windows', _) => 'x86_64-pc-windows-msvc',
+      _ => null,
+    };
+    final args = [
+      'build',
+      if (rustTriple != null) ...['--target', rustTriple],
+    ];
     if (release) {
       args.addAll(['--release', '--features', 'windows-service']);
     }
@@ -31,10 +39,21 @@ class RustBuilder {
     await runCommandStream('cargo', args,
         workingDirectory: _helperPath, environment: env);
 
-    final srcPath = p.join(
-      _helperPath, 'target', release ? 'release' : 'debug',
-      'helper${target.executableExtension}',
-    );
+    final profileDir = release ? 'release' : 'debug';
+    final srcPath = rustTriple != null
+        ? p.join(
+            _helperPath,
+            'target',
+            rustTriple,
+            profileDir,
+            'helper${target.executableExtension}',
+          )
+        : p.join(
+            _helperPath,
+            'target',
+            profileDir,
+            'helper${target.executableExtension}',
+          );
     final destDir = p.join(_outputPath, target.goos);
     final destPath = p.join(
       destDir,

@@ -132,8 +132,9 @@ jobs:
           $rawVer = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
           $verDash = $rawVer -replace '\+', '-'
 
-          $exePkg = Get-ChildItem -Path dist -Recurse -Filter "*.exe" | Select-Object -First 1
-          $zipPkg = Get-ChildItem -Path dist -Recurse -Filter "*.zip" | Select-Object -First 1
+          $distTarget = if (Test-Path "dist/$rawVer") { "dist/$rawVer" } else { "dist" }
+          $exePkg = Get-ChildItem -Path $distTarget -Recurse -Filter "Mclash-*.exe" | Where-Object { $_.Name -notlike "*EnableLoopback*" } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $zipPkg = Get-ChildItem -Path $distTarget -Recurse -Filter "Mclash-*.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $exePkg) { throw "Inno Setup installer (.exe) was not produced under dist/" }
           if (-not $zipPkg) { throw "Portable archive (.zip) was not produced under dist/" }
 

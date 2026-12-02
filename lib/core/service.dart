@@ -24,6 +24,8 @@ class CoreService extends CoreHandlerInterface {
   late final String Function() _resolveBundledPath;
 
   Future<bool>? _pendingShutdown;
+  Future<void>? _pendingStart;
+  bool _suppressDisconnectCrash = false;
 
   final Map<String, Completer> _callbackCompleterMap = {};
 
@@ -34,13 +36,51 @@ class CoreService extends CoreHandlerInterface {
   String? _lastPrivilegedStartError;
   final bool _verifyPrivilegedHandshake;
 
+  static Future<Process> _sanitizedStartProcess(
+    String executable,
+    List<String> arguments,
+  ) {
+    const allowedKeys = <String>{
+      'PATH',
+      'HOME',
+      'TMPDIR',
+      'USER',
+      'LOGNAME',
+      'LANG',
+      'LC_ALL',
+      'SystemRoot',
+      'SYSTEMROOT',
+      'WINDIR',
+      'USERPROFILE',
+      'APPDATA',
+      'LOCALAPPDATA',
+      'PROGRAMDATA',
+      'TEMP',
+      'TMP',
+      'PATHEXT',
+      'COMSPEC',
+    };
+    final cleanEnv = <String, String>{};
+    Platform.environment.forEach((key, value) {
+      if (allowedKeys.contains(key)) {
+        cleanEnv[key] = value;
+      }
+    });
+    return Process.start(
+      executable,
+      arguments,
+      environment: cleanEnv,
+      includeParentEnvironment: false,
+    );
+  }
+
   factory CoreService() {
     _instance ??= CoreService._internal();
     return _instance!;
   }
 
   CoreService._internal()
-    : _startProcess = Process.start,
+    : _startProcess = _sanitizedStartProcess,
       _resolveExecutable = system.getCoreExecutablePath,
       _resolveBundledPath = (() => appPath.corePath),
       _verifyPrivilegedHandshake = true {
@@ -105,6 +145,7 @@ class CoreService extends CoreHandlerInterface {
     await _transport.init();
 
     _transport.onDisconnect = () {
+      if (_suppressDisconnectCrash) return;
       _handleInvokeCrashEvent();
     };
 
@@ -138,85 +179,104 @@ class CoreService extends CoreHandlerInterface {
     );
   }
 
-  Future<void> start() async {
-    if (_pendingShutdown != null && !await _pendingShutdown!) {
-      throw StateError('Previous core could not be stopped');
-    }
-    if (_process != null) {
-      if (!await shutdown(false)) {
-        throw StateError('Previous core is still running');
-      }
-    }
-    if (system.isWindows &&
-        !_skipPrivilegedHelper &&
-        await system.checkIsAdmin()) {
-      try {
-        final isSuccess = await request.startCoreByHelper(_transport.address);
-        if (isSuccess) {
-          await _transport.connectionCompleter.future.timeout(
-            const Duration(seconds: 15),
-          );
-          _startedViaWindowsHelper = true;
-          _activeExecutablePath = '${appPath.corePath} (via $appHelperService)';
-          _lastPrivilegedStartError = null;
-          return;
-        }
-        _lastPrivilegedStartError =
-            '$appHelperService returned non-empty error on /start';
-      } catch (e) {
-        _lastPrivilegedStartError = e.toString();
-        _skipPrivilegedHelper = true;
-        commonPrint.log(
-          '[PRIV-FALLBACK] Windows 特权服务启动内核失败 ($appHelperService)，自动切换普通进程模式保活日常连接: $e',
-          logLevel: LogLevel.error,
-        );
-        await request.stopCoreByHelper();
-        await _transport.resetListener();
-      }
-    }
-    final bundledPath = _resolveBundledPath();
-    final preferredExecutable = await _resolveExecutable(
-      preferPrivileged: !_skipPrivilegedHelper,
+  Future<void> start() {
+    return _pendingStart ??= _startInternal().whenComplete(
+      () => _pendingStart = null,
     );
+  }
+
+  Future<void> _startInternal() async {
+    _suppressDisconnectCrash = true;
     try {
-      await _spawnAndAwaitIpc(preferredExecutable);
-      if (preferredExecutable == MacosCoreHelper.installedPath) {
-        _lastPrivilegedStartError = null;
+      if (_pendingShutdown != null && !await _pendingShutdown!) {
+        throw StateError('Previous core could not be stopped');
       }
-    } catch (e) {
-      final triedPrivileged =
-          system.isMacOS &&
-          preferredExecutable == MacosCoreHelper.installedPath &&
-          preferredExecutable != bundledPath;
-      if (triedPrivileged) {
-        _lastPrivilegedStartError = e.toString();
-        _skipPrivilegedHelper = true;
-        commonPrint.log(
-          '[PRIV-FALLBACK] 特权内核启动失败 ($preferredExecutable)，自动切换包内标准内核保活日常连接: $e',
-          logLevel: LogLevel.error,
-        );
-        await shutdown(false);
+      if (_process != null) {
+        if (!await shutdown(false)) {
+          throw StateError('Previous core is still running');
+        }
+      }
+      if (system.isWindows &&
+          !_skipPrivilegedHelper &&
+          await system.checkIsAdmin()) {
         try {
-          await _transport.resetListener();
-          await _spawnAndAwaitIpc(bundledPath);
-          return;
-        } catch (fallbackErr) {
+          final isSuccess = await request.startCoreByHelper(_transport.address);
+          if (isSuccess) {
+            await _transport.connectionCompleter.future.timeout(
+              const Duration(seconds: 15),
+            );
+            _startedViaWindowsHelper = true;
+            _activeExecutablePath =
+                '${appPath.corePath} (via $appHelperService)';
+            _lastPrivilegedStartError = null;
+            return;
+          }
+          _lastPrivilegedStartError =
+              '$appHelperService returned non-empty error on /start';
+          _skipPrivilegedHelper = true;
           commonPrint.log(
-            'Fallback bundled core also failed to start: $fallbackErr',
+            '[PRIV-FALLBACK] Windows 特权服务启动内核返回错误 ($appHelperService)，自动切换普通进程模式保活日常连接',
+            logLevel: LogLevel.error,
+          );
+          await request.stopCoreByHelper();
+          await _transport.resetListener();
+        } catch (e) {
+          _lastPrivilegedStartError = e.toString();
+          _skipPrivilegedHelper = true;
+          commonPrint.log(
+            '[PRIV-FALLBACK] Windows 特权服务启动内核失败 ($appHelperService)，自动切换普通进程模式保活日常连接: $e',
+            logLevel: LogLevel.error,
+          );
+          await request.stopCoreByHelper();
+          await _transport.resetListener();
+        }
+      }
+      final bundledPath = _resolveBundledPath();
+      final preferredExecutable = await _resolveExecutable(
+        preferPrivileged: !_skipPrivilegedHelper,
+      );
+      try {
+        await _spawnAndAwaitIpc(preferredExecutable);
+        if (preferredExecutable == MacosCoreHelper.installedPath) {
+          _lastPrivilegedStartError = null;
+        }
+      } catch (e) {
+        final triedPrivileged =
+            system.isMacOS &&
+            preferredExecutable == MacosCoreHelper.installedPath &&
+            preferredExecutable != bundledPath;
+        if (triedPrivileged) {
+          _lastPrivilegedStartError = e.toString();
+          _skipPrivilegedHelper = true;
+          commonPrint.log(
+            '[PRIV-FALLBACK] 特权内核启动失败 ($preferredExecutable)，自动切换包内标准内核保活日常连接: $e',
             logLevel: LogLevel.error,
           );
           await shutdown(false);
-          _handleInvokeCrashEvent();
-          rethrow;
+          try {
+            await _transport.resetListener();
+            await _spawnAndAwaitIpc(bundledPath);
+            return;
+          } catch (fallbackErr) {
+            commonPrint.log(
+              'Fallback bundled core also failed to start: $fallbackErr',
+              logLevel: LogLevel.error,
+            );
+            await shutdown(false);
+            _handleInvokeCrashEvent();
+            rethrow;
+          }
         }
+        commonPrint.log(
+          'Failed to start core process ($preferredExecutable): $e',
+          logLevel: LogLevel.error,
+        );
+        await shutdown(false);
+        _handleInvokeCrashEvent();
+        rethrow;
       }
-      commonPrint.log(
-        'Failed to start core process ($preferredExecutable): $e',
-        logLevel: LogLevel.error,
-      );
-      await shutdown(false);
-      _handleInvokeCrashEvent();
-      rethrow;
+    } finally {
+      _suppressDisconnectCrash = false;
     }
   }
 
@@ -325,29 +385,74 @@ class CoreService extends CoreHandlerInterface {
   }
 
   Future<bool> _shutdown() async {
-    final process = _process;
-    _process = null;
-    _activeExecutablePath = null;
-    _startedViaWindowsHelper = false;
-    if (system.isWindows) {
-      await request.stopCoreByHelper();
-    }
-    _transport.disconnected();
-    _clearCompleter();
-    if (process == null) return true;
-    process.kill(ProcessSignal.sigterm);
+    final prevSuppress = _suppressDisconnectCrash;
+    _suppressDisconnectCrash = true;
     try {
-      await process.exitCode.timeout(const Duration(seconds: 3));
-    } on TimeoutException {
-      process.kill(ProcessSignal.sigkill);
-      try {
-        await process.exitCode.timeout(const Duration(seconds: 2));
-      } on TimeoutException {
-        _process = process;
-        return false;
+      final process = _process;
+      final activeExec = _activeExecutablePath;
+      _process = null;
+      _activeExecutablePath = null;
+      _startedViaWindowsHelper = false;
+      if (system.isWindows) {
+        await request.stopCoreByHelper();
       }
+      if (process == null) {
+        _transport.disconnected();
+        _clearCompleter();
+        return true;
+      }
+      final signaled = process.kill(ProcessSignal.sigterm);
+      if (!signaled && activeExec == MacosCoreHelper.installedPath) {
+        // On macOS setuid-root helper (euid=0), cross-UID kill(2) returns EPERM (false).
+        // Verify the helper has not already exited (e.g. exit 78 during startup fallback)
+        // before sending graceful IPC shutdown + tearing down the listener fd.
+        var alreadyExited = false;
+        await Future.any<void>([
+          process.exitCode.then<void>((_) => alreadyExited = true),
+          Future<void>.delayed(Duration.zero),
+        ]);
+        if (!alreadyExited) {
+          try {
+            await _transport
+                .send(
+                  json.encode(
+                    Action(
+                      id: 'shutdown#${utils.id}',
+                      method: ActionMethod.shutdown,
+                      data: null,
+                    ),
+                  ),
+                )
+                .timeout(const Duration(milliseconds: 250));
+          } catch (_) {}
+          _transport.disconnected();
+          _clearCompleter();
+          try {
+            await _transport.resetListener();
+          } catch (_) {}
+        } else {
+          _transport.disconnected();
+          _clearCompleter();
+        }
+      } else {
+        _transport.disconnected();
+        _clearCompleter();
+      }
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 3));
+      } on TimeoutException {
+        process.kill(ProcessSignal.sigkill);
+        try {
+          await process.exitCode.timeout(const Duration(seconds: 2));
+        } on TimeoutException {
+          _process = process;
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      _suppressDisconnectCrash = prevSuppress;
     }
-    return true;
   }
 
   void _clearCompleter() {

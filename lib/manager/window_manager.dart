@@ -63,6 +63,12 @@ class _WindowContainerState extends ConsumerState<WindowManager>
   }
 
   @override
+  Future<void> onActivateExistingWindow() async {
+    await window?.show();
+    super.onActivateExistingWindow();
+  }
+
+  @override
   void onWindowMoved() {
     super.onWindowMoved();
     windowManager.getPosition().then((offset) {

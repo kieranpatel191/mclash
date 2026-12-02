@@ -94,10 +94,6 @@ class System {
     return bundledPath;
   }
 
-  static String _shellEscape(String value) {
-    return "'${value.replaceAll("'", "'\\''")}'";
-  }
-
   @visibleForTesting
   static List<String> aclArguments(String homeDirPath, String userName) {
     return [
@@ -185,7 +181,6 @@ class System {
       );
       return AuthorizeCode.error;
     } else if (Platform.isLinux) {
-      final shell = Platform.environment['SHELL'] ?? 'bash';
       final password = await globalState.showCommonDialog<String>(
         child: InputDialog(
           obscureText: true,
@@ -196,14 +191,17 @@ class System {
       if (password == null || password.isEmpty) {
         return AuthorizeCode.error;
       }
-      final escapedPassword = _shellEscape(password);
-      final escapedCorePath = _shellEscape(appPath.corePath);
-      final arguments = [
-        '-c',
-        'echo $escapedPassword | sudo -S chown root:root $escapedCorePath && echo $escapedPassword | sudo -S chmod +sx $escapedCorePath',
-      ];
-      final result = await Process.run(shell, arguments);
-      if (result.exitCode != 0) {
+      Future<bool> runSudoStdin(List<String> sudoArgs) async {
+        final proc = await Process.start('sudo', ['-S', '-k', '-p', '', ...sudoArgs]);
+        proc.stdin.writeln(password);
+        await proc.stdin.flush();
+        await proc.stdin.close();
+        return await proc.exitCode == 0;
+      }
+
+      final chownOk = await runSudoStdin(['chown', 'root:root', appPath.corePath]);
+      final chmodOk = chownOk && await runSudoStdin(['chmod', '+sx', appPath.corePath]);
+      if (!chmodOk) {
         return AuthorizeCode.error;
       }
       return AuthorizeCode.success;
@@ -227,12 +225,31 @@ class System {
 
 final system = System();
 
+final class _ServiceStatusStruct extends Struct {
+  @Uint32()
+  external int dwServiceType;
+  @Uint32()
+  external int dwCurrentState;
+  @Uint32()
+  external int dwControlsAccepted;
+  @Uint32()
+  external int dwWin32ExitCode;
+  @Uint32()
+  external int dwServiceSpecificExitCode;
+  @Uint32()
+  external int dwCheckPoint;
+  @Uint32()
+  external int dwWaitHint;
+}
+
 class Windows {
   static Windows? _instance;
   late DynamicLibrary _shell32;
+  late DynamicLibrary _advapi32;
 
   Windows._internal() {
     _shell32 = DynamicLibrary.open('shell32.dll');
+    _advapi32 = DynamicLibrary.open('advapi32.dll');
   }
 
   factory Windows() {
@@ -240,7 +257,7 @@ class Windows {
     return _instance!;
   }
 
-  bool runas(String command, String arguments) {
+  bool runas(String command, String arguments, {int showCmd = 0}) {
     final commandPtr = command.toNativeUtf16();
     final argumentsPtr = arguments.toNativeUtf16();
     final operationPtr = 'runas'.toNativeUtf16();
@@ -271,7 +288,7 @@ class Windows {
       commandPtr,
       argumentsPtr,
       nullptr,
-      1,
+      showCmd,
     );
 
     calloc.free(commandPtr);
@@ -304,18 +321,81 @@ class Windows {
   //   }
   // }
 
+  int? queryServiceCurrentState(String serviceName) {
+    const scManagerConnect = 0x0001;
+    const serviceQueryStatus = 0x0004;
+
+    final openScManager = _advapi32
+        .lookupFunction<
+          IntPtr Function(
+            Pointer<Utf16> lpMachineName,
+            Pointer<Utf16> lpDatabaseName,
+            Uint32 dwDesiredAccess,
+          ),
+          int Function(
+            Pointer<Utf16> lpMachineName,
+            Pointer<Utf16> lpDatabaseName,
+            int dwDesiredAccess,
+          )
+        >('OpenSCManagerW');
+    final openService = _advapi32
+        .lookupFunction<
+          IntPtr Function(
+            IntPtr hSCManager,
+            Pointer<Utf16> lpServiceName,
+            Uint32 dwDesiredAccess,
+          ),
+          int Function(
+            int hSCManager,
+            Pointer<Utf16> lpServiceName,
+            int dwDesiredAccess,
+          )
+        >('OpenServiceW');
+    final queryServiceStatus = _advapi32
+        .lookupFunction<
+          Int32 Function(
+            IntPtr hService,
+            Pointer<_ServiceStatusStruct> lpServiceStatus,
+          ),
+          int Function(
+            int hService,
+            Pointer<_ServiceStatusStruct> lpServiceStatus,
+          )
+        >('QueryServiceStatus');
+    final closeServiceHandle = _advapi32
+        .lookupFunction<
+          Int32 Function(IntPtr hSCObject),
+          int Function(int hSCObject)
+        >('CloseServiceHandle');
+
+    final scm = openScManager(nullptr, nullptr, scManagerConnect);
+    if (scm == 0) return null;
+    final namePtr = serviceName.toNativeUtf16();
+    final statusPtr = calloc<_ServiceStatusStruct>();
+    try {
+      final svc = openService(scm, namePtr, serviceQueryStatus);
+      if (svc == 0) return null;
+      try {
+        final ok = queryServiceStatus(svc, statusPtr);
+        if (ok == 0) return null;
+        return statusPtr.ref.dwCurrentState;
+      } finally {
+        closeServiceHandle(svc);
+      }
+    } finally {
+      calloc.free(statusPtr);
+      calloc.free(namePtr);
+      closeServiceHandle(scm);
+    }
+  }
+
   Future<WindowsHelperServiceStatus> checkService() async {
-    // final qcResult = await Process.run('sc', ['qc', appHelperService]);
-    // final qcOutput = qcResult.stdout.toString();
-    // if (qcResult.exitCode != 0 || !qcOutput.contains(appPath.helperPath)) {
-    //   return WindowsHelperServiceStatus.none;
-    // }
-    final result = await Process.run('sc', ['query', appHelperService]);
-    if (result.exitCode != 0) {
+    const serviceRunning = 4;
+    final stateCode = queryServiceCurrentState(appHelperService);
+    if (stateCode == null) {
       return WindowsHelperServiceStatus.none;
     }
-    final output = result.stdout.toString();
-    if (output.contains('RUNNING') && await request.pingHelper()) {
+    if (stateCode == serviceRunning && await request.pingHelper()) {
       return WindowsHelperServiceStatus.running;
     }
     return WindowsHelperServiceStatus.presence;
@@ -329,6 +409,7 @@ class Windows {
     }
 
     final helperExePath = appPath.helperPath.replaceAll('"', '');
+    final quotedBinPath = 'binPath= "\\"$helperExePath\\""';
     final command = [
       '/c',
       if (status == WindowsHelperServiceStatus.presence) ...[
@@ -344,13 +425,13 @@ class Windows {
         'sc',
         'config',
         appHelperService,
-        'binPath= "$helperExePath"',
+        quotedBinPath,
         'start= auto',
       ] else ...[
         'sc',
         'create',
         appHelperService,
-        'binPath= "$helperExePath"',
+        quotedBinPath,
         'start= auto',
       ],
       '&&',
@@ -360,6 +441,9 @@ class Windows {
     ].join(' ');
 
     final res = runas('cmd.exe', command);
+    if (!res) {
+      return false;
+    }
 
     await Future.delayed(const Duration(milliseconds: 300));
     final retryStatus = await retry(
@@ -368,10 +452,13 @@ class Windows {
       retryIf: (status) => status != WindowsHelperServiceStatus.running,
       delay: const Duration(seconds: 1),
     );
-    return res && retryStatus == WindowsHelperServiceStatus.running;
+    return retryStatus == WindowsHelperServiceStatus.running;
   }
 
   Future<bool> registerTask(String appName) async {
+    final escapedExe = const HtmlEscape(HtmlEscapeMode.element).convert(
+      Platform.resolvedExecutable.replaceAll('"', ''),
+    );
     final taskXml =
         '''
 <?xml version="1.0" encoding="UTF-16"?>
@@ -406,24 +493,28 @@ class Windows {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>"${Platform.resolvedExecutable}"</Command>
+      <Command>"$escapedExe"</Command>
     </Exec>
   </Actions>
 </Task>''';
-    final taskPath = join(await appPath.tempPath, 'task.xml');
-    await File(taskPath).create(recursive: true);
-    await File(
-      taskPath,
-    ).writeAsBytes(taskXml.encodeUtf16LeWithBom, flush: true);
-    final commandLine = [
-      '/Create',
-      '/TN',
-      appName,
-      '/XML',
-      '%s',
-      '/F',
-    ].join(' ');
-    return runas('schtasks', commandLine.replaceFirst('%s', taskPath));
+    final tempDir = await Directory.systemTemp.createTemp('mclash_task_');
+    try {
+      final taskPath = join(tempDir.path, 'task.xml');
+      await File(
+        taskPath,
+      ).writeAsBytes(taskXml.encodeUtf16LeWithBom, flush: true);
+      final safeTaskName = appName.replaceAll('"', '');
+      final commandLine = '/Create /TN "$safeTaskName" /XML "$taskPath" /F';
+      final ok = runas('schtasks.exe', commandLine);
+      if (ok) {
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+      }
+      return ok;
+    } finally {
+      try {
+        await tempDir.delete(recursive: true);
+      } catch (_) {}
+    }
   }
 }
 

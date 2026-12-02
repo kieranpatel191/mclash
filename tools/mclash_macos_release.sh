@@ -120,19 +120,25 @@ notary_submit_reliable() {
   for attempt in 1 2 3; do
     echo "Submitting $(basename "$file_path") to Apple Notary (attempt $attempt/3)..."
     if env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
-      python3 - "$file_path" "$NOTARY_PROFILE" <<'PY'
-import subprocess, sys
-path, profile = sys.argv[1], sys.argv[2]
-proc = subprocess.run(
-    [
-        "xcrun", "notarytool", "submit", path,
-        "--keychain-profile", profile,
-        "--wait",
-        "--timeout", "15m",
-    ],
-    timeout=480,
-)
-sys.exit(proc.returncode)
+      python3 - "$file_path" "$NOTARY_PROFILE" "$NOTARY_TIMEOUT" <<'PY'
+import re, subprocess, sys
+path, profile, timeout_str = sys.argv[1], sys.argv[2], sys.argv[3]
+m = re.match(r"^(\d+)([smh]?)$", timeout_str.strip())
+mult = {"s": 1, "m": 60, "h": 3600, "": 1}
+py_timeout = (int(m.group(1)) * mult[m.group(2)] + 60) if m else 1860
+try:
+    proc = subprocess.run(
+        [
+            "xcrun", "notarytool", "submit", path,
+            "--keychain-profile", profile,
+            "--wait",
+            "--timeout", timeout_str,
+        ],
+        timeout=py_timeout,
+    )
+    sys.exit(proc.returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
 PY
     then
       return 0
@@ -193,34 +199,52 @@ assert_binary_has_arch() {
   fi
 }
 
+assert_binary_exact_archs() {
+  local bin_path="$1"
+  local expected_archs="$2"
+  local archs
+  archs="$(/usr/bin/lipo -archs "$bin_path" | xargs)"
+  if [[ "$archs" != "$expected_archs" ]]; then
+    echo "ERROR: $bin_path architecture mismatch: expected '$expected_archs', found '$archs'" >&2
+    exit 70
+  fi
+}
+
 assert_bundle_architectures() {
   local app_bundle="$1"
   local flavor="$2"
-  local required_archs=()
+  local expected_archs=""
   case "$flavor" in
-    arm64) required_archs=("arm64") ;;
-    x64) required_archs=("x86_64") ;;
-    universal) required_archs=("arm64" "x86_64") ;;
+    arm64) expected_archs="arm64" ;;
+    x64) expected_archs="x86_64" ;;
+    universal) expected_archs="x86_64 arm64" ;;
   esac
 
-  local req
-  for req in "${required_archs[@]}"; do
-    assert_binary_has_arch "$app_bundle/Contents/MacOS/mclash" "$req"
-    assert_binary_has_arch "$app_bundle/Contents/MacOS/FlClashCore" "$req"
-    if [[ -x "$app_bundle/Contents/Helpers/ssafe-engine" ]]; then
-      assert_binary_has_arch "$app_bundle/Contents/Helpers/ssafe-engine" "$req"
+  check_one() {
+    local bin_path="$1"
+    if [[ "$flavor" == "universal" ]]; then
+      assert_binary_has_arch "$bin_path" "arm64"
+      assert_binary_has_arch "$bin_path" "x86_64"
+    else
+      assert_binary_exact_archs "$bin_path" "$expected_archs"
     fi
-    while IFS= read -r -d '' fw; do
-      local fw_name
-      fw_name="$(basename "$fw" .framework)"
-      if [[ -f "$fw/Versions/A/$fw_name" ]]; then
-        assert_binary_has_arch "$fw/Versions/A/$fw_name" "$req"
-      elif [[ -f "$fw/$fw_name" ]]; then
-        assert_binary_has_arch "$fw/$fw_name" "$req"
-      fi
-    done < <(find "$app_bundle/Contents/Frameworks" -maxdepth 1 -type d -name '*.framework' -print0)
-  done
-  echo "Verified Mach-O architectures ($flavor): FlClashCore=[$(/usr/bin/lipo -archs "$app_bundle/Contents/MacOS/FlClashCore")]"
+  }
+
+  check_one "$app_bundle/Contents/MacOS/mclash"
+  check_one "$app_bundle/Contents/MacOS/FlClashCore"
+  if [[ -x "$app_bundle/Contents/Helpers/ssafe-engine" ]]; then
+    check_one "$app_bundle/Contents/Helpers/ssafe-engine"
+  fi
+  while IFS= read -r -d '' fw; do
+    local fw_name
+    fw_name="$(basename "$fw" .framework)"
+    if [[ -f "$fw/Versions/A/$fw_name" ]]; then
+      check_one "$fw/Versions/A/$fw_name"
+    elif [[ -f "$fw/$fw_name" ]]; then
+      check_one "$fw/$fw_name"
+    fi
+  done < <(find "$app_bundle/Contents/Frameworks" -maxdepth 1 -type d -name '*.framework' -print0)
+  echo "Verified Mach-O architectures ($flavor): mclash=[$(/usr/bin/lipo -archs "$app_bundle/Contents/MacOS/mclash")] FlClashCore=[$(/usr/bin/lipo -archs "$app_bundle/Contents/MacOS/FlClashCore")]"
 }
 
 sign_app_bundle() {
@@ -274,7 +298,11 @@ notarize_and_package_flavor() {
   local staged_app="$stage_root/Mclash.app"
   rm -rf "$stage_root"
   mkdir -p "$stage_root"
-  ditto "$BASE_APP_PATH" "$staged_app"
+  case "$flavor" in
+    arm64) ditto --arch arm64 "$BASE_APP_PATH" "$staged_app" ;;
+    x64) ditto --arch x86_64 "$BASE_APP_PATH" "$staged_app" ;;
+    *) ditto "$BASE_APP_PATH" "$staged_app" ;;
+  esac
 
   cp -f "$core_src" "$staged_app/Contents/MacOS/FlClashCore"
   chmod 755 "$staged_app/Contents/MacOS/FlClashCore"

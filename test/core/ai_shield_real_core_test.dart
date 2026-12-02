@@ -324,6 +324,51 @@ void main() {
         reason: 'Circuit-broken AI Shield must NEVER fall back to DIRECT',
       );
       expect(circuitBreakStats['aiHits'], 0);
+
+      // 5) Real Mihomo trie.ValidAndSplitDomain validation when dns.enable == true
+      // on both healthy (!isCircuitBroken) and circuit-broken states.
+      container
+          .read(beginnerHomeProvider.notifier)
+          .update(
+            (s) => s.copyWith(
+              profiles: const {
+                '1': BeginnerProfilePreset(
+                  lanes: [
+                    ProxyLane(
+                      scene: LaneScene.ai,
+                      enable: true,
+                      target: BeginnerProxyTarget(
+                        groupName: 'Main',
+                        proxyName: 'AI Fixture Node',
+                        countryCode: 'US',
+                      ),
+                    ),
+                  ],
+                ),
+              },
+            ),
+          );
+      container.read(overrideDnsProvider.notifier).value = true;
+      container
+          .read(patchClashConfigProvider.notifier)
+          .update(
+            (cfg) => cfg.copyWith(
+              dns: const Dns(
+                enable: true,
+                listen: '127.0.0.1:0',
+                nameserverPolicy: {},
+                nameserver: ['https://cloudflare-dns.com/dns-query'],
+                proxyServerNameserver: [],
+                fallback: [],
+                fallbackFilter: FallbackFilter(geoip: false),
+              ),
+            ),
+          );
+      expect(
+        await setup.applyProfileChecked(force: true, silence: true),
+        isTrue,
+        reason: 'Real Mihomo core must accept AI Shield nameserver-policy when dns.enable == true',
+      );
     },
     skip: resolvedCore == null
         ? 'FlClashCore binary not built; set MCLASH_TEST_CORE to run'

@@ -237,50 +237,98 @@
     sections.forEach(section => spy.observe(section));
   }
 
-  // Auto-promote Windows x64 or Intel Mac header button based on visitor OS/arch
+  // Auto-promote Windows x64 or Intel Mac CTA buttons based on visitor OS/arch
   (async () => {
     const headerBtn = $('.header-download[data-href-x64]');
-    if (!headerBtn) return;
     const ua = `${navigator.platform || ''} ${navigator.userAgent || ''}`;
-    if (/Win/i.test(ua) && headerBtn.dataset.hrefWin) {
-      headerBtn.href = headerBtn.dataset.hrefWin;
-      headerBtn.dataset.download = 'win-x64';
-      const label = headerBtn.querySelector('span');
-      if (label) label.textContent = '下载 Windows 版';
+    const isMobileUa = /iPhone|iPad|iPod|Android/i.test(ua);
+    if (isMobileUa) return;
+
+    const isWindows = /\b(?:Windows|Win64|Win32|WOW64)\b/i.test(ua);
+    if (isWindows) {
+      if (headerBtn && headerBtn.dataset.hrefWin) {
+        headerBtn.href = headerBtn.dataset.hrefWin;
+        headerBtn.dataset.download = 'win-x64';
+        const label = headerBtn.querySelector('span');
+        if (label) label.textContent = '下载 Windows 版';
+      }
+      // Promote Windows CTA to primary filled button in Hero and Download band
+      all('[data-download="win-x64"]').forEach(winBtn => {
+        const pair = winBtn.closest('.download-pair, .hero-download-pair');
+        if (!pair) return;
+        const armBtn = pair.querySelector('[data-download="arm64"]');
+        if (winBtn.classList.contains('button-outline')) {
+          winBtn.classList.remove('button-outline');
+          if (armBtn) armBtn.classList.add('button-outline');
+        } else if (winBtn.classList.contains('button-dark-outline')) {
+          winBtn.classList.remove('button-dark-outline');
+          winBtn.classList.add('button-light');
+          if (armBtn) {
+            armBtn.classList.remove('button-light');
+            armBtn.classList.add('button-dark-outline');
+          }
+        }
+        pair.prepend(winBtn);
+      });
       return;
     }
-    if (!/Mac/i.test(ua)) return;
-    let isIntelMac = false;
+
+    if (!headerBtn || !/\bMac(?:intosh|Intel|PPC|_PowerPC)\b/i.test(ua)) return;
+    let archState = 'unknown'; // 'arm64' | 'x64' | 'ambiguous'
     try {
       if (navigator.userAgentData?.getHighEntropyValues) {
         const info = await navigator.userAgentData.getHighEntropyValues(['architecture']);
-        if (info.architecture === 'x86') isIntelMac = true;
+        archState = info.architecture === 'x86' ? 'x64' : 'arm64';
       } else {
-        const gl = document.createElement('canvas').getContext('webgl');
-        const dbg = gl?.getExtension('WEBGL_debug_renderer_info');
-        const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
-        if (/(Intel|AMD|Radeon)/i.test(renderer) && !/Apple M/i.test(renderer)) isIntelMac = true;
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+        if (gl) {
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+          if (/(Intel|AMD|Radeon)/i.test(renderer) && !/Apple M/i.test(renderer)) {
+            archState = 'x64';
+          } else if (/Apple M\d/i.test(renderer)) {
+            archState = 'arm64';
+          } else {
+            // Safari masks both Intel & Apple Silicon GPUs as "Apple GPU"
+            archState = 'ambiguous';
+          }
+        }
       }
     } catch {}
-    if (isIntelMac) {
+    if (archState === 'x64') {
       headerBtn.href = headerBtn.dataset.hrefX64;
       headerBtn.dataset.download = 'x64';
       const label = headerBtn.querySelector('span');
       if (label) label.textContent = '下载 Intel 版';
+    } else if (archState === 'ambiguous') {
+      headerBtn.href = $('#download')
+        ? '#download'
+        : ($('#install') ? '#install' : ($('#release') ? '#release' : '/#download'));
+      headerBtn.removeAttribute('download');
+      const label = headerBtn.querySelector('span');
+      if (label) label.textContent = '选择芯片版本';
     }
   })();
 
   all('.copy-hash').forEach(button => button.addEventListener('click', async () => {
-    const status = button.closest('.checksum').querySelector('.copy-status');
+    const checksumRoot = button.closest('.checksum');
+    const status = checksumRoot?.querySelector('.copy-status');
     try {
       await navigator.clipboard.writeText(button.dataset.hash);
-      status.textContent = '已复制 SHA-256';
+      if (status) status.textContent = '已复制 SHA-256';
     } catch {
-      const range = document.createRange();
-      range.selectNodeContents(button.closest('.checksum').querySelector('.hash-value'));
-      getSelection().removeAllRanges();
-      getSelection().addRange(range);
-      status.textContent = '已选中校验值，可手动复制';
+      const codeEl =
+        button.closest('.checksum-item')?.querySelector('code') ||
+        checksumRoot?.querySelector('code');
+      if (codeEl) {
+        const range = document.createRange();
+        range.selectNodeContents(codeEl);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      }
+      if (status) status.textContent = '已选中校验值，可手动复制';
     }
   }));
   if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {

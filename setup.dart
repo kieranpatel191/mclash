@@ -157,6 +157,12 @@ Future<int> _package(
   }
 
   final coreSha256 = platform == 'windows' ? await _buildGoCore(rootDir) : null;
+  if (platform == 'windows' && (coreSha256 == null || coreSha256.isEmpty)) {
+    stderr.writeln(
+      'ERROR: Windows Go core build failed or produced empty CORE_SHA256.',
+    );
+    return 1;
+  }
 
   final file = File(p.join(rootDir, 'env.json'));
 
@@ -196,11 +202,14 @@ Future<int> _package(
     runInShell: Platform.isWindows,
   );
 
-  process.stdout.listen((data) {
-    stdout.write(utf8.decode(data));
+  final streamDecoder = Platform.isWindows
+      ? systemEncoding.decoder
+      : const Utf8Decoder(allowMalformed: true);
+  process.stdout.transform(streamDecoder).listen((text) {
+    stdout.write(text);
   });
-  process.stderr.listen((data) {
-    stderr.write(utf8.decode(data));
+  process.stderr.transform(streamDecoder).listen((text) {
+    stderr.write(text);
   });
   final exitCode = await process.exitCode;
   return exitCode;

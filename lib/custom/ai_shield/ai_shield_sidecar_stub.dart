@@ -963,14 +963,147 @@ class Phase1HostProtectionBridge extends AiHostProtectionBridge {
   ];
 
   @override
+  Future<AiHostProtectionSnapshot?> queryStatus({
+    required int port,
+    int everydayPort = 7890,
+  }) async {
+    Future<int?> measureLocalPort(int targetPort) async {
+      final sw = Stopwatch()..start();
+      try {
+        final s = await Socket.connect(
+          InternetAddress.loopbackIPv4,
+          targetPort,
+          timeout: const Duration(milliseconds: 350),
+        );
+        sw.stop();
+        s.destroy();
+        return sw.elapsedMilliseconds;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final dedicatedMs = await measureLocalPort(port);
+    final everydayMs = await measureLocalPort(everydayPort);
+    final ipv6Entries = <AiHardwareIpv6Entry>[];
+    var ipv6EnabledCount = 0;
+    try {
+      final interfaces = await NetworkInterface.list(
+        includeLoopback: false,
+        includeLinkLocal: false,
+        type: InternetAddressType.IPv6,
+      );
+      for (final nic in interfaces) {
+        final lowerName = nic.name.toLowerCase();
+        if (lowerName.contains('utun') ||
+            lowerName.contains('wintun') ||
+            lowerName.contains('mclash') ||
+            lowerName.contains('meta') ||
+            lowerName.contains('loopback') ||
+            lowerName.contains('teredo') ||
+            lowerName.contains('isatap')) {
+          continue;
+        }
+        final hasGlobalV6 = nic.addresses.any((addr) {
+          final raw = addr.address.toLowerCase();
+          return !addr.isLoopback &&
+              !addr.isLinkLocal &&
+              !raw.startsWith('fc') &&
+              !raw.startsWith('fd') &&
+              !raw.startsWith('fe80:');
+        });
+        if (hasGlobalV6) {
+          ipv6EnabledCount++;
+          ipv6Entries.add(
+            AiHardwareIpv6Entry(
+              name: nic.name,
+              device: nic.name,
+              enabled: true,
+            ),
+          );
+        }
+      }
+    } catch (_) {}
+
+    final clobberFiles = <String>[];
+    try {
+      final home =
+          Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'];
+      if (home != null && home.isNotEmpty) {
+        final candidates = Platform.isWindows
+            ? <String>[
+                '$home\\Documents\\PowerShell\\Microsoft.PowerShell_profile.ps1',
+                '$home\\Documents\\WindowsPowerShell\\Microsoft.PowerShell_profile.ps1',
+              ]
+            : <String>['$home/.zshrc', '$home/.bashrc'];
+        final needle = '127.0.0.1:$everydayPort';
+        for (final path in candidates) {
+          final f = File(path);
+          if (!await f.exists()) continue;
+          final content = await f.readAsString();
+          if (content.contains(needle) &&
+              !content.contains('if (-not \$env:HTTP_PROXY)') &&
+              !content.contains('\${HTTP_PROXY:-')) {
+            clobberFiles.add(
+              path.split(RegExp(r'[/\\]')).last,
+            );
+          }
+        }
+      }
+    } catch (_) {}
+
+    final tz = DateTime.now().timeZoneName;
+    final lang = Platform.localeName;
+    return AiHostProtectionSnapshot(
+      dedicatedPort: port,
+      dedicatedPortOpen: dedicatedMs != null,
+      everydayPort: everydayPort,
+      everydayPortOpen: everydayMs != null,
+      dedicatedLatencyMs: dedicatedMs,
+      everydayLatencyMs: everydayMs,
+      desktopTakeoverActive: false,
+      hasBackupManifest: false,
+      backupEntryCount: 0,
+      legacyBackupDetected: false,
+      legacyBackupImported: false,
+      shellBlockInstalled: false,
+      installedCount: 0,
+      runningCount: 0,
+      protectedCount: 0,
+      pendingRestartCount: 0,
+      overallScore: dedicatedMs != null ? (ipv6EnabledCount == 0 ? 94 : 84) : 72,
+      headline: dedicatedMs != null ? '专口与网卡只读体检已就绪' : '等待开启专口护航',
+      timeZoneId: tz.isEmpty ? 'Local' : tz,
+      preferredLanguage: lang.isEmpty ? 'System' : lang,
+      locationServicesState: 'unknown',
+      ipv6EnabledCount: ipv6EnabledCount,
+      hardwareIpv6: ipv6Entries,
+      sandboxEnabled: false,
+      sandboxInstalled: false,
+      shellClobberCount: clobberFiles.length,
+      shellClobberFiles: clobberFiles,
+      agents: const [],
+    );
+  }
+
+  @override
   String buildShellProxyExport(int port) {
     final http = 'http://127.0.0.1:$port';
     final socks = 'socks5h://127.0.0.1:$port';
+    if (Platform.isWindows) {
+      return '\$env:HTTPS_PROXY="$http"; \$env:HTTP_PROXY="$http"; \$env:ALL_PROXY="$socks"; \$env:NODE_USE_ENV_PROXY="1"';
+    }
     return 'export https_proxy=$http http_proxy=$http all_proxy=$socks NODE_USE_ENV_PROXY=1';
   }
 
   @override
   String buildSafeZshrcSnippet(int everydayPort) {
+    if (Platform.isWindows) {
+      return '# AI 护航 PowerShell (\$PROFILE) 防覆盖写法：普通终端默认走 $everydayPort，受护 AI 子进程自动保留专口\n'
+          'if (-not \$env:HTTP_PROXY) { \$env:HTTP_PROXY = "http://127.0.0.1:$everydayPort" }\n'
+          'if (-not \$env:HTTPS_PROXY) { \$env:HTTPS_PROXY = "http://127.0.0.1:$everydayPort" }\n'
+          'if (-not \$env:NO_PROXY) { \$env:NO_PROXY = "localhost,127.0.0.1,::1" }';
+    }
     return '# AI 护航防覆盖写法：普通终端默认走 $everydayPort，受护 AI 子进程自动保留专口\n'
         'export HTTP_PROXY="\${HTTP_PROXY:-http://127.0.0.1:$everydayPort}"\n'
         'export HTTPS_PROXY="\${HTTPS_PROXY:-http://127.0.0.1:$everydayPort}"\n'

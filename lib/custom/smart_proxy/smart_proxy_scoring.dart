@@ -143,7 +143,12 @@ class SmartProxyScorer {
     }
     final delays =
         samples
-            .where((sample) => sample.success && sample.delayMs != null)
+            .where(
+              (sample) =>
+                  sample.success &&
+                  sample.delayMs != null &&
+                  sample.delayMs! > 0,
+            )
             .map((sample) => sample.delayMs!)
             .toList()
           ..sort();

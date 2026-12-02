@@ -544,13 +544,17 @@ class BeginnerHomeController {
     if (mode == BeginnerHomeMode.deep &&
         !ref.read(realTunEnableProvider) &&
         !await _system.checkIsAdmin()) {
+      final isWin = _system.isWindows;
       final confirmed = await globalState.showMessage(
         title: '深度代理需要管理员权限',
-        message: const TextSpan(
-          text:
-              '深度代理用虚拟网卡接管全部网络，需要管理员权限。\n\n'
-              '点「继续」后：若弹出系统密码框，请输入这台电脑的开机密码完成授权；'
-              '若没有弹框，说明之前已经授权过，会直接开启。',
+        message: TextSpan(
+          text: isWin
+              ? '深度代理通过虚拟网卡（Wintun）接管全机流量，首次开启需注册并启动系统守护服务。\n\n'
+                    '点「继续」后：请在弹出的 Windows「用户账户控制 (UAC)」窗口中点击「是」完成授权；'
+                    '授权一次后后续可直接无感开启。'
+              : '深度代理用虚拟网卡接管全部网络，需要管理员权限。\n\n'
+                    '点「继续」后：若弹出系统密码框，请输入这台电脑的开机密码完成授权；'
+                    '若没有弹框，说明之前已经授权过，会直接开启。',
         ),
         confirmText: '继续',
         cancelText: '取消',
@@ -784,6 +788,40 @@ class BeginnerHomeController {
       );
       return;
     }
+    // Never swap currentProfileIdProvider on a live running AI Shield tunnel:
+    // if AI Shield is actively protecting on originProfileId while connected,
+    // carry a temporary Fail-Closed AI lane onto profileId for the probe window
+    // and remove it cleanly when restoring originProfileId.
+    var injectedTempAiGuard = false;
+    final originHomeBeforeProbe = ref.read(beginnerHomeProvider);
+    final activeOriginAiLane =
+        originProfileId != null && ref.read(isStartProvider)
+        ? originHomeBeforeProbe.profiles['$originProfileId']?.lanes
+              .where((l) => l.scene == LaneScene.ai && l.enable)
+              .firstOrNull
+        : null;
+    final targetKey = '$profileId';
+    final priorTargetPreset = originHomeBeforeProbe.profiles[targetKey];
+    if (activeOriginAiLane != null &&
+        (priorTargetPreset == null ||
+            !priorTargetPreset.lanes.any(
+              (l) => l.scene == LaneScene.ai && l.enable,
+            ))) {
+      injectedTempAiGuard = true;
+      final basePreset = priorTargetPreset ?? const BeginnerProfilePreset();
+      final tempLanes = <ProxyLane>[
+        for (final l in basePreset.lanes)
+          if (l.scene != LaneScene.ai) l,
+        activeOriginAiLane,
+      ];
+      final nextProfiles = Map<String, BeginnerProfilePreset>.from(
+        originHomeBeforeProbe.profiles,
+      )..[targetKey] = basePreset.copyWith(lanes: tempLanes);
+      ref
+          .read(beginnerHomeProvider.notifier)
+          .update((s) => s.copyWith(profiles: nextProfiles));
+    }
+
     final smartController = ref.read(smartProxyProbeControllerProvider);
     final previousSmart = smartController.captureOwnership();
     final previousAutoLaneAllowed = _autoLaneAllowed;
@@ -808,6 +846,20 @@ class BeginnerHomeController {
         targets: items,
       );
     } finally {
+      if (!_disposed && injectedTempAiGuard) {
+        final curHome = ref.read(beginnerHomeProvider);
+        final nextProfiles = Map<String, BeginnerProfilePreset>.from(
+          curHome.profiles,
+        );
+        if (priorTargetPreset == null) {
+          nextProfiles.remove(targetKey);
+        } else {
+          nextProfiles[targetKey] = priorTargetPreset;
+        }
+        ref
+            .read(beginnerHomeProvider.notifier)
+            .update((s) => s.copyWith(profiles: nextProfiles));
+      }
       if (!_disposed &&
           originProfileId != null &&
           ref.read(currentProfileIdProvider) == profileId) {
@@ -925,14 +977,18 @@ class BeginnerHomeController {
   void _maybeShowDeepPermissionGuide(BeginnerHomeMode mode) {
     if (mode != BeginnerHomeMode.deep) return;
     if (ref.read(realTunEnableProvider)) return;
+    final isWin = _system.isWindows;
     unawaited(
       globalState.showMessage(
         title: '深度代理未能开启',
-        message: const TextSpan(
-          text:
-              '通常是没有完成管理员授权。\n\n'
-              '请重新点击「深度代理」，并在系统弹出的密码框里输入这台电脑的开机密码；'
-              '若一直没有弹框，请确认 Mclash 已拖入「应用程序」文件夹后再试。',
+        message: TextSpan(
+          text: isWin
+              ? '通常是未完成 Windows 管理员授权或虚拟网卡驱动被安全软件拦截。\n\n'
+                    '请重新点击「深度代理」，并在弹出的「用户账户控制 (UAC)」提示中点击「是」；'
+                    '若仍未成功，可点顶部「服务日志」一键导出日志定位原因。'
+              : '通常是没有完成管理员授权。\n\n'
+                    '请重新点击「深度代理」，并在系统弹出的密码框里输入这台电脑的开机密码；'
+                    '若一直没有弹框，请确认 Mclash 已拖入「应用程序」文件夹后再试。',
         ),
         confirmText: '知道了',
         cancelable: false,
@@ -3067,12 +3123,19 @@ class _MclashPrimaryAction extends StatelessWidget {
 Future<BeginnerProxyTarget?> showBeginnerTargetPicker(
   BuildContext context,
   BeginnerHomeMode mode,
-) {
-  return showExtend<BeginnerProxyTarget>(
+) async {
+  final container = globalState.container;
+  final before = container.read(beginnerTargetProvider(mode));
+  final explicit = await showExtend<BeginnerProxyTarget>(
     context,
     props: const ExtendProps(maxWidth: 520),
     builder: (_) => _BeginnerTargetPicker(mode: mode),
   );
+  if (explicit != null) {
+    return explicit;
+  }
+  final after = container.read(beginnerTargetProvider(mode));
+  return after != before ? after : null;
 }
 
 Future<void> showSmartProxyDetails(
@@ -3552,35 +3615,33 @@ class _BeginnerTargetPickerState extends ConsumerState<_BeginnerTargetPicker> {
     }
     final bestByCountry =
         <String, ({SmartProxyCandidate candidate, int? delay, int count})>{};
-    for (final group in groups) {
-      for (final proxy in group.all) {
-        final code = inferSmartProxyCountryCode('${group.name} ${proxy.name}');
-        if (code == null) continue;
-        final delay = ref.watch(
-          delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
+    final activeProfileId =
+        ref.watch(currentProfileIdProvider)?.toString() ?? '';
+    final filteredCandidates = buildSmartProxyCandidates(
+      profileId: activeProfileId,
+      groups: groups,
+    );
+    for (final candidate in filteredCandidates) {
+      final group = groups.getGroup(candidate.groupName);
+      final code = candidate.countryCode;
+      final delay = ref.watch(
+        delayProvider(proxyName: candidate.proxyName, testUrl: group?.testUrl),
+      );
+      if (!_isBeginnerDelayVisible(delay)) continue;
+      final previous = bestByCountry[code];
+      if (previous == null ||
+          _delayRank(delay) < _delayRank(previous.delay)) {
+        bestByCountry[code] = (
+          candidate: candidate,
+          delay: delay,
+          count: (previous?.count ?? 0) + 1,
         );
-        if (!_isBeginnerDelayVisible(delay)) continue;
-        final candidate = SmartProxyCandidate(
-          profileId: ref.watch(currentProfileIdProvider)?.toString() ?? '',
-          groupName: group.name,
-          proxyName: proxy.name,
-          countryCode: code,
+      } else {
+        bestByCountry[code] = (
+          candidate: previous.candidate,
+          delay: previous.delay,
+          count: previous.count + 1,
         );
-        final previous = bestByCountry[code];
-        if (previous == null ||
-            _delayRank(delay) < _delayRank(previous.delay)) {
-          bestByCountry[code] = (
-            candidate: candidate,
-            delay: delay,
-            count: (previous?.count ?? 0) + 1,
-          );
-        } else {
-          bestByCountry[code] = (
-            candidate: previous.candidate,
-            delay: previous.delay,
-            count: previous.count + 1,
-          );
-        }
       }
     }
     final items = bestByCountry.values.toList()
@@ -3612,11 +3673,22 @@ class _BeginnerTargetPickerState extends ConsumerState<_BeginnerTargetPicker> {
               ? '护航中'
               : '开启护航',
           onSwitch: () {
+            final isSameCountry =
+                currentTarget.countryCode?.toUpperCase() ==
+                item.candidate.countryCode.toUpperCase();
             _selectTarget(
-              currentTarget.copyWith(
-                type: BeginnerProxyTargetType.autoCountry,
-                countryCode: item.candidate.countryCode,
-              ),
+              isSameCountry
+                  ? currentTarget.copyWith(
+                      type: BeginnerProxyTargetType.autoCountry,
+                      countryCode: item.candidate.countryCode,
+                    )
+                  : currentTarget.copyWith(
+                      groupName: item.candidate.groupName,
+                      proxyName: item.candidate.proxyName,
+                      profileId: null,
+                      type: BeginnerProxyTargetType.autoCountry,
+                      countryCode: item.candidate.countryCode,
+                    ),
               message: '已对${item.candidate.countryCode}开启智能护航',
             );
           },
@@ -3639,7 +3711,7 @@ class _BeginnerTargetPickerState extends ConsumerState<_BeginnerTargetPicker> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Text(
-            '优先使用其他厂家同国家节点，全部不可用后再按顺序跨国家。',
+            '自动故障转移严格仅切换到已勾选的同国家备用订阅节点，绝不跨国家静默漂移；再次点击可取消备用。',
             style: context.textTheme.bodySmall?.copyWith(
               color: context.colorScheme.onSurfaceVariant,
             ),
@@ -3851,6 +3923,7 @@ class _TargetCandidateTile extends StatelessWidget {
   final int? delay;
   final SmartProxyGrade grade;
   final bool isSelected;
+  final bool allowReselect;
   final VoidCallback onSwitch;
   final String actionText;
 
@@ -3861,6 +3934,7 @@ class _TargetCandidateTile extends StatelessWidget {
     required this.grade,
     required this.onSwitch,
     this.isSelected = false,
+    this.allowReselect = false,
     this.actionText = '切换',
   });
 
@@ -3911,7 +3985,7 @@ class _TargetCandidateTile extends StatelessWidget {
             children: [
               _SmartProxyGradeBadge(grade: grade, delay: delay),
               const SizedBox(width: 8),
-              if (isSelected)
+              if (isSelected && !allowReselect)
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -3937,7 +4011,7 @@ class _TargetCandidateTile extends StatelessWidget {
                 TextButton(onPressed: onSwitch, child: Text(actionText)),
             ],
           ),
-          onTap: isSelected ? null : onSwitch,
+          onTap: (isSelected && !allowReselect) ? null : onSwitch,
         ),
       ),
     );
@@ -4141,20 +4215,33 @@ class _FailoverProfileSectionState
                         title:
                             '${_countryCodeToEmoji(target.countryCode ?? '')} ${target.proxyName}',
                         subtitle:
-                            '${target.groupName} · ${isSameCountry ? '同国家优先' : '跨国家兜底'}',
+                            '${target.groupName} · ${isSameCountry ? '同国家自动容灾可用' : '不同国家（仅支持手动切换）'}',
                         delay: delay,
                         grade: _gradeFromDelay(delay),
                         isSelected: isSelected,
-                        actionText: '设为备用',
+                        allowReselect: true,
+                        actionText: isSelected ? '移除备用' : '设为备用',
                         onSwitch: currentTarget == null
                             ? () {
                                 globalState.showNotifier('请先设置主线路，再添加故障转移备用');
                               }
                             : () {
-                                final nextTargets = [
-                                  ...currentTarget.failoverTargets,
-                                  target,
-                                ];
+                                final nextTargets = isSelected
+                                    ? currentTarget.failoverTargets
+                                          .where(
+                                            (item) =>
+                                                !(item.profileId ==
+                                                        target.profileId &&
+                                                    item.groupName ==
+                                                        target.groupName &&
+                                                    item.proxyName ==
+                                                        target.proxyName),
+                                          )
+                                          .toList()
+                                    : [
+                                        ...currentTarget.failoverTargets,
+                                        target,
+                                      ];
                                 ref
                                     .read(beginnerHomeControllerProvider)
                                     .saveTarget(
@@ -4163,7 +4250,9 @@ class _FailoverProfileSectionState
                                         failoverTargets: nextTargets,
                                       ),
                                     );
-                                globalState.showNotifier('已加入备用线路');
+                                globalState.showNotifier(
+                                  isSelected ? '已从备用线路移除' : '已加入备用线路',
+                                );
                               },
                       );
                     }),
@@ -4634,8 +4723,12 @@ String _smartProxyDecisionText(SmartProxyDecisionType decision) {
 }
 
 String _countryCodeToEmoji(String countryCode) {
-  final code = countryCode.toUpperCase();
+  final code = countryCode.trim().toUpperCase();
   if (code.length != 2) return countryCode;
+  if (system.isWindows) {
+    // Windows Segoe UI Emoji lacks Regional Indicator flag glyphs; render crisp bracketed ISO code.
+    return '[$code]';
+  }
   final firstLetter = code.codeUnitAt(0) - 0x41 + 0x1F1E6;
   final secondLetter = code.codeUnitAt(1) - 0x41 + 0x1F1E6;
   return String.fromCharCode(firstLetter) + String.fromCharCode(secondLetter);

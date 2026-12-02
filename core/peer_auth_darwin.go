@@ -31,11 +31,95 @@ const (
 	csForcedLV               = 0x00000010
 	csRequireLV              = 0x00002000
 	csRuntime                = 0x00010000
-	csDebugged               = 0x10000000
-	procInfoCallPidInfo      = 2
-	procPidPathInfo          = 0xb
-	procPidPathInfoMaxLength = 1024
+	csDebugged                = 0x10000000
+	procInfoCallPidInfo       = 2
+	procPidTBsdInfo           = 3
+	procPidTBsdInfoSize       = 136
+	procPidPathInfo           = 0xb
+	procPidPathInfoMaxLength  = 1024
+	procPidUniqIdentifierInfo = 17
+	procPidUniqIdentifierSize = 56
+	procFlagTraced            = 0x00000002
+	localPeerTokenOpt         = 0x006
+	localPeerTokenByteLen     = 32
+	macosAdminGid             = 80
 )
+
+type peerAuditIdentity struct {
+	euid       uint32
+	ruid       uint32
+	pid        int
+	pidVersion int32
+}
+
+func getsockoptPeerAuditToken(fd int) (peerAuditIdentity, error) {
+	var raw [localPeerTokenByteLen]byte
+	optlen := uint32(len(raw))
+	_, _, errno := syscall.Syscall6(
+		syscall.SYS_GETSOCKOPT,
+		uintptr(fd),
+		0, // SOL_LOCAL
+		localPeerTokenOpt,
+		uintptr(unsafe.Pointer(&raw[0])),
+		uintptr(unsafe.Pointer(&optlen)),
+		0,
+	)
+	if errno != 0 {
+		return peerAuditIdentity{}, errno
+	}
+	if optlen != localPeerTokenByteLen {
+		return peerAuditIdentity{}, fmt.Errorf("unexpected LOCAL_PEERTOKEN size %d", optlen)
+	}
+	return peerAuditIdentity{
+		euid:       binary.NativeEndian.Uint32(raw[4:8]),
+		ruid:       binary.NativeEndian.Uint32(raw[12:16]),
+		pid:        int(int32(binary.NativeEndian.Uint32(raw[20:24]))),
+		pidVersion: int32(binary.NativeEndian.Uint32(raw[28:32])),
+	}, nil
+}
+
+func procPidVersion(pid int) (int32, bool) {
+	if pid <= 0 {
+		return 0, false
+	}
+	var buf [procPidUniqIdentifierSize]byte
+	n, _, errno := syscall.Syscall6(
+		unix.SYS_PROC_INFO,
+		procInfoCallPidInfo,
+		uintptr(pid),
+		procPidUniqIdentifierInfo,
+		0,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if errno != 0 || int(n) < 36 {
+		return 0, false
+	}
+	return int32(binary.NativeEndian.Uint32(buf[32:36])), true
+}
+
+func procBsdStartAndFlags(pid int) (flags uint32, startSec uint64, startUsec uint64, err error) {
+	if pid <= 0 {
+		return 0, 0, 0, fmt.Errorf("invalid pid %d", pid)
+	}
+	var buf [procPidTBsdInfoSize]byte
+	n, _, errno := syscall.Syscall6(
+		unix.SYS_PROC_INFO,
+		procInfoCallPidInfo,
+		uintptr(pid),
+		procPidTBsdInfo,
+		0,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if errno != 0 || int(n) < procPidTBsdInfoSize {
+		return 0, 0, 0, fmt.Errorf("proc_pidinfo(TBSDINFO, %d) failed: errno=%v n=%d", pid, errno, n)
+	}
+	flags = binary.NativeEndian.Uint32(buf[0:4])
+	startSec = binary.NativeEndian.Uint64(buf[120:128])
+	startUsec = binary.NativeEndian.Uint64(buf[128:136])
+	return flags, startSec, startUsec, nil
+}
 
 func csops(pid, operation int, buffer []byte) error {
 	_, _, errno := syscall.Syscall6(unix.SYS_CSOPS, uintptr(pid), uintptr(operation),
@@ -146,7 +230,7 @@ func verifySystemParentDir(dir string) error {
 	return nil
 }
 
-func verifyBundleComponent(target string, callerUid uint32) error {
+func verifyBundleComponent(target string, callerUid uint32, requireSingleLink bool) error {
 	var st unix.Stat_t
 	if err := unix.Lstat(target, &st); err != nil {
 		return fmt.Errorf("lstat %s: %w", target, err)
@@ -154,11 +238,15 @@ func verifyBundleComponent(target string, callerUid uint32) error {
 	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
 		return fmt.Errorf("refusing symlinked bundle component %s", target)
 	}
-	if st.Uid != 0 && st.Uid != callerUid {
-		return fmt.Errorf("refusing bundle component %s owned by uid=%d", target, st.Uid)
-	}
 	if st.Mode&0o022 != 0 {
 		return fmt.Errorf("refusing group/world-writable component %s (mode=%04o)", target, st.Mode&0o777)
+	}
+	isAdminInstalled := st.Gid == macosAdminGid && st.Uid >= 500
+	if st.Uid != 0 && st.Uid != callerUid && !isAdminInstalled {
+		return fmt.Errorf("refusing bundle component %s owned by uid=%d gid=%d", target, st.Uid, st.Gid)
+	}
+	if requireSingleLink && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink != 1 {
+		return fmt.Errorf("refusing hardlinked executable %s (nlink=%d)", target, st.Nlink)
 	}
 	return nil
 }
@@ -173,10 +261,10 @@ func verifyBundleExecutableSignature(execPath string) error {
 	bundleDir := filepath.Dir(contentsDir)
 	appsDir := filepath.Dir(bundleDir)
 	if appsDir != "/Applications" ||
+		bundleDir != "/Applications/Mclash.app" ||
 		filepath.Base(macosDir) != "MacOS" ||
-		filepath.Base(contentsDir) != "Contents" ||
-		!strings.HasSuffix(strings.ToLower(filepath.Base(bundleDir)), ".app") {
-		return fmt.Errorf("executable is not a top-level /Applications/*.app binary: %s", cleaned)
+		filepath.Base(contentsDir) != "Contents" {
+		return fmt.Errorf("executable is not /Applications/Mclash.app/Contents/MacOS/*: %s", cleaned)
 	}
 	for _, sysDir := range []string{"/", "/Applications"} {
 		if err := verifySystemParentDir(sysDir); err != nil {
@@ -184,10 +272,13 @@ func verifyBundleExecutableSignature(execPath string) error {
 		}
 	}
 	callerUid := uint32(os.Getuid())
-	for _, component := range []string{bundleDir, contentsDir, macosDir, cleaned} {
-		if err := verifyBundleComponent(component, callerUid); err != nil {
+	for _, component := range []string{bundleDir, contentsDir, macosDir} {
+		if err := verifyBundleComponent(component, callerUid, false); err != nil {
 			return err
 		}
+	}
+	if err := verifyBundleComponent(cleaned, callerUid, true); err != nil {
+		return err
 	}
 
 	// Pin the target file's (st_dev, st_ino) via O_NOFOLLOW before running codesign
@@ -201,17 +292,21 @@ func verifyBundleExecutableSignature(execPath string) error {
 	if err := unix.Fstat(pinnedFd, &beforeStat); err != nil {
 		return fmt.Errorf("fstat %s: %w", cleaned, err)
 	}
+	if beforeStat.Nlink != 1 {
+		return fmt.Errorf("refusing hardlinked pinned executable %s (nlink=%d)", cleaned, beforeStat.Nlink)
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(
 		ctx,
 		"/usr/bin/codesign",
 		"--verify",
+		"--deep",
 		"--strict",
 		"-R",
 		trustedAppRequirement,
-		cleaned,
+		bundleDir,
 	)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	output, err := cmd.CombinedOutput()
@@ -230,6 +325,19 @@ func verifyBundleExecutableSignature(execPath string) error {
 }
 
 func verifySignedProcess(pid int) error {
+	bsdFlags, peerSec, peerUsec, bsdErr := procBsdStartAndFlags(pid)
+	if bsdErr != nil {
+		return fmt.Errorf("cannot inspect peer bsdinfo pid=%d: %w", pid, bsdErr)
+	}
+	if bsdFlags&procFlagTraced != 0 {
+		return fmt.Errorf("refusing ptraced/debugged peer process pid=%d (pbi_flags=0x%x)", pid, bsdFlags)
+	}
+	if _, selfSec, selfUsec, selfErr := procBsdStartAndFlags(os.Getpid()); selfErr == nil {
+		if peerSec > selfSec || (peerSec == selfSec && peerUsec > selfUsec) {
+			return fmt.Errorf("peer pid=%d started after helper (peer=%d.%06d self=%d.%06d)", pid, peerSec, peerUsec, selfSec, selfUsec)
+		}
+	}
+
 	status := make([]byte, 4)
 	csopsErr := csops(pid, 0, status)
 	hostRelaxed := isHostAmfiRelaxed()
@@ -300,21 +408,34 @@ func authorizePeer(conn io.ReadWriteCloser) error {
 		return err
 	}
 	var peerErr error
-	pid := 0
+	var peerTok peerAuditIdentity
 	for attempt := 0; attempt < 20; attempt++ {
 		if err := raw.Control(func(fd uintptr) {
-			pid, peerErr = unix.GetsockoptInt(int(fd), 0, unix.LOCAL_PEERPID)
+			peerTok, peerErr = getsockoptPeerAuditToken(int(fd))
 		}); err != nil {
 			return err
 		}
-		if peerErr == nil && pid > 0 {
+		if peerErr == nil && peerTok.pid > 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	ppid := os.Getppid()
-	if peerErr != nil || pid <= 1 || pid != ppid {
-		return fmt.Errorf("socket peer is not the launching application (peerPid=%d ppid=%d err=%v)", pid, ppid, peerErr)
+	callerUid := uint32(os.Getuid())
+	if peerErr != nil || peerTok.pid <= 1 || peerTok.pid != ppid {
+		return fmt.Errorf("socket peer is not the launching application (peerPid=%d ppid=%d err=%v)", peerTok.pid, ppid, peerErr)
 	}
-	return verifySignedProcess(pid)
+	if peerTok.ruid != callerUid || peerTok.euid != callerUid {
+		return fmt.Errorf("socket peer UID mismatch (peer ruid=%d euid=%d caller=%d)", peerTok.ruid, peerTok.euid, callerUid)
+	}
+	if liveVer, ok := procPidVersion(peerTok.pid); ok && peerTok.pidVersion != 0 && liveVer != peerTok.pidVersion {
+		return fmt.Errorf("peer pid=%d pidversion changed before verification (socket=%d live=%d)", peerTok.pid, peerTok.pidVersion, liveVer)
+	}
+	if err := verifySignedProcess(peerTok.pid); err != nil {
+		return err
+	}
+	if liveVer, ok := procPidVersion(peerTok.pid); ok && peerTok.pidVersion != 0 && liveVer != peerTok.pidVersion {
+		return fmt.Errorf("peer pid=%d pidversion changed during verification (socket=%d live=%d)", peerTok.pid, peerTok.pidVersion, liveVer)
+	}
+	return nil
 }

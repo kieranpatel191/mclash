@@ -8,10 +8,35 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:wifi_ssid/wifi_ssid.dart';
 
 part 'generated/app.g.dart';
+
+class TransientMixedPortOverrideNotifier extends Notifier<int?> {
+  @override
+  int? build() => null;
+
+  void setOverride(int? port) => state = port;
+}
+
+final transientMixedPortOverrideProvider =
+    NotifierProvider<TransientMixedPortOverrideNotifier, int?>(
+      TransientMixedPortOverrideNotifier.new,
+    );
+
+class InPrivilegeEscalationNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setEscalating(bool value) => state = value;
+}
+
+final inPrivilegeEscalationProvider =
+    NotifierProvider<InPrivilegeEscalationNotifier, bool>(
+      InPrivilegeEscalationNotifier.new,
+    );
 
 @riverpod
 class RealTunEnable extends _$RealTunEnable with AutoDisposeNotifierMixin {

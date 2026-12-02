@@ -142,6 +142,7 @@ class SetupAction extends _$SetupAction {
   bool _desiredStart = false;
   bool _appliedTunEnable = false;
   Mode? _appliedOutboundMode;
+  Mode? _stagingAiOutboundMode;
   bool _appliedAiDedicatedIngress = false;
   int _runGeneration = 0;
   int _modeGeneration = 0;
@@ -556,10 +557,6 @@ class SetupAction extends _$SetupAction {
       _commitMode(mode);
       return true;
     }
-    // Mode changes and profile reloads must not write to different runtimes at once.
-    final previousWrite = _setupWriteTail;
-    final writeComplete = Completer<void>();
-    _setupWriteTail = writeComplete.future;
     String? previousGlobal;
     String? target;
     var changedGlobal = false;
@@ -570,6 +567,42 @@ class SetupAction extends _$SetupAction {
     String? originalSavedGlobal;
     String? originalGroupName;
     List<Group>? confirmed;
+
+    // Fail-Closed pre-staging: when leaving Mode.rule with AI Shield dedicated
+    // ingress sub-rules active, recompile and apply the hard-locked 'proxy:'
+    // listener BEFORE acquiring _setupWriteTail or switching Mihomo's global
+    // tunnel mode so :27890 can never leak or deadlock against _setupConfig.
+    if (isOwned()) {
+      final preMode = ref.read(patchClashConfigProvider).mode;
+      if (preMode == Mode.rule && mode != Mode.rule && profileId != null) {
+        final homeProps = ref.read(beginnerHomeProvider);
+        final aiEnabled =
+            homeProps.profiles['$profileId']?.lanes.any(
+              (l) => l.scene == LaneScene.ai && l.enable,
+            ) ==
+            true;
+        if (aiEnabled &&
+            homeProps.aiShield.dedicatedIngressEnabled &&
+            homeProps.aiShield.blockAgentTelemetryDomains) {
+          _stagingAiOutboundMode = mode;
+          try {
+            final staged = await applyProfileChecked(
+              force: true,
+              silence: true,
+            );
+            if (!staged || !isCurrent()) return false;
+          } finally {
+            _stagingAiOutboundMode = null;
+          }
+        }
+      }
+    }
+
+    // Mode changes and profile reloads must not write to different runtimes at once.
+    final previousWrite = _setupWriteTail;
+    final writeComplete = Completer<void>();
+    _setupWriteTail = writeComplete.future;
+
     try {
       await previousWrite;
       if (!isOwned()) return false;
@@ -620,7 +653,8 @@ class SetupAction extends _$SetupAction {
       }
       _commitMode(mode);
       committed = true;
-      if ((previousConfig.mode == Mode.rule) != (mode == Mode.rule) &&
+      if (previousConfig.mode != Mode.rule &&
+          mode == Mode.rule &&
           profileId != null) {
         final homeProps = ref.read(beginnerHomeProvider);
         final aiEnabled =
@@ -632,6 +666,9 @@ class SetupAction extends _$SetupAction {
             aiEnabled &&
             homeProps.aiShield.dedicatedIngressEnabled &&
             homeProps.aiShield.blockAgentTelemetryDomains;
+      }
+      if (!needsAiListenerReload) {
+        _appliedOutboundMode = mode;
       }
     } catch (error) {
       if (isCurrent()) globalState.showNotifier('无法切换代理模式：$error');
@@ -804,7 +841,10 @@ class SetupAction extends _$SetupAction {
       proxyGroups.addAll(setupState.proxyGroups);
       rules.addAll(setupState.rules);
     }
+    final mixedPortOverride = ref.read(transientMixedPortOverrideProvider);
     final realPatchConfig = patchConfig.copyWith(
+      mode: _stagingAiOutboundMode ?? patchConfig.mode,
+      mixedPort: mixedPortOverride ?? patchConfig.mixedPort,
       tun: patchConfig.tun.getRealTun(routeMode),
     );
     Map<String, dynamic> rawConfig = configMap;
@@ -884,28 +924,44 @@ class SetupAction extends _$SetupAction {
         case AuthorizeCode.none:
           if (_needsAdminRestart) {
             _needsAdminRestart = false;
+            final wasRunningDaily = isStart;
             _inPrivilegeEscalation = true;
+            ref
+                .read(inPrivilegeEscalationProvider.notifier)
+                .setEscalating(true);
             try {
               final applied = await ref
                   .read(coreActionProvider.notifier)
                   .restartAfterAuthorization();
-              if (_core.needsPrivilegedRestartForTun) {
+              final tunReady =
+                  applied &&
+                  !_core.needsPrivilegedRestartForTun &&
+                  (!wasRunningDaily || ref.read(realTunEnableProvider));
+              if (!tunReady) {
                 final detail = _core.lastPrivilegedStartError;
                 commonPrint.log(
-                  '[TUN] 特权内核切换未生效，已回退标准内核保护日常联网: $detail',
+                  '[TUN] 深度代理特权切换或虚拟网卡启动未生效 (applied=$applied, needsPriv=${_core.needsPrivilegedRestartForTun}, realTun=${ref.read(realTunEnableProvider)}), 已自动回滚日常连接: $detail',
                   logLevel: LogLevel.error,
                 );
                 globalState.showNotifier(
-                  '深度代理特权内核未能就绪（已保活日常连接），可点击顶部「服务日志」一键导出问题日志',
+                  '深度代理未能就绪（已自动恢复日常连接），可点击顶部「服务日志」一键导出问题日志',
                 );
                 ref
                     .read(patchClashConfigProvider.notifier)
                     .update((state) => state.copyWith.tun(enable: false));
+                if (wasRunningDaily) {
+                  await updateStatus(true, isInit: true);
+                } else {
+                  await applyProfileChecked(force: true, silence: true);
+                }
                 return (allowed: false, tunEnable: false, restarted: false);
               }
               return (allowed: false, tunEnable: enableTun, restarted: applied);
             } finally {
               _inPrivilegeEscalation = false;
+              ref
+                  .read(inPrivilegeEscalationProvider.notifier)
+                  .setEscalating(false);
             }
           }
           break;
@@ -1061,6 +1117,14 @@ class SetupAction extends _$SetupAction {
               }
               rethrow;
             }
+          } else if (realPatchConfig.mode == Mode.direct &&
+              _stagingAiOutboundMode == null) {
+            final error = await _writeMode(
+              Mode.direct,
+              tunEnable: res.tunEnable,
+            );
+            if (!isCurrent()) return false;
+            if (error.isNotEmpty) throw StateError(error);
           }
           globalState.lastConfigMd5 = yamlMd5;
           _appliedTunEnable = res.tunEnable;
@@ -1233,7 +1297,18 @@ class CoreAction extends _$CoreAction {
       }
       return false;
     }
-    if (setup._desiredStart) return setup.updateStatus(true, isInit: true);
+    if (setup._desiredStart) {
+      final started = await setup.updateStatus(true, isInit: true);
+      if (!started &&
+          requirePrivilegedForTun &&
+          ref.read(patchClashConfigProvider).tun.enable) {
+        ref
+            .read(patchClashConfigProvider.notifier)
+            .update((state) => state.copyWith.tun(enable: false));
+        await setup.updateStatus(true, isInit: true);
+      }
+      return started;
+    }
     return setup.applyProfileChecked(force: true);
   }
 
