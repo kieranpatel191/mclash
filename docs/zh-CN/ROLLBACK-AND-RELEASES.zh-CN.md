@@ -1,6 +1,6 @@
 # Mclash 阶段版本台账与完整可回滚手册
 
-**更新日期**：2026-11-30 · **当前生效版本**：`0.9.2+2026113001`
+**更新日期**：2026-12-02 · **当前生效版本**：`0.9.7+2026120102`（线上发行号 `0.9.7-2026120102`）
 
 本文档是 Mclash 全生命周期各阶段版本的**可重放锚点与无损回滚总入口**。任何后续大版本迭代前，均须在此登记新的 Git Tag、内核树哈希与制品摘要。
 
@@ -8,12 +8,13 @@
 
 ## 1. 阶段性可回滚版本矩阵（Git Tags & Releases）
 
-| 阶段标签 (Git Tag) | 客户端版本 | 提交 SHA | 内核版本 / 提交 / 树哈希 | 验证基线与定位 | 对应本机制品 / 存档 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`release/v0.9.2-2026113001`** *(最新完整基线)* | `0.9.2+2026113001` | 当前分支 HEAD | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`493/493` 测试全绿** + 完整 L0–L3 渐进式文档体系（PRD / HLD / 架构 / 路线图清理收口） | 同下 `stage/0.9.2-code-2026113001`（纯文档与架构整理提交，二进制代码零变动） |
-| **`stage/0.9.2-code-2026113001`** *(0.9.2 封签代码锚点)* | `0.9.2+2026113001` | `955361d` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`493/493` 测试全绿**；根治深度代理 TUN 五重根因（原生 `SCDynamicStore` DNS、APFS ACL、原子切换、防抖门闩）、修复 `172.2*` 绕过与 SQLite WAL | 已安装 `/Applications/Mclash.app`；<br/>`dist/macos-release/Mclash-0.9.2-2026113001-macos.dmg` (`558e3282...`)；<br/>`Mclash-0.9.2-2026113001-macos.zip` (`1d00d30e...`) |
-| **`stage/0.9.1-hardened`** *(升核前加固基线)* | `0.9.1+2026100202` | `504e48a` | `v1.19.32-mclash.1`<br/>commit `ee6853e4`<br/>tree `373bbfd9` | **`482/482` 测试全绿**；完成跨配置探测归属权恢复、`Config.realFromJson` 子树容错、macOS `.plist` CLI 运行态锁与 Go provider 更新错误透传 | 可由源码一键重建 |
-| **`handoff/0.9.1-2026100202`** *(官网线上已发版基线)* | `0.9.1+2026100202` | `95d4db0` | `v1.19.32-mclash.1`<br/>commit `ee6853e4`<br/>tree `373bbfd9` | 2026-10-02 官网 `mclash.morewater.top` 正式公证发布版本（修复 `GLOBAL` 路由闭环） | `dist/macos-release/Mclash-0.9.1-2026100202-macos-arm64.dmg` (`f900956d...`) |
+| 阶段标签 (Git Tag / Release) | 客户端版本 | 内核版本 / 提交 / 树哈希 | 验证基线与定位 | 对应制品与 SHA-256 摘要 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`v0.9.7-2026120102`** *(当前线上正式版)* | `0.9.7+2026120102` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`538/538` 测试全绿**；四维独立 Swarm 零包袱安全/并发/AI 护航/跨端精修收口，双平台四包公证上线 `mclash.morewater.top` | `macos-arm64.dmg` (`050e6942...`)<br/>`macos-x64.dmg` (`7c161551...`)<br/>`windows-x64-setup.exe` (`8f78f4e3...`)<br/>`windows-x64-portable.zip` (`9e12e5e9...`) |
+| **`v0.9.6-2026120101`** *(双平台首版基线)* | `0.9.6+2026120101` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | 跨机 Intel TUN 双向握手加固、服务状态日志中心上线、Windows `x64` 首次双包同发 | `macos-arm64.dmg` (`39fa1a0e...`)<br/>`macos-x64.dmg` (`3f38b99e...`) |
+| **`stage/ai-shield-full-workbench-v094`** | `0.9.4+2026113003` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | AI 护航 6 页签工作台、3D 路由拓扑、双通道示波器与 `:7890` 并存模式闭环 | 可由对应 Tag 重建 |
+| **`release/v0.9.2-2026113001`** | `0.9.2+2026113001` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`493/493` 测试全绿**；深度代理 TUN 五重根因根治与 L0–L3 文档体系建立 | `Mclash-0.9.2-2026113001-macos.dmg` (`558e3282...`) |
+| **`handoff/0.9.1-2026100202`** | `0.9.1+2026100202` | `v1.19.32-mclash.1`<br/>commit `ee6853e4`<br/>tree `373bbfd9` | 2026-10-02 官网首次公证发布（`GLOBAL` 全局路由闭环） | `Mclash-0.9.1-2026100202-macos-arm64.dmg` (`f900956d...`) |
 
 ---
 
@@ -79,9 +80,9 @@ rsync -a ~/Library/Application\ Support/com.follow.mclash.backup-20261129-220008
 
 ---
 
-## 3. 对外公证与官网发布门禁清单（供下次正式外发使用）
+## 3. 双平台公证与官网标准发布门禁（SOP）
 
-当前 `0.9.2+2026113001` 已完成本机 Developer ID 签名与安装验证；当网络环境稳定、准备正式推送到官网 `https://mclash.morewater.top/` 时：
-1. 执行完整 Apple 公证与装订：`MCLASH_NOTARY_PROFILE=skyapp bash tools/mclash_macos_release.sh`（确保 `$HOME/.cargo/bin` 在 `PATH` 中位于 `/opt/homebrew/bin` 之前）。
-2. 同步 `website/VERSION`（改为 `0.9.2-2026113001`）、`website/release-notes.txt`，并将 `website/*.template.html` 中的内核展示文案更新为 `mihomo 1.19.34`。
-3. 执行 `appops release mclash --dry-run` 预演通过后，再运行 `appops submit mclash` 发布并校验远端 DMG SHA-256。
+每次迭代升级版本并推送至 `https://mclash.morewater.top/` 时按以下标准流水线执行：
+1. 同步更新 `pubspec.yaml`、`website/VERSION` 与 `website/release-notes.txt`，提交至 Git 并确保 `git status --porcelain` 为空。
+2. 并行执行 Windows `x64` 云端封装（`mdev build windows-x64` -> `python3 tools/mclash_windows_release.py stage`）与 macOS 双架构公证装订（`bash tools/mclash_macos_release.sh --arch dual` -> `appops release mclash --local-only --skip-build`）。
+3. 执行 `appops website mclash` 原子切换官网，并流式拉取线上全部 4 个安装包逐字节核对 SHA-256 与公证状态。
