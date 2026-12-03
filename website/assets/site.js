@@ -63,11 +63,11 @@
     ],
     aishield: [
       `/assets/media/showcase-ai-shield.jpg${rev}`,
-      'Mclash AI 护航六维安全工作台展板',
-      'AI SHIELD WORKBENCH · 6 HORIZONTAL TABS',
-      '从端口物理隔离，到进程级四层遥测静默。',
-      '内嵌无头 Swift 护航审计核实时监控 10 款 AI 应用套接字，并发核验 6 大核心鉴权域同出口一致性（0 明文 IP 落盘），并支持带 SHA-256 快照的配置静默与沙盒检测。',
-      [[':27890', '禁 UDP 独立防封口 · 异常 100% REJECT'], ['98 分', '住宅家宽净度光谱与双通道示波器']],
+      'Mclash AI 护航四大正交核心板块工作台展板',
+      'AI SHIELD · 4 ORTHOGONAL PILLARS',
+      '四大核心板块，把专线、体检、断网保护与遥测静默一次理清。',
+      '围绕「① AI 专线护航 (:27890 与独享家宽两跳) · ② AI 环境与 IP 净度检测 · ③ 支持独立开关的自动断网保护 · ④ AI 隐私遥测静默」构建实时动态状态机，全程 0 明文 IP 落盘。',
+      [[':27890', '支持日常梯子 → 独享静态家宽两跳中转'], ['可开关', '自动断网保护 + 1 秒恢复 AI 联网横幅']],
     ],
     blueprint: [
       `/assets/media/showcase-blueprint.jpg${rev}`,
@@ -127,7 +127,7 @@
   });
 
   const scenes = {
-    ai: ['物理隔离 :27890 专口，宁可熔断绝不漏回真实宽带。', '通过 sub-rules 将浏览器登录域与受护 CLI 统一钉死在同一合规海外节点，阻断 UDP 与遥测域名；节点不可用时严格触发 REJECT，绝不回退 DIRECT（不含模型或账号服务）。'],
+    ai: ['物理隔离 :27890 专口，支持独享家宽两跳与自动断网保护。', '将浏览器登录鉴权域与受护 CLI 统一钉死在同一纯净海外节点或「日常梯子 → 独享静态家宽」两跳链路；支持双向开关的自动断网保护与四层遥测静默（不含模型或账号服务）。'],
     streaming: ['7 大流媒体精确选区，未开总网也能一键联动。', '精确覆盖 Netflix、YouTube、Disney+、Spotify 等 7 套规则集，单独指定解锁地区而不改动主办公出口；未连总代理时点击会自动顺带拉起日常代理。'],
     direct: ['全天挂着代理不折腾，微信与网银直走本地宽带。', '置顶 60,000+ 国内权威域名白名单（Geosite-CN），收发大文件、刷国内视频与登录网银毫秒级直连，消除频繁开关代理的麻烦与银行异地风控。'],
   };
@@ -186,7 +186,7 @@
 
   const proxyMarkup = $('#app-view')?.innerHTML;
   const views = {
-    aishield: '<div class="app-view-head"><div><span class="small-label">AI SHIELD · :27890</span><h3>六维防漏工作台，实时在线。</h3></div><span class="app-mode-label">净度 A+ · 98分</span></div><div class="app-group-header"><span>核心防线状态</span><span>内存核验示意</span></div><div class="app-data-list"><div><i data-lucide="lock"></i><b>127.0.0.1:27890 禁 UDP 专口</b><small>异常强制 REJECT</small></div><div><i data-lucide="check-circle-2"></i><b>6 大鉴权域同出口核验</b><small>6 / 6 一致</small></div><div><i data-lucide="eye-off"></i><b>Claude / Cursor 四层遥测静默</b><small>SHA-256 已备份</small></div></div><p class="app-footnote">示意数据。真实检测在本地内存完成，绝不落盘明文 IP。</p>',
+    aishield: '<div class="app-view-head"><div><span class="small-label">AI SHIELD · :27890</span><h3>四大核心板块，状态实时在线。</h3></div><span class="app-mode-label">净度 A+ · 98分</span></div><div class="app-group-header"><span>四大防线状态</span><span>内存核验示意</span></div><div class="app-data-list"><div><i data-lucide="lock"></i><b>127.0.0.1:27890 专线（支持家宽两跳）</b><small>自动断网保护已开</small></div><div><i data-lucide="check-circle-2"></i><b>6 大核心域出口与双栈环境检测</b><small>6 / 6 一致</small></div><div><i data-lucide="eye-off"></i><b>Claude / Cursor 四层隐私遥测静默</b><small>SHA-256 已备份</small></div></div><p class="app-footnote">示意数据。各项保护均支持独立开关，真实检测在本地内存完成，绝不落盘明文 IP。</p>',
     profiles: '<div class="app-view-head"><div><span class="small-label">PROFILES</span><h3>自己的配置，集中管理。</h3></div></div><div class="app-group-header"><span>订阅与配置</span><span>示意数据</span></div><div class="app-data-list"><div><i data-lucide="link"></i><b>我的订阅</b><small>远程订阅 · 余量实时同步</small></div><div><i data-lucide="file-text"></i><b>本地配置</b><small>从文件导入</small></div></div><p class="app-footnote">支持订阅与本地配置。更新频率、节点和规则由你的配置决定。</p>',
     connections: '<div class="app-view-head"><div><span class="small-label">CONNECTIONS</span><h3>看清每一次访问去向。</h3></div></div><div class="app-group-header"><span>请求与匹配策略</span><span>示意数据</span></div><div class="app-data-list"><div><i data-lucide="shield"></i><b>AI 服务请求 (:27890)</b><small>Mclash-AI-Ingress</small></div><div><i data-lucide="play"></i><b>流媒体请求</b><small>Mclash-Streaming</small></div><div><i data-lucide="house"></i><b>国内网银与微信请求</b><small>DIRECT</small></div></div><p class="app-footnote">实际连接页展示运行中的连接信息。这里不读取你的网络活动。</p>',
   };
