@@ -123,10 +123,12 @@ SKY_HOST=localhost tools/mclash-ctl diagnose --json
 
 最新签名与公证安装包发布于 **[GitHub Releases](https://github.com/kieranpatel191/mclash/releases/latest)** 与官方网站 **[mclash.morewater.top](https://mclash.morewater.top/)**：
 
-- **macOS 13+ · Apple Silicon (`M1–M4`)**：`Mclash-0.9.15-2026120301-macos-arm64.dmg`
-- **macOS 13+ · Intel (`x86_64`)**：`Mclash-0.9.15-2026120301-macos-x64.dmg`
-- **Windows 10/11 · 64 位安装版 (`x64`)**：`Mclash-0.9.15-2026120301-windows-x64-setup.exe`
-- **Windows 10/11 · 免安装便携版 (`x64 ZIP`)**：`Mclash-0.9.15-2026120301-windows-x64-portable.zip`
+| 适用平台 | 安装包文件名 | 体积 | SHA-256 校验值 |
+| :--- | :--- | :---: | :--- |
+| **macOS 13+ · Apple Silicon (`M1–M4`)** | `Mclash-0.9.15-2026120301-macos-arm64.dmg` | 63.28 MiB | `6a2afb0b657fec1db9588cba3f1a52616af37c3c0f437b4da8d30351229c5699` |
+| **macOS 13+ · Intel (`x86_64`)** | `Mclash-0.9.15-2026120301-macos-x64.dmg` | 67.41 MiB | `cefabffb4133893da675161bfb159fe2a38cf8b13ffa0dd0e0ae12abfe50d4cd` |
+| **Windows 10/11 · 64 位安装版 (`x64`)** | `Mclash-0.9.15-2026120301-windows-x64-setup.exe` | 40.42 MiB | `30c7fa07601272a94b917b873b3f73aad27dd5004a0612d5a59fc2583633461b` |
+| **Windows 10/11 · 免安装便携版 (`x64 ZIP`)** | `Mclash-0.9.15-2026120301-windows-x64-portable.zip` | 64.09 MiB | `f6adb073924e82777b2c5fec9fd02ea52680114e0c40f1e13188ee751f4ab435` |
 
 > 每个 Release 均附带完整的 `SHA256SUMS.txt` 与机器可读构建清单 `release.json`。
 
