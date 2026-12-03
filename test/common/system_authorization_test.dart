@@ -42,7 +42,7 @@ void main() {
         equals([
           '-R',
           '+a',
-          'user:sky allow list,search,add_file,add_subdirectory,delete,delete_child,file_inherit,directory_inherit',
+          'user:sky allow list,search,add_file,add_subdirectory,delete,delete_child,writeattr,file_inherit,directory_inherit',
           '/tmp/mclash-home',
         ]),
       );

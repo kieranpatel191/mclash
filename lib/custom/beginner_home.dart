@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -172,6 +173,14 @@ class BeginnerHomeController {
       };
       return state.copyWith(profiles: profiles);
     });
+    if (ref.read(isStartProvider) &&
+        ref
+            .read(beginnerHomeProvider)
+            .aiShield
+            .customProxies
+            .any((c) => c.relayViaDailyProxy)) {
+      ref.read(setupActionProvider.notifier).applyProfileDebounce(silence: true);
+    }
   }
 
   void updateModules(List<BeginnerHomeModule> modules) {
@@ -276,6 +285,9 @@ class BeginnerHomeController {
   ///   对齐 AI 体验；“选地区/换节点”降级为开启后的可选操作(见 _LaneNodeLine)。
   /// - 确实无任何可用节点：返回 false，由卡片进入“无可用节点”自解释态(不再弹选择器/不静默)。
   Future<bool> enableLane(LaneScene scene) async {
+    if (scene == LaneScene.ai) {
+      return ref.read(aiShieldControllerProvider).enableAiShield();
+    }
     final info = laneSceneInfoOf(scene);
     if (info.toDirect) {
       await _saveLane(scene, ProxyLane(scene: scene, enable: true));
@@ -318,6 +330,10 @@ class BeginnerHomeController {
   }
 
   Future<void> disableLane(LaneScene scene) async {
+    if (scene == LaneScene.ai) {
+      await ref.read(aiShieldControllerProvider).disableAiShield();
+      return;
+    }
     final lane = laneOf(scene);
     if (lane == null) return;
     if (scene == LaneScene.ai) {
@@ -406,29 +422,74 @@ class BeginnerHomeController {
         now.difference(_aiLaneLastSwitchAt!) < smartProxyCooldown) {
       return; // 冷却中
     }
+    final homeCfg = ref.read(beginnerHomeProvider);
+    final matchingCustom = homeCfg.aiShield.customProxies
+        .where((c) => c.name == target.proxyName)
+        .firstOrNull;
+    if (matchingCustom != null && matchingCustom.relayViaDailyProxy) {
+      final relayGroup = ref.read(groupsProvider).getGroup('Mclash-AI-Relay');
+      final relayDead =
+          relayGroup != null &&
+          relayGroup.all.length == 1 &&
+          relayGroup.all.first.name == 'REJECT';
+      if (relayDead) {
+        _aiLaneLastSwitchAt = now;
+        ref.read(aiShieldRuntimeProvider.notifier).pushEvent(
+          severity: 'warn',
+          title: '前置日常梯子跳板不可用',
+          detail: '家宽「${matchingCustom.name}」依赖前置梯子中转，请换一条可用的日常节点或改用本机直连。',
+        );
+        globalState.showNotifier('AI 护航：前置日常梯子节点不可用，请切换日常节点或改用直连');
+        return;
+      }
+    }
     if (target.type == BeginnerProxyTargetType.manual ||
-        !ref.read(beginnerHomeProvider).aiShield.allowSameCountryFailover) {
+        !homeCfg.aiShield.allowSameCountryFailover) {
       _aiLaneLastSwitchAt = now;
+      ref.read(aiShieldRuntimeProvider.notifier).pushEvent(
+        severity: 'bad',
+        title: '锁定 AI 节点不可用（已触发防漏熔断）',
+        detail: '节点「${target.proxyName}」连续探测超时，专口保持阻断保护，请换新代理恢复。',
+      );
       globalState.showNotifier('AI 护航：当前锁定节点不可用，已触发防漏熔断保护，请检查或更换节点');
       return;
     }
     final aiRuntime = ref.read(aiShieldRuntimeProvider);
-    final country = target.countryCode ?? info.defaultCountryCode;
-    final candidates = ref
-        .read(smartProxyCandidatesProvider(country))
-        .where((c) {
-          if (c.proxyName == target.proxyName) return false;
-          if (aiRuntime.quarantinedProxies.contains(c.proxyName)) return false;
-          final cached = aiRuntime.purityByProxy[c.proxyName];
-          if (cached != null &&
-              (cached.supportedRegion != true ||
-                  !cached.tier.isFailoverQualified ||
-                  cached.torOrAbuseFlag == true)) {
-            return false;
-          }
-          return true;
-        })
-        .toList();
+    final country =
+        (target.countryCode ?? matchingCustom?.countryCode ?? info.defaultCountryCode)
+            .toUpperCase();
+    final customCandidates = <SmartProxyCandidate>[
+      for (final c in homeCfg.aiShield.customProxies)
+        if (c.name != target.proxyName &&
+            c.countryCode.toUpperCase() == country &&
+            !aiRuntime.quarantinedProxies.contains(c.name))
+          SmartProxyCandidate(
+            profileId: profileKey ?? '',
+            groupName: 'GLOBAL',
+            proxyName: c.name,
+            countryCode: c.countryCode.toUpperCase(),
+          ),
+    ];
+    final candidates = <SmartProxyCandidate>[
+      ...customCandidates,
+      ...ref
+          .read(smartProxyCandidatesProvider(country))
+          .where((c) {
+            if (c.proxyName == target.proxyName) return false;
+            if (customCandidates.any((cc) => cc.proxyName == c.proxyName)) {
+              return false;
+            }
+            if (aiRuntime.quarantinedProxies.contains(c.proxyName)) return false;
+            final cached = aiRuntime.purityByProxy[c.proxyName];
+            if (cached != null &&
+                (cached.supportedRegion != true ||
+                    !cached.tier.isFailoverQualified ||
+                    cached.torOrAbuseFlag == true)) {
+              return false;
+            }
+            return true;
+          }),
+    ];
     if (candidates.isEmpty) {
       _aiLaneLastSwitchAt = now; // 节流提醒
       globalState.showNotifier('AI 专线：同国家暂无其他可用节点，请检查或手动更换');
@@ -455,6 +516,11 @@ class BeginnerHomeController {
       }
       _aiLaneFailCount = 0;
       _aiLaneLastSwitchAt = DateTime.now();
+      ref.read(aiShieldRuntimeProvider.notifier).pushEvent(
+        severity: 'ok',
+        title: 'AI 护航同国自动容灾成功',
+        detail: '原节点超时，已平滑切换至同地区节点「${candidate.proxyName}」',
+      );
       globalState.showNotifier('AI 专线节点异常，已自动切到同国家节点「${candidate.proxyName}」');
       return;
     }
@@ -478,7 +544,41 @@ class BeginnerHomeController {
         globalState.showNotifier('目标厂商配置不存在');
         return false;
       }
-      ref.read(currentProfileIdProvider.notifier).value = targetProfileId;
+      final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+      runtimeNotifier.beginExplicitProfileSwitch();
+      try {
+        if (currentProfileId != null) {
+          final homeProps = ref.read(beginnerHomeProvider);
+          final prevAi = homeProps.profiles['$currentProfileId']?.lanes
+              .where((l) => l.scene == LaneScene.ai && l.enable)
+              .firstOrNull;
+          if (prevAi != null &&
+              homeProps.aiShield.autoHandoverOnProfileSwitch) {
+            final nextPreset =
+                homeProps.profiles['$targetProfileId'] ??
+                const BeginnerProfilePreset();
+            if (!nextPreset.lanes.any(
+              (l) => l.scene == LaneScene.ai && l.enable,
+            )) {
+              final nextProfiles = Map<String, BeginnerProfilePreset>.from(
+                homeProps.profiles,
+              )..['$targetProfileId'] = nextPreset.copyWith(
+                  lanes: [
+                    for (final l in nextPreset.lanes)
+                      if (l.scene != LaneScene.ai) l,
+                    prevAi,
+                  ],
+                );
+              ref
+                  .read(beginnerHomeProvider.notifier)
+                  .update((s) => s.copyWith(profiles: nextProfiles));
+            }
+          }
+        }
+        ref.read(currentProfileIdProvider.notifier).value = targetProfileId;
+      } finally {
+        runtimeNotifier.endExplicitProfileSwitch();
+      }
     }
     if (_profileKey == null || ref.read(currentProfileProvider) == null) {
       return false;
@@ -499,18 +599,39 @@ class BeginnerHomeController {
       return false;
     }
     if (!deferSystemProxyDisable) {
+      final switchingDeepToDaily =
+          mode == BeginnerHomeMode.daily &&
+          ref.read(isStartProvider) &&
+          ref.read(realTunEnableProvider);
       ref
           .read(networkSettingProvider.notifier)
           .update(
             (state) =>
                 state.copyWith(systemProxy: mode == BeginnerHomeMode.daily),
           );
+      // 深度代理 (TUN) 切回日常代理时：先等待 OS 系统代理挂载完成，再卸载 utun 虚拟网卡，
+      // 彻底消除 networksetup 执行期间 200~600ms 的「TUN 已拆、系统代理未挂」双关直连裸奔窗。
+      if (switchingDeepToDaily &&
+          !Platform.environment.containsKey('FLUTTER_TEST')) {
+        final effectivePort =
+            ref.read(transientMixedPortOverrideProvider) ??
+            ref.read(patchClashConfigProvider).mixedPort;
+        try {
+          await proxy?.startProxy(
+            effectivePort,
+            ref.read(networkSettingProvider).bypassDomain,
+          );
+        } catch (_) {}
+      }
     }
     ref
         .read(patchClashConfigProvider.notifier)
         .update(
           (state) => state.copyWith.tun(enable: mode == BeginnerHomeMode.deep),
         );
+    ref
+        .read(beginnerHomeProvider.notifier)
+        .update((state) => state.copyWith(preferredMode: mode.name));
     ref
         .read(smartProxyProbeControllerProvider)
         .activate(
@@ -538,6 +659,32 @@ class BeginnerHomeController {
     if (target == null) {
       target = await showBeginnerTargetPicker(context, mode);
       if (target == null) return;
+    }
+    // 开启深度代理前先检测宿主机是否已有其他客户端（如 Clash Verge 的 Meta 网卡）占用了 198.18.0.x 隧道，
+    // 防止在 Windows 上出现双虚拟网卡 Metric=0 静默抢包断网。
+    if (mode == BeginnerHomeMode.deep && !ref.read(realTunEnableProvider)) {
+      final externalTun =
+          await AiShieldConflictDetector.detectExternalTunConflict(
+            mclashTunActive: false,
+          );
+      if (externalTun != null) {
+        commonPrint.log(
+          '[TUN] 检测到本机已有活动虚拟网卡 ($externalTun) 占用隧道网段，已阻止双网卡冲突并保持当前连接',
+          logLevel: LogLevel.warning,
+        );
+        await globalState.showMessage(
+          title: '检测到其他代理软件已开启虚拟网卡',
+          message: TextSpan(
+            text:
+                '当前电脑上已有另一张虚拟网卡（$externalTun，常见于 Clash Verge 等软件的 TUN 模式）正在接管全机流量。\n\n'
+                '两张虚拟网卡同时争抢路由会导致网页打不开：\n'
+                '• 若想开启 Mclash「深度代理」，请先关闭另一款软件的 TUN 开关后再试；\n'
+                '• 若想两款软件同时开着，直接用 Mclash「日常代理」或「AI 护航并存模式」即可稳定工作。',
+          ),
+          confirmText: '知道了',
+        );
+        return;
+      }
     }
     // 深度代理(TUN)首次开启需要管理员权限：事前告知并确认，
     // 而不是等系统授权框突然弹出、或失败后才补救。
@@ -567,6 +714,7 @@ class BeginnerHomeController {
     final previousSystemProxy = ref.read(networkSettingProvider).systemProxy;
     final previousTunEnable = ref.read(patchClashConfigProvider).tun.enable;
     final previousMode = ref.read(patchClashConfigProvider).mode;
+    final previousPreferredMode = ref.read(beginnerHomeProvider).preferredMode;
     final previousSelectedProxy = previousProfileId == null
         ? null
         : ref
@@ -616,6 +764,9 @@ class BeginnerHomeController {
                 .copyWith
                 .tun(enable: previousTunEnable),
           );
+      ref
+          .read(beginnerHomeProvider.notifier)
+          .update((state) => state.copyWith(preferredMode: previousPreferredMode));
       if (wasStarted) {
         if (!ref.read(isStartProvider) ||
             ref.read(coreStatusProvider) != CoreStatus.connected) {
@@ -701,13 +852,23 @@ class BeginnerHomeController {
       label: '正在关闭代理',
     );
     try {
+      final wasDeep =
+          ref.read(realTunEnableProvider) ||
+          ref.read(beginnerHomeProvider).preferredMode == 'deep';
       await ref.read(setupActionProvider.notifier).updateStatus(false);
+      // 保留用户上次使用的档位意图（停止态下 ProxyManager 与 stopListeners 已完全卸载系统代理与虚拟网卡），
+      // 确保后续从系统托盘、全局快捷键或开机自启再次启动时，仍能精准恢复接管而非空转。
+      ref
+          .read(beginnerHomeProvider.notifier)
+          .update(
+            (state) => state.copyWith(preferredMode: wasDeep ? 'deep' : 'daily'),
+          );
       ref
           .read(networkSettingProvider.notifier)
-          .update((state) => state.copyWith(systemProxy: false));
+          .update((state) => state.copyWith(systemProxy: !wasDeep));
       ref
           .read(patchClashConfigProvider.notifier)
-          .update((state) => state.copyWith.tun(enable: false));
+          .update((state) => state.copyWith.tun(enable: wasDeep));
       ref.read(checkIpNumProvider.notifier).add();
     } finally {
       beginnerHomeOperationNotifier.value = null;
@@ -1125,6 +1286,30 @@ class _OnboardingCard extends ConsumerWidget {
             ),
             // 把网址书签首次露在首页第一眼：默认机场可点直达。
             _OnboardingRecommendations(),
+            if (!progress.step1)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => showAiProxyReplaceSheet(context, ref),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        '只有单条家宽 IP 或单节点链接？点此直接填入开启 AI 护航 ›',
+                        style: context.textTheme.labelSmall?.copyWith(
+                          color: theme.glow,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             const SizedBox(height: 9),
             _OnboardingStep(
               index: 2,
@@ -1323,14 +1508,16 @@ class _AiLaneLiveCapsule extends StatelessWidget {
         ? theme.sand
         : (summary.isAuditing ? theme.glow : theme.aqua);
     final String label;
-    if (summary.status == AiShieldChannelStatus.portConflict) {
+    if (summary.emergencyKillSwitch) {
+      label = '断网保护中 · 点右侧恢复';
+    } else if (summary.status == AiShieldChannelStatus.portConflict) {
       label = ':${summary.dedicatedPort} 端口待接管';
     } else if (summary.status == AiShieldChannelStatus.circuitBroken) {
       label = '已熔断防漏';
     } else if (summary.isAuditing) {
       label = ':${summary.dedicatedPort} · 核验中…';
     } else if (!summary.isRunning) {
-      label = ':${summary.dedicatedPort} · 待启动';
+      label = '随主连接已暂停';
     } else {
       final country = (summary.exitCountry ?? '').trim().toUpperCase();
       final countrySeg = country.isEmpty ? '护航中' : country;
@@ -4382,7 +4569,7 @@ final beginnerSmartRecommendationProvider =
 String _delayText(int? delay) {
   if (delay == null) return '未测试';
   if (delay == 0) return '测试中';
-  if (delay < 0) return 'Timeout';
+  if (delay < 0) return '超时';
   if (delay <= 150) return '很快 · $delay ms';
   if (delay <= 500) return '可用 · $delay ms';
   return '较慢 · $delay ms';
@@ -4391,7 +4578,7 @@ String _delayText(int? delay) {
 String _compactDelayText(int? delay) {
   if (delay == null) return '未测';
   if (delay == 0) return '测速中';
-  if (delay < 0) return 'Timeout';
+  if (delay < 0) return '超时';
   return '${delay}ms';
 }
 

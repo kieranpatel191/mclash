@@ -1,5 +1,7 @@
 # Mclash Agent 接手与 CLI 控制手册
 
+> **完整接入与数据面/控制面指南**：请优先参阅最新旗舰手册 **[AGENT-INTEGRATION-GUIDE.zh-CN.md](AGENT-INTEGRATION-GUIDE.zh-CN.md)**（涵盖 Claude Code / Codex / Cursor / Antigravity / Python & Node SDK 接入 `:27890` 专口、独享静态家宽两跳 `dialer-proxy` 配置、四大核心板块策略与即插即用 `AGENTS.md` 模板）。
+
 ## 目的
 
 这份文档给 Codex 或其它本地 agent 使用，用来快速理解当前 Mclash 魔改版的配置结构、可控边界和验证方式。
@@ -111,7 +113,7 @@ dry-run 修改推荐网站：
 ```bash
 dart run tools/mclash_agent_config.dart patch \
   --file /path/to/shared_preferences.json \
-  --json '{"beginnerHomeProps":{"recommendations":[{"name":"三文鱼","url":"https://dla.swywl.com/","remark":"便宜实惠"},{"name":"TAG稳定","url":"https://tagss.pro/","remark":"贵，节点多"}]}}'
+  --json '{"beginnerHomeProps":{"recommendations":[{"name":"ssrdog","url":"https://dog.ssrdog.com/","remark":"速度极快的多节点机场"},{"name":"影子","url":"https://www.yingzi03.com/","remark":"有部分优化ip，相对纯净"},{"name":"pp","url":"https://www.peakpassvpn.com/","remark":"三网优化服务器材，定制1 v 1家宽 ip，比较稳定（较贵）"}]}}'
 ```
 
 确认输出无误后，追加 `--write` 保存。保存时默认生成 `.bak` 备份。

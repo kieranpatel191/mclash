@@ -1,5 +1,5 @@
-0.9.7：全栈零包袱安全与并发架构精修（macOS Apple Silicon / Intel + Windows x64 四包同发）。
-1. 特权内核与 IPC 密码学边界加固：macOS 落地 XNU LOCAL_PEERTOKEN (audit_token_t) + p_idversion 双检防竞态与整包验签；Windows 落地 SECURITY_ANONYMOUS 管道、GetNamedPipeServerProcessId 同目录验真、NTFS Junction 拦截及 256 位 SDDL 守护密钥。
-2. AI 护航 (:27890) × 深度代理（TUN）零漏包闭环：全局/直连模式预编译硬锁防死锁、剔除嵌套子组防绕过、#Mclash-AI-Ingress&h3=false 加密 DoH 解析策略与 fake-ip-filter 净化，提权切换失败 0 秒无损回退日常代理。
-3. Windows x64 安装卸载与多端共存完善：卸载/升级同步清理 WinInet DefaultConnectionSettings 杜绝残留死代理，完善单实例唤醒、mclash:// 协议共存、多语言端口占用识别与窄窗 380px 自适应。
-4. 对抗级隐私日志脱敏与双端官网升级：一键导出 .log 自动遮蔽订阅域名、节点 URI、RFC 5952 IPv6 与多盘符用户名；官网支持 Windows / macOS 智能识别与四包 SHA-256 校验。
+0.9.15：AI 护航四大正交核心板块升级、独享静态家宽两跳中转、三师协同全链路防漏加固与 AI Agent 双平面接入指南。
+1. AI 护航 v6 四大核心板块与总汇实时动态状态机：围绕「① AI 专线护航 · ② AI 环境与 IP 检测 · ③ 可双向开关的自动断网保护 · ④ AI 隐私遥测静默」重构渐进式披露工作台，打通新手首页与护航页跨页「1 秒恢复 AI 联网」危机横幅与纯独立家宽状态识别。
+2. 独享静态家宽多格式一键导入与两跳链式隔离：支持 socks5/http/ip:port:user:pass/空格混排等多格式容错粘贴，自动构建「日常梯子 (Mclash-AI-Relay) -> 独享家宽」dialer-proxy 两跳隧道，并为日常 include-all 组注入 exclude-filter 防吸流计费。
+3. 电脑网络环境与并发安全深度加固：修复 Mihomo nameserver-policy OrderedMap 保序优先级防原订阅 geosite 抢占旁路，新增双栈 TUN 路由级 IPv6 防旁路捕获、WebRTC STUN 阻断、mtu=1500 防分片黑洞、深度切日常零空窗切换、Clash Verge 避让端口透传沙盒及体检 _auditGeneration 代际令牌。
+4. AI Agent 接入与控制文档补齐：新增完整《AI Agent 接入、使用与自动化配置全指南》，覆盖 Claude Code / Codex / Cursor / Antigravity / Python & Node SDK 接入及 mclash_agent_config.dart / mclash-ctl 自动化编排。

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/system.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:path/path.dart' as p;
 
 class AiHostAgentSlot {
@@ -1123,13 +1125,42 @@ class MacosHostProtectionBridge extends Phase1HostProtectionBridge {
 
   final bool _hasExplicitTestInjection;
 
+  static Future<ProcessResult> runBoundedProcess(
+    String executable,
+    List<String> arguments, {
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    final proc = await Process.start(executable, arguments);
+    proc.stdin.close().ignore();
+    final stdoutFut = proc.stdout.transform(utf8.decoder).join();
+    final stderrFut = proc.stderr.transform(utf8.decoder).join();
+    try {
+      final exitCode = await proc.exitCode.timeout(timeout);
+      return ProcessResult(
+        proc.pid,
+        exitCode,
+        await stdoutFut.timeout(
+          const Duration(milliseconds: 250),
+          onTimeout: () => '',
+        ),
+        await stderrFut.timeout(
+          const Duration(milliseconds: 250),
+          onTimeout: () => '',
+        ),
+      );
+    } on TimeoutException {
+      proc.kill(ProcessSignal.sigkill);
+      rethrow;
+    }
+  }
+
   MacosHostProtectionBridge({
     this.executablePathOverride,
     this.homeRootOverride,
     this.supportRootOverride,
     this.legacyRootOverride,
     ProcessRunner? runner,
-  }) : _runner = runner ?? Process.run,
+  }) : _runner = runner ?? runBoundedProcess,
        _hasExplicitTestInjection =
            executablePathOverride != null ||
            homeRootOverride != null ||
@@ -1152,7 +1183,8 @@ class MacosHostProtectionBridge extends Phase1HostProtectionBridge {
           'ssafe-engine',
         ),
       ),
-      p.join(Directory.current.path, 'libclash', 'macos', 'ssafe-engine'),
+      if (kDebugMode || _hasExplicitTestInjection)
+        p.join(Directory.current.path, 'libclash', 'macos', 'ssafe-engine'),
     ];
     for (final path in candidates) {
       final file = File(path);
@@ -1203,6 +1235,10 @@ class MacosHostProtectionBridge extends Phase1HostProtectionBridge {
     required int port,
     int everydayPort = 7890,
   }) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST') &&
+        !_hasExplicitTestInjection) {
+      return null;
+    }
     final json = await _invokeJson([
       'status',
       '--port',
@@ -1210,8 +1246,10 @@ class MacosHostProtectionBridge extends Phase1HostProtectionBridge {
       '--everyday-port',
       '$everydayPort',
     ]);
-    if (json == null) return null;
-    return AiHostProtectionSnapshot.fromJson(json);
+    if (json != null) {
+      return AiHostProtectionSnapshot.fromJson(json);
+    }
+    return super.queryStatus(port: port, everydayPort: everydayPort);
   }
 
   @override

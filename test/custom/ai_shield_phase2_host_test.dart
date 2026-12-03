@@ -346,8 +346,14 @@ void main() {
         expect(find.text('实时连接分流与防泄漏仪'), findsOneWidget);
         assertZeroSsafeBrand();
 
-        // Tab 2: Purity & IP Risk Audit (12-item full audit + 6-domain + 6-attr purity + 100-weight)
-        await tester.tap(find.text('纯净度与 IP 体检'));
+        // Tab 2: Purity & IP Risk Audit (select Pillar ②, then enter deep sub-page and verify breadcrumb tabs)
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('ai-pillar-audit')),
+        );
+        await tester.tap(find.byKey(const ValueKey('ai-pillar-audit')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('纯净度与 IP 体检专页 ›'));
+        await tester.tap(find.text('纯净度与 IP 体检专页 ›'));
         await tester.pumpAndSettle();
         expect(find.text('12 项全链路纯净度与 IP 风控体检中心'), findsOneWidget);
         expect(find.text('出口 IP 纯净度与匿名属性透视'), findsOneWidget);

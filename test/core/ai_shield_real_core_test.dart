@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/custom/custom.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -369,6 +370,318 @@ void main() {
         isTrue,
         reason: 'Real Mihomo core must accept AI Shield nameserver-policy when dns.enable == true',
       );
+
+      // 6) Real Mihomo kernel hot-replacement + dialer-proxy chained residential SOCKS5 proof:
+      // Spin up a local RFC-1928/1929 authenticated SOCKS5 residential proxy simulator,
+      // replace the dead proxy with `ip:port:user:pass` (relayViaDailyProxy: true),
+      // and prove real TCP traffic traverses :aiPort -> Mclash-AI-Ingress -> Custom SOCKS5 (via Mclash-AI-Relay -> General Proxy Node)!
+      var residentialAuthCount = 0;
+      final socksServer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => socksServer.close());
+      socksServer.listen((client) async {
+        final chunks = <int>[];
+        late StreamSubscription<Uint8List> sub;
+        var stage = 0; // 0: greeting, 1: user/pass auth, 2: connect cmd, 3: http req
+        sub = client.listen(
+          (data) {
+            chunks.addAll(data);
+            while (true) {
+              if (stage == 0) {
+                if (chunks.length < 2) return;
+                final nMethods = chunks[1];
+                if (chunks.length < 2 + nMethods) return;
+                chunks.removeRange(0, 2 + nMethods);
+                // Require Username/Password auth (0x02)
+                client.add(const [0x05, 0x02]);
+                stage = 1;
+              } else if (stage == 1) {
+                if (chunks.length < 2) return;
+                final uLen = chunks[1];
+                if (chunks.length < 2 + uLen + 1) return;
+                final pLen = chunks[2 + uLen];
+                if (chunks.length < 3 + uLen + pLen) return;
+                final user = utf8.decode(chunks.sublist(2, 2 + uLen));
+                final pass = utf8.decode(
+                  chunks.sublist(3 + uLen, 3 + uLen + pLen),
+                );
+                chunks.removeRange(0, 3 + uLen + pLen);
+                if (user == 'isp_user' && pass == 'isp_pass') {
+                  residentialAuthCount++;
+                  client.add(const [0x01, 0x00]);
+                  stage = 2;
+                } else {
+                  client.add(const [0x01, 0x01]);
+                  client.destroy();
+                  return;
+                }
+              } else if (stage == 2) {
+                if (chunks.length < 5) return;
+                final atyp = chunks[3];
+                int reqLen;
+                if (atyp == 0x01) {
+                  reqLen = 4 + 4 + 2;
+                } else if (atyp == 0x03) {
+                  reqLen = 4 + 1 + chunks[4] + 2;
+                } else {
+                  reqLen = 4 + 16 + 2;
+                }
+                if (chunks.length < reqLen) return;
+                chunks.removeRange(0, reqLen);
+                client.add(const [0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]);
+                stage = 3;
+              } else {
+                final reqStr = utf8.decode(chunks, allowMalformed: true);
+                if (!reqStr.contains('\r\n\r\n')) return;
+                const body = 'NEW_RESIDENTIAL_ISP_EXIT';
+                client.write(
+                  'HTTP/1.1 200 OK\r\n'
+                  'Content-Type: text/plain\r\n'
+                  'Content-Length: ${body.length}\r\n'
+                  'Connection: close\r\n\r\n'
+                  '$body',
+                );
+                client.flush().then((_) => client.close());
+                sub.cancel();
+                return;
+              }
+            }
+          },
+          onError: (_) => client.destroy(),
+        );
+      });
+
+      // Disable DNS override again for local offline probing
+      container.read(overrideDnsProvider.notifier).value = false;
+      container
+          .read(patchClashConfigProvider.notifier)
+          .update(
+            (cfg) => cfg.copyWith(
+              dns: const Dns(
+                enable: false,
+                listen: '127.0.0.1:0',
+                nameserverPolicy: {},
+                nameserver: ['system://'],
+                proxyServerNameserver: [],
+                fallback: [],
+                fallbackFilter: FallbackFilter(geoip: false),
+              ),
+            ),
+          );
+
+      // Parse residential shorthand + multi-protocol schema entries to prove real Mihomo accepts all of them!
+      final newResidential = parseAiCustomProxyInput(
+        '127.0.0.1:${socksServer.port}:isp_user:isp_pass',
+        customNameOverride: '美西静态家宽顶替',
+        relayViaDailyOverride: false,
+        forbiddenLocalPort: aiPort,
+        forbiddenMixedPort: mixedPort,
+      ).entry!;
+      final schemaCheckEntries = <AiCustomProxyEntry>[
+        newResidential,
+        parseAiCustomProxyInput(
+          'anytls://secret@198.51.100.70:8443?sni=example.com#US-AnyTLS',
+        ).entry!,
+        parseAiCustomProxyInput(
+          'vless://b831381d-6324-4d53-ad4f-8cda48b30811@198.51.100.71:443?security=reality&sni=www.microsoft.com&fp=chrome&pbk=cHVibGlja2V5MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM&sid=0123#US-VLESS',
+        ).entry!,
+        parseAiCustomProxyInput(
+          'hy2://hypass@198.51.100.72:443?sni=example.com#US-Hy2',
+        ).entry!,
+        parseAiCustomProxyInput(
+          'trojan://trpass@198.51.100.73:443?sni=example.com#US-Trojan',
+        ).entry!,
+      ];
+
+      // 6a) Hot-replace circuit-broken node with direct authenticated residential SOCKS5
+      //     (also enable allowSameCountryFailover + backup override so Mihomo parses all 5 protocol schemas!)
+      container
+          .read(beginnerHomeProvider.notifier)
+          .update(
+            (s) => s.copyWith(
+              aiShield: AiShieldConfig(
+                dedicatedPort: aiPort,
+                allowSameCountryFailover: true,
+                customProxies: schemaCheckEntries,
+              ),
+              profiles: {
+                '1': BeginnerProfilePreset(
+                  lanes: [
+                    ProxyLane(
+                      scene: LaneScene.ai,
+                      enable: true,
+                      target: BeginnerProxyTarget(
+                        groupName: kAiShieldBaseGroupName,
+                        proxyName: newResidential.name,
+                        countryCode: 'US',
+                      ),
+                    ),
+                  ],
+                ),
+              },
+            ),
+          );
+      for (final extra in schemaCheckEntries.skip(1)) {
+        container
+            .read(delayDataSourceProvider.notifier)
+            .setDelay(Delay(name: extra.name, url: kAiShieldHealthUrl, value: 95));
+      }
+
+      await backend.request('resetStats');
+      expect(
+        await setup.applyProfileChecked(force: true, silence: true),
+        isTrue,
+        reason: 'Real Mihomo core must load residential proxy + AnyTLS/VLESS/Hy2/Trojan schemas',
+      );
+
+      final directReplacedRes = await probe(aiPort, 'chatgpt.com');
+      expect(directReplacedRes['status'], 200);
+      expect(directReplacedRes['body'], 'NEW_RESIDENTIAL_ISP_EXIT');
+      final beforeChainAuth = residentialAuthCount;
+      expect(beforeChainAuth, greaterThan(0));
+
+      // 6b) Chained Residential Relay Proof (`relayViaDailyProxy: true`):
+      // Start a real TCP-forwarding SOCKS5 middle-mile relay (`Real-TCP-Relay-Node`),
+      // inject into profile 1, flip `relayViaDailyProxy: true`, and prove physical 2-hop TCP chain!
+      var relayForwardCount = 0;
+      final relayServer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => relayServer.close());
+      relayServer.listen((client) {
+        final buf = <int>[];
+        Socket? upstream;
+        var phase = 0;
+        client.listen(
+          (chunk) async {
+            if (phase == 2 && upstream != null) {
+              upstream!.add(chunk);
+              return;
+            }
+            buf.addAll(chunk);
+            if (phase == 0) {
+              if (buf.length < 2) return;
+              final nm = buf[1];
+              if (buf.length < 2 + nm) return;
+              buf.removeRange(0, 2 + nm);
+              client.add(const [0x05, 0x00]);
+              phase = 1;
+            }
+            if (phase == 1) {
+              if (buf.length < 5) return;
+              final atyp = buf[3];
+              String dstHost;
+              int dstPort;
+              int hdrLen;
+              if (atyp == 0x01) {
+                if (buf.length < 10) return;
+                dstHost = '${buf[4]}.${buf[5]}.${buf[6]}.${buf[7]}';
+                dstPort = (buf[8] << 8) | buf[9];
+                hdrLen = 10;
+              } else if (atyp == 0x03) {
+                final dLen = buf[4];
+                if (buf.length < 5 + dLen + 2) return;
+                dstHost = utf8.decode(buf.sublist(5, 5 + dLen));
+                dstPort = (buf[5 + dLen] << 8) | buf[6 + dLen];
+                hdrLen = 5 + dLen + 2;
+              } else {
+                client.destroy();
+                return;
+              }
+              final tail = buf.sublist(hdrLen);
+              buf.clear();
+              relayForwardCount++;
+              upstream = await Socket.connect(dstHost, dstPort);
+              phase = 2;
+              client.add(const [0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]);
+              if (tail.isNotEmpty) upstream!.add(tail);
+              upstream!.listen(
+                client.add,
+                onDone: () => client.close(),
+                onError: (_) => client.destroy(),
+              );
+            }
+          },
+          onDone: () => upstream?.destroy(),
+          onError: (_) => upstream?.destroy(),
+        );
+      });
+
+      final profileFile = File('${ready['home']}/profiles/1.yaml');
+      final profileJson =
+          jsonDecode(await profileFile.readAsString()) as Map<String, dynamic>;
+      (profileJson['proxies'] as List).add({
+        'name': 'Real-TCP-Relay-Node',
+        'type': 'socks5',
+        'server': '127.0.0.1',
+        'port': relayServer.port,
+      });
+      await profileFile.writeAsString(jsonEncode(profileJson));
+
+      final relayedResidential = newResidential.copyWith(
+        relayViaDailyProxy: true,
+      );
+      container
+          .read(beginnerHomeProvider.notifier)
+          .update(
+            (s) => s.copyWith(
+              aiShield: AiShieldConfig(
+                dedicatedPort: aiPort,
+                customProxies: [relayedResidential, ...schemaCheckEntries.skip(1)],
+              ),
+              profiles: {
+                '1': BeginnerProfilePreset(
+                  daily: const BeginnerProxyTarget(
+                    groupName: 'Main',
+                    proxyName: 'Real-TCP-Relay-Node',
+                    countryCode: 'US',
+                  ),
+                  lanes: [
+                    ProxyLane(
+                      scene: LaneScene.ai,
+                      enable: true,
+                      target: BeginnerProxyTarget(
+                        groupName: kAiShieldBaseGroupName,
+                        proxyName: relayedResidential.name,
+                        countryCode: 'US',
+                      ),
+                    ),
+                  ],
+                ),
+              },
+            ),
+          );
+
+      expect(
+        await setup.applyProfileChecked(force: true, silence: true),
+        isTrue,
+        reason: 'Real Mihomo core must load Mclash-AI-Relay dialer-proxy chain',
+      );
+
+      final chainedRes = await probe(aiPort, 'api.anthropic.com');
+      expect(chainedRes['status'], 200);
+      expect(chainedRes['body'], 'NEW_RESIDENTIAL_ISP_EXIT');
+      expect(
+        relayForwardCount,
+        greaterThan(0),
+        reason: 'Traffic must physically traverse Mclash-AI-Relay -> Real-TCP-Relay-Node',
+      );
+      expect(
+        residentialAuthCount,
+        greaterThan(beforeChainAuth),
+        reason: 'Traffic must exit through the authenticated residential SOCKS5 server',
+      );
+
+      // Long-running stop/restart listener hygiene check (verifies Go stopListeners()
+      // closes inboundListeners so AI Shield dedicatedPort never leaks on Stop/Suspend).
+      expect(await core.stopListener(), isTrue);
+      final reboundCheck = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        aiPort,
+      );
+      await reboundCheck.close();
+
+      expect(await core.startListener(), isTrue);
+      final resumedRes = await probe(aiPort, 'api.anthropic.com');
+      expect(resumedRes['status'], 200);
+      expect(resumedRes['body'], 'NEW_RESIDENTIAL_ISP_EXIT');
     },
     skip: resolvedCore == null
         ? 'FlClashCore binary not built; set MCLASH_TEST_CORE to run'

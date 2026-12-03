@@ -87,10 +87,36 @@ _BeginnerProfilePreset _$BeginnerProfilePresetFromJson(
 Map<String, dynamic> _$BeginnerProfilePresetToJson(
   _BeginnerProfilePreset instance,
 ) => <String, dynamic>{
-  'daily': instance.daily,
-  'deep': instance.deep,
-  'lanes': instance.lanes,
+  'daily': instance.daily?.toJson(),
+  'deep': instance.deep?.toJson(),
+  'lanes': instance.lanes.map((e) => e.toJson()).toList(),
 };
+
+_AiCustomProxyEntry _$AiCustomProxyEntryFromJson(Map<String, dynamic> json) =>
+    _AiCustomProxyEntry(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      protocol: json['protocol'] as String,
+      countryCode: json['countryCode'] as String? ?? 'US',
+      relayViaDailyProxy: json['relayViaDailyProxy'] as bool? ?? false,
+      proxyConfig:
+          json['proxyConfig'] as Map<String, dynamic>? ??
+          const <String, dynamic>{},
+      endpointHint: json['endpointHint'] as String? ?? '',
+      createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+
+Map<String, dynamic> _$AiCustomProxyEntryToJson(_AiCustomProxyEntry instance) =>
+    <String, dynamic>{
+      'id': instance.id,
+      'name': instance.name,
+      'protocol': instance.protocol,
+      'countryCode': instance.countryCode,
+      'relayViaDailyProxy': instance.relayViaDailyProxy,
+      'proxyConfig': instance.proxyConfig,
+      'endpointHint': instance.endpointHint,
+      'createdAtMs': instance.createdAtMs,
+    };
 
 _AiShieldConfig _$AiShieldConfigFromJson(
   Map<String, dynamic> json,
@@ -98,12 +124,21 @@ _AiShieldConfig _$AiShieldConfigFromJson(
   dedicatedIngressEnabled: json['dedicatedIngressEnabled'] as bool? ?? true,
   dedicatedPort: (json['dedicatedPort'] as num?)?.toInt() ?? 27890,
   strictFailClosed: json['strictFailClosed'] as bool? ?? true,
+  emergencyKillSwitch: json['emergencyKillSwitch'] as bool? ?? false,
+  killSwitchReason: json['killSwitchReason'] as String?,
   allowSameCountryFailover: json['allowSameCountryFailover'] as bool? ?? false,
   pinBrowserAuthDomains: json['pinBrowserAuthDomains'] as bool? ?? true,
   blockAgentTelemetryDomains:
       json['blockAgentTelemetryDomains'] as bool? ?? true,
   autoVerifyPurityOnSwitch: json['autoVerifyPurityOnSwitch'] as bool? ?? true,
   allowAnonymousPurityCheck: json['allowAnonymousPurityCheck'] as bool? ?? true,
+  autoHandoverOnProfileSwitch:
+      json['autoHandoverOnProfileSwitch'] as bool? ?? true,
+  customProxies:
+      (json['customProxies'] as List<dynamic>?)
+          ?.map((e) => AiCustomProxyEntry.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const <AiCustomProxyEntry>[],
 );
 
 Map<String, dynamic> _$AiShieldConfigToJson(_AiShieldConfig instance) =>
@@ -111,11 +146,15 @@ Map<String, dynamic> _$AiShieldConfigToJson(_AiShieldConfig instance) =>
       'dedicatedIngressEnabled': instance.dedicatedIngressEnabled,
       'dedicatedPort': instance.dedicatedPort,
       'strictFailClosed': instance.strictFailClosed,
+      'emergencyKillSwitch': instance.emergencyKillSwitch,
+      'killSwitchReason': instance.killSwitchReason,
       'allowSameCountryFailover': instance.allowSameCountryFailover,
       'pinBrowserAuthDomains': instance.pinBrowserAuthDomains,
       'blockAgentTelemetryDomains': instance.blockAgentTelemetryDomains,
       'autoVerifyPurityOnSwitch': instance.autoVerifyPurityOnSwitch,
       'allowAnonymousPurityCheck': instance.allowAnonymousPurityCheck,
+      'autoHandoverOnProfileSwitch': instance.autoHandoverOnProfileSwitch,
+      'customProxies': instance.customProxies.map((e) => e.toJson()).toList(),
     };
 
 _BeginnerHomeProps _$BeginnerHomePropsFromJson(Map<String, dynamic> json) =>
@@ -141,6 +180,8 @@ _BeginnerHomeProps _$BeginnerHomePropsFromJson(Map<String, dynamic> json) =>
               .toList() ??
           defaultRecommendationItems,
       onboardingDismissed: json['onboardingDismissed'] as bool? ?? false,
+      preferredMode: json['preferredMode'] as String? ?? 'daily',
+      tunBypassIntranet: json['tunBypassIntranet'] as bool? ?? true,
       aiShield: json['aiShield'] == null
           ? const AiShieldConfig()
           : AiShieldConfig.fromJson(json['aiShield'] as Map<String, dynamic>),
@@ -155,6 +196,8 @@ Map<String, dynamic> _$BeginnerHomePropsToJson(
   'profiles': instance.profiles.map((k, e) => MapEntry(k, e.toJson())),
   'recommendations': instance.recommendations.map((e) => e.toJson()).toList(),
   'onboardingDismissed': instance.onboardingDismissed,
+  'preferredMode': instance.preferredMode,
+  'tunBypassIntranet': instance.tunBypassIntranet,
   'aiShield': instance.aiShield.toJson(),
 };
 
@@ -533,15 +576,15 @@ _Config _$ConfigFromJson(Map<String, dynamic> json) => _Config(
 Map<String, dynamic> _$ConfigToJson(_Config instance) => <String, dynamic>{
   'currentProfileId': instance.currentProfileId,
   'overrideDns': instance.overrideDns,
-  'hotKeyActions': instance.hotKeyActions,
-  'appSettingProps': instance.appSettingProps,
-  'davProps': instance.davProps,
-  'networkProps': instance.networkProps,
-  'vpnProps': instance.vpnProps,
-  'themeProps': instance.themeProps,
-  'proxiesStyleProps': instance.proxiesStyleProps,
-  'windowProps': instance.windowProps,
-  'patchClashConfig': instance.patchClashConfig,
-  'beginnerHomeProps': instance.beginnerHomeProps,
+  'hotKeyActions': instance.hotKeyActions.map((e) => e.toJson()).toList(),
+  'appSettingProps': instance.appSettingProps.toJson(),
+  'davProps': instance.davProps?.toJson(),
+  'networkProps': instance.networkProps.toJson(),
+  'vpnProps': instance.vpnProps.toJson(),
+  'themeProps': instance.themeProps.toJson(),
+  'proxiesStyleProps': instance.proxiesStyleProps.toJson(),
+  'windowProps': instance.windowProps.toJson(),
+  'patchClashConfig': instance.patchClashConfig.toJson(),
+  'beginnerHomeProps': instance.beginnerHomeProps.toJson(),
   'excludeSSIDs': instance.excludeSSIDs,
 };

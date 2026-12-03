@@ -62,7 +62,7 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '锁定单一高净度海外节点与独立本地专口，失效严格触发 REJECT 熔断，绝不退回本地直连。',
+                          '锁定单一高净度海外节点与独立本地专口，节点异常时立即触发断线熔断，绝不退回本地网络。',
                           style: TextStyle(color: theme.soft, fontSize: 11.5),
                         ),
                       ],
@@ -189,12 +189,14 @@ class AiDefenseChannelsTab extends ConsumerWidget {
     MorewaterTheme theme,
     AiShieldLiveSummary summary,
   ) {
+    final isBroken = summary.status == AiShieldChannelStatus.circuitBroken;
     final nodeName = summary.activeExitNode != null &&
             summary.activeExitNode != 'REJECT'
         ? summary.activeExitNode!
-        : (summary.pinnedNode ?? '尚未选择节点（点击挑选）');
+        : (summary.pinnedNode ?? '尚未选择代理（点此粘贴家宽或挑选）');
     final code = summary.exitCountry?.toUpperCase() ?? 'US';
     final purity = summary.purity;
+    final customProxy = summary.activeCustomProxy;
 
     return InkWell(
       borderRadius: BorderRadius.circular(14),
@@ -204,7 +206,11 @@ class AiDefenseChannelsTab extends ConsumerWidget {
         decoration: BoxDecoration(
           color: theme.background.withValues(alpha: 0.55),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: theme.glow.withValues(alpha: 0.42)),
+          border: Border.all(
+            color: isBroken
+                ? const Color(0xFFFF7A7A).withValues(alpha: 0.55)
+                : theme.glow.withValues(alpha: 0.42),
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -218,13 +224,14 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: theme.glow.withValues(alpha: 0.16),
+                    color: (isBroken ? const Color(0xFFFF7A7A) : theme.glow)
+                        .withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(7),
                   ),
                   child: Text(
                     code,
                     style: TextStyle(
-                      color: theme.glow,
+                      color: isBroken ? const Color(0xFFFF7A7A) : theme.glow,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,
                     ),
@@ -236,7 +243,11 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '当前锁定固定海外节点',
+                        customProxy != null
+                            ? (customProxy.relayViaDailyProxy
+                                  ? '当前锁定独立家宽/单节点（日常梯子前置中转）'
+                                  : '当前锁定独立家宽/单节点（直连出口）')
+                            : '当前锁定固定海外节点',
                         style: TextStyle(color: theme.muted, fontSize: 10.5),
                       ),
                       const SizedBox(height: 2),
@@ -259,14 +270,20 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: theme.panelActive,
+                    color: isBroken
+                        ? const Color(0xFFFF7A7A).withValues(alpha: 0.16)
+                        : theme.panelActive,
                     borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: theme.line),
+                    border: Border.all(
+                      color: isBroken
+                          ? const Color(0xFFFF7A7A).withValues(alpha: 0.45)
+                          : theme.line,
+                    ),
                   ),
                   child: Text(
-                    '更换节点',
+                    isBroken ? '一键换新恢复' : '更换 / 导入代理',
                     style: TextStyle(
-                      color: theme.glow,
+                      color: isBroken ? const Color(0xFFFF9B9B) : theme.glow,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                     ),
@@ -299,7 +316,7 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                   theme,
                   summary.status == AiShieldChannelStatus.circuitBroken
                       ? '已熔断拦截'
-                      : '禁 DIRECT 兜底',
+                      : '防漏零回落',
                   summary.status == AiShieldChannelStatus.circuitBroken
                       ? const Color(0xFFFF7A7A)
                       : theme.soft,
@@ -388,7 +405,7 @@ class AiDefenseChannelsTab extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '节点故障时的容灾策略（均严格禁止跨国与禁止 DIRECT）',
+                '节点故障时的容灾策略（均严格禁止跨国与禁止退回本地网络）',
                 style: TextStyle(color: theme.muted, fontSize: 10.5),
               ),
               const SizedBox(height: 6),
@@ -456,6 +473,15 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                 const SizedBox(height: 6),
               ],
               Divider(height: 16, color: theme.line),
+              _compactSwitchRow(
+                theme: theme,
+                title: 'IP / DNS 泄露自动断网保护（异常即刻拉闸锁死）',
+                value: cfg.strictFailClosed,
+                onChanged: (v) => ctrl.updateShieldConfig(
+                  (s) => s.copyWith(strictFailClosed: v),
+                  context: context,
+                ),
+              ),
               _compactSwitchRow(
                 theme: theme,
                 title: '启用独立禁 UDP 专口监听',
@@ -704,9 +730,10 @@ class AiDefenseChannelsTab extends ConsumerWidget {
     String title,
     AiDefenseLayerSummary layer,
   ) {
+    final isAlert = layer.severity == 'bad' || layer.severity == 'warn';
     final c = layer.severity == 'bad'
-        ? const Color(0xFFFF7A7A)
-        : (layer.severity == 'warn' ? theme.sand : theme.aqua);
+        ? const Color(0xFFEE8A82)
+        : (layer.severity == 'warn' ? theme.sand : theme.soft);
     return Row(
       children: [
         Expanded(
@@ -715,24 +742,17 @@ class AiDefenseChannelsTab extends ConsumerWidget {
             style: TextStyle(
               color: theme.ink,
               fontSize: 13.5,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-          decoration: BoxDecoration(
-            color: c.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Text(
-            '${layer.passed}/${layer.total} 达标',
-            style: TextStyle(
-              color: c,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [ui.FontFeature.tabularFigures()],
-            ),
+        Text(
+          '${layer.passed}/${layer.total} 达标',
+          style: TextStyle(
+            color: isAlert ? c : theme.muted,
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            fontFeatures: const [ui.FontFeature.tabularFigures()],
           ),
         ),
       ],

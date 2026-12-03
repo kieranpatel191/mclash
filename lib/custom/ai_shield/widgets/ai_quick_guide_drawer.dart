@@ -1,8 +1,6 @@
 import 'dart:ui' as ui;
 
 import 'package:fl_clash/custom/custom.dart';
-import 'package:fl_clash/providers/providers.dart';
-import 'package:fl_clash/state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -245,25 +243,28 @@ class AiRootCauseBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (diagnosis.isAllClear) {
+      return const SizedBox.shrink();
+    }
     final theme = MorewaterTheme.of(context);
     final hasBad = diagnosis.primaryCauses.any((c) => c.severity == 'bad');
-    final accent = diagnosis.isAllClear
-        ? theme.aqua
-        : (hasBad ? const Color(0xFFFF7A7A) : theme.sand);
+    final accent = hasBad ? const Color(0xFFEE8A82) : theme.sand;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: accent.withValues(alpha: 0.08),
+        color: theme.isDark
+            ? (hasBad ? const Color(0xFF150F11) : const Color(0xFF15130F))
+            : accent.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: accent.withValues(alpha: 0.38)),
+        border: Border.all(color: accent.withValues(alpha: 0.34)),
       ),
       child: Row(
         children: [
-          MorewaterPulseDot(
-            color: accent,
-            pulsing: !diagnosis.isAllClear,
-            size: 9,
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -275,7 +276,7 @@ class AiRootCauseBanner extends StatelessWidget {
                   style: TextStyle(
                     color: theme.ink,
                     fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -283,46 +284,22 @@ class AiRootCauseBanner extends StatelessWidget {
                   diagnosis.explanation,
                   style: TextStyle(
                     color: theme.soft,
-                    fontSize: 11.5,
-                    height: 1.38,
+                    fontSize: 12,
+                    height: 1.4,
                   ),
                 ),
-                if (diagnosis.healthyBaselines.isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  Text(
-                    '已确认正常基线：${diagnosis.healthyBaselines.join(' · ')}',
-                    style: TextStyle(color: theme.muted, fontSize: 10.5),
-                  ),
-                ],
               ],
             ),
           ),
           if (diagnosis.primaryActionKey != null &&
               diagnosis.primaryActionLabel != null) ...[
             const SizedBox(width: 12),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: diagnosis.isAllClear
-                    ? theme.panelActive
-                    : accent,
-                foregroundColor: diagnosis.isAllClear
-                    ? theme.aqua
-                    : const Color(0xFF041017),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-              ),
-              onPressed: isBusy
-                  ? null
-                  : () => onAction(diagnosis.primaryActionKey!),
-              child: Text(
-                diagnosis.primaryActionLabel!,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
+            MorewaterPrimaryCta(
+              label: diagnosis.primaryActionLabel!,
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              busy: isBusy,
+              onTap: isBusy ? null : () => onAction(diagnosis.primaryActionKey!),
             ),
           ],
         ],
@@ -638,327 +615,35 @@ class AiQuickGuideDrawer extends StatelessWidget {
   }
 }
 
-/// 可视化固定海外节点选择抽屉（彻底替代密集的原生 DropdownButton）。
-Future<void> showAiNodePickerSheet(BuildContext context, WidgetRef ref) async {
-  final rawAll = ref.read(beginnerHomeControllerProvider).laneAllCandidates();
-  final allCandidates = rawAll
-      .where((c) => isAiSupportedRegion(c.countryCode) != false)
-      .toList();
-
-  if (allCandidates.isEmpty) {
-    final hasProfiles = ref.read(profilesProvider).isNotEmpty;
-    globalState.showNotifier(
-      !hasProfiles
-          ? '请先前往左侧「订阅」导入有效配置，再选择 AI 护航海外节点'
-          : (rawAll.isNotEmpty
-                ? '当前订阅仅检出受限地区节点（如 HK/CN/RU），AI 护航仅允许绑定美/日/新/英等合规地区节点'
-                : '当前尚未加载出可用代理节点，请先确认订阅有效或开启主连接刷新'),
-    );
-    return;
-  }
-
-  await showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    builder: (sheetCtx) => _AiNodePickerModal(candidates: allCandidates),
-  );
+/// 统一 AI 代理更换与导入入口（支持直接粘贴静态家宽/单节点、跨订阅挑节点与新订阅一步顶替）。
+Future<void> showAiNodePickerSheet(
+  BuildContext context,
+  WidgetRef ref, {
+  AiProxyReplaceTab? initialTab,
+}) {
+  return showAiProxyReplaceSheet(context, ref, initialTab: initialTab);
 }
 
-class _AiNodePickerModal extends ConsumerStatefulWidget {
-  final List<SmartProxyCandidate> candidates;
-
-  const _AiNodePickerModal({required this.candidates});
-
-  @override
-  ConsumerState<_AiNodePickerModal> createState() => _AiNodePickerModalState();
+/// 供 Controller 快速根因动作直接拉起更换代理抽屉。
+Future<void> showAiNodePickerSheetForController(
+  BuildContext context,
+  Ref ref, {
+  AiProxyReplaceTab? initialTab,
+}) {
+  return showAiProxyReplaceSheetFromRef(context, ref, initialTab: initialTab);
 }
 
-class _AiNodePickerModalState extends ConsumerState<_AiNodePickerModal> {
-  String _selectedCountry = 'ALL';
-  String _query = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = MorewaterTheme.of(context);
-    final summary = ref.watch(aiShieldLiveSummaryProvider);
-    final runtime = ref.watch(aiShieldRuntimeProvider);
-
-    final countries = <String>{
-      for (final c in widget.candidates) c.countryCode.toUpperCase(),
-    }.toList()..sort();
-
-    final filtered = widget.candidates.where((c) {
-      if (_selectedCountry != 'ALL' &&
-          c.countryCode.toUpperCase() != _selectedCountry) {
-        return false;
-      }
-      if (_query.trim().isNotEmpty &&
-          !c.proxyName.toLowerCase().contains(_query.trim().toLowerCase())) {
-        return false;
-      }
-      return true;
-    }).toList();
-
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 580),
-          child: MorewaterPanel(
-            active: true,
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    MorewaterShieldGlyph(
-                      size: 20,
-                      color: theme.glow,
-                      active: true,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '选择 AI 专属固定海外节点',
-                            style: TextStyle(
-                              color: theme.ink,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            '已自动过滤受限地区节点；锁定单一高净度节点可避免跨区风控校验',
-                            style: TextStyle(color: theme.soft, fontSize: 11),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: Icon(Icons.close_rounded, color: theme.soft),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                // Search + Country Segmented Filter Pills
-                Row(
-                  children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 36,
-                        child: TextField(
-                          onChanged: (v) => setState(() => _query = v),
-                          style: TextStyle(color: theme.ink, fontSize: 12.5),
-                          decoration: InputDecoration(
-                            hintText: '搜索节点名称（如 US / 日本 / IPLC / 专线）…',
-                            hintStyle: TextStyle(
-                              color: theme.muted,
-                              fontSize: 12,
-                            ),
-                            prefixIcon: Icon(
-                              Icons.search_rounded,
-                              size: 16,
-                              color: theme.muted,
-                            ),
-                            filled: true,
-                            fillColor: theme.background.withValues(alpha: 0.55),
-                            contentPadding: const EdgeInsets.symmetric(
-                              vertical: 0,
-                              horizontal: 10,
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(color: theme.line),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(color: theme.glow),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _countryPill(theme, 'ALL', '全部合规地区 (${widget.candidates.length})'),
-                      for (final code in countries)
-                        _countryPill(theme, code, code),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Expanded(
-                  child: GridView.builder(
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 350,
-                          mainAxisExtent: 64,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 10,
-                        ),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, idx) {
-                      final item = filtered[idx];
-                      final selected = summary.pinnedNode == item.proxyName;
-                      final delay = ref.watch(
-                        delayProvider(proxyName: item.proxyName, testUrl: null),
-                      );
-                      final cachedPurity = runtime.purityByProxy[item.proxyName];
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          ref
-                              .read(aiShieldControllerProvider)
-                              .selectAiNode(item, context: context);
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 9,
-                          ),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? theme.panelActive
-                                : theme.background.withValues(alpha: 0.52),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: selected ? theme.glow : theme.line,
-                              width: selected ? 1.3 : 1.0,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.glow.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  item.countryCode.toUpperCase(),
-                                  style: TextStyle(
-                                    color: theme.glow,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      stripLeadingFlagEmoji(item.proxyName),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: theme.ink,
-                                        fontSize: 12,
-                                        fontWeight: selected
-                                            ? FontWeight.w700
-                                            : FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      cachedPurity != null
-                                          ? '净度 ${cachedPurity.tier.label} · ${cachedPurity.lineTypeLabel}'
-                                          : '分组：${item.groupName}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: cachedPurity != null
-                                            ? theme.aqua
-                                            : theme.muted,
-                                        fontSize: 10,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                delay != null && delay > 0
-                                    ? '$delay ms'
-                                    : (delay != null && delay <= 0
-                                          ? '超时'
-                                          : '待测'),
-                                style: TextStyle(
-                                  color: delay != null && delay > 0
-                                      ? theme.aqua
-                                      : theme.muted,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: const [
-                                    ui.FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _countryPill(MorewaterTheme theme, String code, String label) {
-    final active = _selectedCountry == code;
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: () => setState(() => _selectedCountry = code),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-          decoration: BoxDecoration(
-            color: active ? theme.glow : theme.background.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: active ? theme.glow : theme.line),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: active ? const Color(0xFF041017) : theme.soft,
-              fontSize: 11,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 剥离机场节点名前缀国旗 Emoji，保持界面 100% 纯净无 Emoji 视觉纪律（底层选中值仍用原名）。
+/// 剥离机场节点名前缀国旗与装饰性 Emoji（🔥/⚡/🚀等），保持界面 100% 纯净无 Emoji 视觉纪律（底层选中值仍用原名）。
 String stripLeadingFlagEmoji(String raw) {
-  final cleaned = raw.replaceAll(
-    RegExp(r'[\u{1F1E6}-\u{1F1FF}]{2}', unicode: true),
-    '',
-  );
-  final trimmed = cleaned.trimLeft();
-  return trimmed.isEmpty ? raw : trimmed;
+  final cleaned = raw
+      .replaceAll(
+        RegExp(
+          r'[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]',
+          unicode: true,
+        ),
+        '',
+      )
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return cleaned.isEmpty ? raw.trim() : cleaned;
 }

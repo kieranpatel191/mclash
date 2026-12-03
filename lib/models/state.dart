@@ -349,6 +349,7 @@ abstract class MakeRealProfileState with _$MakeRealProfileState {
     @Default([]) List<ProxyLane> lanes,
     @Default(AiShieldConfig()) AiShieldConfig aiShield,
     @Default([]) List<String> aiShieldVerifiedBackupProxies,
+    @Default(null) String? preferredRelayProxy,
   }) = _MakeRealProfileState;
 }
 

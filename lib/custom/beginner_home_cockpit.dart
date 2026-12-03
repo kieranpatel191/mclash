@@ -63,6 +63,9 @@ class _MinimalBeginnerHomeBody extends ConsumerWidget {
                 children: [
                   const _MclashMinimalTopBar(),
                   SizedBox(height: spacing),
+                  _HomeAiKillSwitchCrisisBanner(
+                    margin: EdgeInsets.only(bottom: spacing),
+                  ),
                   CoreStartupErrorBanner(
                     margin: EdgeInsets.only(bottom: spacing),
                   ),
@@ -92,6 +95,15 @@ class _MclashMinimalTopBar extends ConsumerWidget {
     final currentProfile = ref.watch(currentProfileProvider);
     final coreStatus = ref.watch(coreStatusProvider);
     final startupFailure = ref.watch(coreStartupFailureProvider);
+    final hasAiAlert = ref.watch(
+      aiShieldLiveSummaryProvider.select(
+        (s) =>
+            s.enabled &&
+            (s.status == AiShieldChannelStatus.circuitBroken ||
+                s.status == AiShieldChannelStatus.portConflict),
+      ),
+    );
+    final hasAnyDiagAlert = startupFailure != null || hasAiAlert;
     final rawLabel = currentProfile?.label;
     final trimmedLabel = rawLabel?.trim();
     final profileLabel = (trimmedLabel != null && trimmedLabel.isNotEmpty)
@@ -140,112 +152,42 @@ class _MclashMinimalTopBar extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 6),
-          Tooltip(
-            message: '服务运行状态与问题日志',
-            child: InkWell(
+          MorewaterHoverPopover(
+            title: '五跳水脉与端口冲突声呐',
+            message: '自动检测本机代理端口占用、外部虚拟网卡与 AI 出口健康状态，异常时支持一键无损疏通。',
+            preferBelow: true,
+            targetAnchor: Alignment.bottomRight,
+            followerAnchor: Alignment.topRight,
+            child: MorewaterStateCapsule(
               key: const ValueKey('home-top-diagnostics-pill'),
-              borderRadius: BorderRadius.circular(999),
-              onTap: () {
-                showServiceDiagnosticsSheet(context);
-              },
-              child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: isCompactTopBar ? 8 : 10,
-                  vertical: 5,
-                ),
-                decoration: ShapeDecoration(
-                  color: theme.panel,
-                  shape: StadiumBorder(
-                    side: BorderSide(
-                      color: startupFailure != null
-                          ? const Color(0xFFE07A68).withValues(alpha: 0.65)
-                          : theme.line,
-                    ),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: startupFailure != null
-                            ? const Color(0xFFF28B78)
-                            : (coreStatus == CoreStatus.connected
-                                  ? const Color(0xFF39C992)
-                                  : theme.muted),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    if (isCompactTopBar) ...[
-                      const SizedBox(width: 4),
-                      Icon(
-                        Icons.receipt_long_outlined,
-                        size: 13,
-                        color: theme.soft,
-                      ),
-                    ] else ...[
-                      const SizedBox(width: 5),
-                      Text(
-                        '服务日志',
-                        style: context.textTheme.labelSmall?.copyWith(
-                          color: theme.soft,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+              label: hasAnyDiagAlert
+                  ? '待疏通'
+                  : (isCompactTopBar ? '体检' : '水脉畅通'),
+              tone: hasAnyDiagAlert
+                  ? MorewaterCapsuleTone.warn
+                  : (coreStatus == CoreStatus.connected
+                        ? MorewaterCapsuleTone.aqua
+                        : MorewaterCapsuleTone.idle),
+              onTap: () => showServiceDiagnosticsSheet(context),
             ),
           ),
           const SizedBox(width: 6),
-          InkWell(
-            key: const ValueKey('home-top-profile-pill'),
-            borderRadius: BorderRadius.circular(999),
-            onTap: () {
-              ref
-                  .read(currentPageLabelProvider.notifier)
-                  .toPage(PageLabel.profiles);
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: ShapeDecoration(
-                color: theme.panel,
-                shape: StadiumBorder(side: BorderSide(color: theme.line)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.folder_outlined,
-                    size: 13,
-                    color: currentProfile != null ? theme.aqua : theme.sand,
-                  ),
-                  const SizedBox(width: 5),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: isCompactTopBar ? 116 : 160,
-                    ),
-                    child: Text(
-                      '订阅 · $profileLabel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.textTheme.labelSmall?.copyWith(
-                        color: theme.soft,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 3),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 14,
-                    color: theme.muted,
-                  ),
-                ],
-              ),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isCompactTopBar ? 148 : 210,
+            ),
+            child: MorewaterStateCapsule(
+              key: const ValueKey('home-top-profile-pill'),
+              label: '订阅 · $profileLabel ›',
+              showIndicator: currentProfile == null,
+              tone: currentProfile == null
+                  ? MorewaterCapsuleTone.warn
+                  : MorewaterCapsuleTone.idle,
+              onTap: () {
+                ref
+                    .read(currentPageLabelProvider.notifier)
+                    .toPage(PageLabel.profiles);
+              },
             ),
           ),
         ],
@@ -290,6 +232,10 @@ class _MclashMasterConnectionHeroState
   @override
   void initState() {
     super.initState();
+    final savedMode = ref.read(beginnerHomeProvider).preferredMode;
+    _idleSelectedMode = savedMode == 'deep'
+        ? BeginnerHomeMode.deep
+        : BeginnerHomeMode.daily;
     _controller = AnimationController(vsync: this, duration: _idlePeriod)
       ..addListener(_tickPresence)
       ..repeat();
@@ -367,10 +313,14 @@ class _MclashMasterConnectionHeroState
   }) async {
     if (isStart) {
       if (activeMode == mode) return;
-      ref.read(smartProxyProbeControllerProvider).release();
+      // 不在此处提前 release SmartProxy：applyMode 内部会先捕获 previousSmart，
+      // 以便用户在权限弹窗或密码框点「取消」时完整恢复原日常模式的自动容灾守护。
       await ref.read(beginnerHomeControllerProvider).applyMode(context, mode);
     } else {
       setState(() => _idleSelectedMode = mode);
+      ref
+          .read(beginnerHomeProvider.notifier)
+          .update((state) => state.copyWith(preferredMode: mode.name));
     }
   }
 
@@ -379,6 +329,56 @@ class _MclashMasterConnectionHeroState
     globalState.container
         .read(currentPageLabelProvider.notifier)
         .toPage(PageLabel.dashboard);
+  }
+
+  void _showBeginnerModeGuideDialog(BuildContext context) {
+    final theme = _MclashTheme.of(context);
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: theme.backgroundAlt,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: theme.glow.withValues(alpha: 0.28)),
+        ),
+        title: Row(
+          children: [
+            MorewaterShieldGlyph(size: 20, color: theme.glow, active: true),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '三秒看懂：日常代理 · 深度代理 · AI 护航',
+                style: TextStyle(
+                  color: theme.ink,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Text(
+            '1. 日常代理（90% 场景推荐）：\n'
+            '免输电脑密码，自动接管浏览器与常用桌面软件，微信与国内网银自动直连。\n\n'
+            '2. 深度代理（TUN 虚拟网卡）：\n'
+            '适合终端命令行或顽固应用接管；自动豁免局域网、企业办公 VPN 与 Tailscale。\n\n'
+            '3. AI 护航（独立防封专口）：\n'
+            '为 Claude / ChatGPT / Cursor 建立独立防漏专口 (:27890)，支持粘贴静态家宽 IP 并经日常梯子两跳中转。',
+            style: TextStyle(color: theme.soft, fontSize: 12.5, height: 1.55),
+          ),
+        ),
+        actions: [
+          MorewaterStateCapsule(
+            label: '明白了',
+            tone: MorewaterCapsuleTone.active,
+            showIndicator: false,
+            onTap: () => Navigator.of(dialogCtx).pop(),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _handlePickNode(
@@ -485,21 +485,30 @@ class _MclashMasterConnectionHeroState
     final exitIsCn =
         networkDetection.ipInfo?.countryCode.toUpperCase() == 'CN';
     final isCustomActive = isStart && activeMode == null;
+    final standaloneAiRunning =
+        isStart &&
+        activeMode == null &&
+        aiOn &&
+        currentRoutingMode == Mode.rule;
     final headline = isStart
-        ? (hasIssue
-              ? '当前节点响应异常，建议点下方换一条线路'
-              : (currentRoutingMode == Mode.direct || exitIsCn
-                    ? '当前处于本地直连出口（未经过海外代理）'
-                    : '海外网络已连通 · 水流平稳运行中'))
+        ? (standaloneAiRunning
+              ? 'AI 独立专线守护中 · 普通网页保持原速直连'
+              : (hasIssue
+                    ? '当前节点响应异常，建议点下方换一条线路'
+                    : (currentRoutingMode == Mode.direct || exitIsCn
+                          ? '当前处于本地直连出口（未经过海外代理）'
+                          : '海外网络已连通 · 水流平稳运行中')))
         : '准备就绪 · 点击主开关即可连网';
     final subheadline = isStart
-        ? (currentRoutingMode == Mode.global
-              ? '当前处于「全局代理 (GLOBAL)」模式：所有国内软件与网银也将经过海外节点'
-              : (currentRoutingMode == Mode.direct
-                    ? '当前处于「全直连 (DIRECT)」模式：外网流量未走代理，切回日常/深度代理即可恢复分流'
-                    : (isCustomActive
-                          ? '当前由专业自定义规则驱动 · 国内软件保持直连分流'
-                          : '正在使用「${effectiveMode.label}」 · 微信与国内网银自动走本地网络')))
+        ? (standaloneAiRunning
+              ? 'Claude · ChatGPT · Cursor 已锁定海外专线，微信与国内浏览维持本地网络不改动'
+              : (currentRoutingMode == Mode.global
+                    ? '当前处于「全局代理 (GLOBAL)」模式：所有国内软件与网银也将经过海外节点'
+                    : (currentRoutingMode == Mode.direct
+                          ? '当前处于「全直连 (DIRECT)」模式：外网流量未走代理，切回日常/深度代理即可恢复分流'
+                          : (isCustomActive
+                                ? '当前由专业自定义规则驱动 · 国内软件保持直连分流'
+                                : '正在使用「${effectiveMode.label}」 · 微信与国内网银自动走本地网络'))))
         : (effectiveMode == BeginnerHomeMode.daily
               ? '当前预选「日常代理」（推荐）：接管浏览器与常用软件，免管理员授权'
               : '当前预选「深度代理」：虚拟网卡接管全机流量（适合终端命令行与顽固应用）');
@@ -531,38 +540,71 @@ class _MclashMasterConnectionHeroState
                     ),
                     onOpenCustom: _handleOpenCustomMode,
                   );
-                  final titleBlock = Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  final titleRow = Row(
                     children: [
-                      Row(
-                        children: [
-                          _MclashStatusDot(
-                            isActive: isStart,
-                            activeColor: statusColor,
+                      _MclashStatusDot(
+                        isActive: isStart,
+                        activeColor: statusColor,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          headline,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.textTheme.titleLarge?.copyWith(
+                            color: theme.ink,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
                           ),
-                          const SizedBox(width: 9),
-                          Expanded(
-                            child: Text(
-                              headline,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.textTheme.titleLarge?.copyWith(
-                                color: theme.ink,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.2,
-                              ),
+                        ),
+                      ),
+                      MorewaterHoverPopover(
+                        title: '日常 · 深度 · 自定义三档说明',
+                        message:
+                            '日常代理免密码接管浏览器；深度代理用虚拟网卡接管终端与全机应用（自动豁免内网与办公 VPN）；自定义展开专业仪表盘。',
+                        preferBelow: true,
+                        targetAnchor: Alignment.bottomRight,
+                        followerAnchor: Alignment.topRight,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () => _showBeginnerModeGuideDialog(context),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.help_outline_rounded,
+                              size: 15,
+                              color: theme.muted,
                             ),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        subheadline,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.textTheme.bodySmall?.copyWith(
-                          color: theme.muted,
                         ),
+                      ),
+                    ],
+                  );
+                  final metaRow = Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: isBusy
+                              ? null
+                              : () => showSmartProxyDetails(
+                                    context,
+                                    effectiveMode,
+                                  ),
+                          child: Text(
+                            subheadline,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.textTheme.bodySmall?.copyWith(
+                              color: theme.muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      _DomesticSplitTunnelBar(
+                        theme: theme,
+                        directLaneEnabled: directOn,
                       ),
                     ],
                   );
@@ -570,18 +612,26 @@ class _MclashMasterConnectionHeroState
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        titleBlock,
-                        const SizedBox(height: 10),
+                        titleRow,
+                        const SizedBox(height: 8),
                         switcher,
+                        const SizedBox(height: 8),
+                        metaRow,
                       ],
                     );
                   }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(child: titleBlock),
-                      const SizedBox(width: 12),
-                      switcher,
+                      Row(
+                        children: [
+                          Expanded(child: titleRow),
+                          const SizedBox(width: 12),
+                          switcher,
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      metaRow,
                     ],
                   );
                 },
@@ -655,9 +705,6 @@ class _MclashMasterConnectionHeroState
                                 if (isStart) {
                                   unawaited(ctrl.closeProxy());
                                 } else {
-                                  ref
-                                      .read(smartProxyProbeControllerProvider)
-                                      .release();
                                   unawaited(
                                     ctrl.applyMode(context, effectiveMode),
                                   );
@@ -667,12 +714,6 @@ class _MclashMasterConnectionHeroState
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 10),
-              // 3) 底栏：「国内外智能分流 · 护网银」状态说明与一键强化开关（彻底消除“关代理不就直连了吗”的困惑）
-              _DomesticSplitTunnelBar(
-                theme: theme,
-                directLaneEnabled: directOn,
               ),
             ],
           ),
@@ -832,194 +873,49 @@ class _HeroPrimaryControlDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cleanNodeName = target == null
-        ? '未选线路（点击挑选出口国家或节点）'
+        ? '点击挑选出口国家或节点'
         : stripLeadingFlagEmoji(target!.proxyName);
     final countryBadge = target == null
-        ? '待选'
+        ? 'AUTO'
         : (target!.countryCode ??
                   inferSmartProxyCountryCode(target!.proxyName) ??
                   'AUTO')
               .toUpperCase();
-    final delayStr = _delayText(nodeDelay);
-    final smartStr = _smartProxyText(
-      recommendation: recommendation,
-      target: target,
-    );
+    final delayStr = target == null ? null : _delayText(nodeDelay);
 
     final mainButtonLabel = isBusy
         ? operation!.label
         : (isStart ? '已连接 · 点击断开' : '一键开启${effectiveMode.label}');
 
-    final primaryButton = SizedBox(
+    final primaryButton = MorewaterPrimaryCta(
+      key: const ValueKey('home-master-connect-button'),
+      label: mainButtonLabel,
+      icon: isStart ? Icons.power_settings_new_rounded : Icons.bolt_rounded,
+      activeConnected: isStart,
+      busy: isBusy,
+      onTap: onToggleConnect,
       height: 44,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        decoration: ShapeDecoration(
-          color: isStart ? theme.glow.opacity15 : theme.glow,
-          shape: StadiumBorder(
-            side: BorderSide(
-              color: isStart ? theme.glow.opacity80 : theme.glow,
-              width: 1.2,
-            ),
-          ),
-          shadows: [
-            if (!isStart)
-              BoxShadow(
-                color: theme.glow.withValues(alpha: 0.28),
-                blurRadius: 18,
-                spreadRadius: -4,
-              ),
-          ],
-        ),
-        child: FilledButton.icon(
-          key: const ValueKey('home-master-connect-button'),
-          style: FilledButton.styleFrom(
-            backgroundColor: Colors.transparent,
-            foregroundColor: isStart ? theme.glow : const Color(0xFF04131A),
-            disabledBackgroundColor: Colors.transparent,
-            disabledForegroundColor: theme.muted,
-            shadowColor: Colors.transparent,
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-          ),
-          onPressed: onToggleConnect,
-          icon: isBusy
-              ? SizedBox.square(
-                  dimension: 15,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: isStart ? theme.glow : const Color(0xFF04131A),
-                  ),
-                )
-              : Icon(
-                  isStart
-                      ? Icons.power_settings_new_rounded
-                      : Icons.bolt_rounded,
-                  size: 18,
-                ),
-          label: Text(
-            mainButtonLabel,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 13.5,
-              letterSpacing: 0.2,
-            ),
-          ),
-        ),
-      ),
     );
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compactChips = constraints.maxWidth < 540;
-        final routeBlock = Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: theme.panelDeep.withValues(alpha: 0.88),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: theme.line),
-          ),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: target != null ? theme.glow.opacity15 : theme.panel,
-                  borderRadius: BorderRadius.circular(7),
-                  border: Border.all(
-                    color: target != null ? theme.glow.opacity38 : theme.line,
-                  ),
-                ),
-                child: Text(
-                  countryBadge,
-                  style: context.textTheme.labelSmall?.toJetBrainsMono.copyWith(
-                    color: target != null ? theme.glow : theme.muted,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: InkWell(
-                  key: const ValueKey('home-hero-node-selector'),
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: isBusy ? null : onPickNode,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              cleanNodeName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.textTheme.bodyMedium?.copyWith(
-                                color: theme.ink,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (!compactChips) ...[
-                            const SizedBox(width: 6),
-                            Text(
-                              delayStr,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.textTheme.labelSmall?.copyWith(
-                                color: _delayColor(context, nodeDelay),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        compactChips ? '$delayStr · $smartStr' : smartStr,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.textTheme.labelSmall?.copyWith(
-                          color: theme.muted,
-                          fontSize: 10.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              _miniActionChip(
-                context: context,
-                label: '换线路',
-                icon: Icons.swap_horiz_rounded,
-                iconOnly: compactChips,
-                onTap: isBusy ? null : onPickNode,
-              ),
-              const SizedBox(width: 4),
-              _miniActionChip(
-                context: context,
-                label: '测速',
-                icon: Icons.network_ping_rounded,
-                iconOnly: compactChips,
-                onTap: onTestNode,
-              ),
-              const SizedBox(width: 4),
-              _miniActionChip(
-                context: context,
-                label: '智能诊断',
-                icon: Icons.shield_outlined,
-                iconOnly: compactChips,
-                onTap: onShowSmartGuard,
-              ),
-            ],
+        final routeBlock = MorewaterRouteBar(
+          key: const ValueKey('home-hero-node-selector'),
+          countryCode: countryBadge,
+          countryTone: target != null
+              ? MorewaterCapsuleTone.active
+              : MorewaterCapsuleTone.idle,
+          title: cleanNodeName,
+          trailingMeta: delayStr,
+          trailingMetaColor: _delayColor(context, nodeDelay),
+          onTapMain: isBusy ? null : onPickNode,
+          trailingAction: MorewaterMicroPill(
+            label: '测速',
+            onTap: onTestNode,
           ),
         );
 
-        if (constraints.maxWidth < 640) {
+        if (constraints.maxWidth < 620) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -1033,61 +929,11 @@ class _HeroPrimaryControlDock extends StatelessWidget {
         return Row(
           children: [
             Expanded(child: routeBlock),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             primaryButton,
           ],
         );
       },
-    );
-  }
-
-  Widget _miniActionChip({
-    required BuildContext context,
-    required String label,
-    required IconData icon,
-    required VoidCallback? onTap,
-    bool iconOnly = false,
-  }) {
-    return Tooltip(
-      message: label,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: iconOnly ? 6 : 7,
-              vertical: 5,
-            ),
-            decoration: BoxDecoration(
-              color: theme.panel,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: theme.line),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 13,
-                  color: onTap != null ? theme.soft : theme.muted,
-                ),
-                if (!iconOnly) ...[
-                  const SizedBox(width: 3),
-                  Text(
-                    label,
-                    style: context.textTheme.labelSmall?.copyWith(
-                      color: onTap != null ? theme.soft : theme.muted,
-                      fontSize: 10.5,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1228,167 +1074,42 @@ class _DomesticSplitTunnelBarState
 
   @override
   Widget build(BuildContext context) {
-    final theme = widget.theme;
     final enabled = widget.directLaneEnabled;
     final routingMode = ref.watch(
       patchClashConfigProvider.select((s) => s.mode),
     );
     final rulesInactive = routingMode != Mode.rule;
-    final bannerText = rulesInactive
+    final tipTitle = rulesInactive
         ? (routingMode == Mode.global
-              ? '注意：当前处于全局 (GLOBAL) 模式，国内分流与护网银规则暂不生效'
-              : '当前处于全直连 (DIRECT) 模式，全机流量直走本地宽带')
-        : (enabled
-              ? '国内外智能分流（强效护网银已开）：开着代理刷外网时，微信 · 淘宝 · 网银置顶走本地宽带，免来回开关'
-              : '国内外智能分流生效中：开着代理也不影响微信与国内网站 · 可点右侧一键开启 6 万域名强效护网银');
+              ? '当前处于全局 (GLOBAL) 模式'
+              : '当前处于全直连 (DIRECT) 模式')
+        : '∞ 国内外智能分流守护中';
+    final tipBody = rulesInactive
+        ? '全局/全直连模式下分流规则暂不介入；切回智能分流后国内微信与网银将自动直连。'
+        : '开着代理刷外网时，微信、淘宝与国内网银自动走本地宽带直连；点击点亮将额外置顶 6 万+ 权威国内域名白名单。';
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        color: theme.panelDeep,
-        border: Border.all(
-          color: rulesInactive
-              ? theme.sand.withValues(alpha: 0.45)
-              : (enabled ? theme.aqua.withValues(alpha: 0.36) : theme.line),
+    return MorewaterHoverPopover(
+      title: tipTitle,
+      message: tipBody,
+      titleColor: rulesInactive ? widget.theme.sand : widget.theme.aqua,
+      preferBelow: true,
+      targetAnchor: Alignment.bottomRight,
+      followerAnchor: Alignment.topRight,
+      child: GestureDetector(
+        onLongPress: () => _showExplainDialog(context),
+        child: MorewaterStateCapsule(
+          key: const ValueKey('home-domestic-split-toggle'),
+          label: rulesInactive
+              ? (routingMode == Mode.global ? '全局模式中' : '全直连模式')
+              : (enabled ? '强效护网银已开' : '智能分流 · 护网银'),
+          tone: rulesInactive
+              ? MorewaterCapsuleTone.warn
+              : (enabled
+                    ? MorewaterCapsuleTone.aqua
+                    : MorewaterCapsuleTone.idle),
+          busy: _busy,
+          onTap: _busy ? null : _toggleDirectLane,
         ),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final narrow = constraints.maxWidth < 480;
-          final actionsRow = Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              InkWell(
-                borderRadius: BorderRadius.circular(6),
-                onTap: () => _showExplainDialog(context),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 3,
-                  ),
-                  child: Text(
-                    '有什么用？',
-                    style: context.textTheme.labelSmall?.copyWith(
-                      color: theme.muted,
-                      decoration: TextDecoration.underline,
-                      decorationColor: theme.muted,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              InkWell(
-                key: const ValueKey('home-domestic-split-toggle'),
-                borderRadius: BorderRadius.circular(999),
-                onTap: _busy ? null : _toggleDirectLane,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: ShapeDecoration(
-                    color: enabled
-                        ? theme.aqua.withValues(alpha: 0.16)
-                        : theme.panel,
-                    shape: StadiumBorder(
-                      side: BorderSide(
-                        color: enabled
-                            ? theme.aqua.withValues(alpha: 0.65)
-                            : theme.line,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        enabled
-                            ? Icons.verified_user_rounded
-                            : Icons.add_moderator_outlined,
-                        size: 12,
-                        color: enabled ? theme.aqua : theme.soft,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        _busy
-                            ? '处理中…'
-                            : (enabled ? '强效护网银：已开' : '开启强效护网银'),
-                        style: context.textTheme.labelSmall?.copyWith(
-                          color: enabled ? theme.aqua : theme.soft,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          );
-          if (narrow) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    _MclashGlyph(
-                      type: _MclashGlyphType.laneDirect,
-                      size: 16,
-                      color: rulesInactive
-                          ? theme.sand
-                          : (enabled ? theme.aqua : theme.soft),
-                      active: enabled && !rulesInactive,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        bannerText,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.textTheme.bodySmall?.copyWith(
-                          color: rulesInactive
-                              ? theme.sand
-                              : (enabled ? theme.ink : theme.soft),
-                          fontSize: 11.5,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Align(alignment: Alignment.centerRight, child: actionsRow),
-              ],
-            );
-          }
-          return Row(
-            children: [
-              _MclashGlyph(
-                type: _MclashGlyphType.laneDirect,
-                size: 16,
-                color: rulesInactive
-                    ? theme.sand
-                    : (enabled ? theme.aqua : theme.soft),
-                active: enabled && !rulesInactive,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  bannerText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.textTheme.bodySmall?.copyWith(
-                    color: rulesInactive
-                        ? theme.sand
-                        : (enabled ? theme.ink : theme.soft),
-                    fontSize: 11.5,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              actionsRow,
-            ],
-          );
-        },
       ),
     );
   }
@@ -1471,8 +1192,15 @@ class _AiShieldBoosterCardState extends ConsumerState<_AiShieldBoosterCard>
     }
   }
 
-  Future<void> _toggle(bool currentlyEnabled) async {
+  Future<void> _toggle(
+    bool currentlyEnabled,
+    bool isCircuitBroken,
+  ) async {
     if (_busy) return;
+    if (currentlyEnabled && isCircuitBroken) {
+      await showAiNodePickerSheet(context, ref);
+      return;
+    }
     setState(() => _busy = true);
     try {
       final ctrl = ref.read(aiShieldControllerProvider);
@@ -1491,13 +1219,17 @@ class _AiShieldBoosterCardState extends ConsumerState<_AiShieldBoosterCard>
     final theme = _MclashTheme.of(context);
     final summary = ref.watch(aiShieldLiveSummaryProvider);
     final enabled = summary.enabled;
+    final isKillSwitch = summary.emergencyKillSwitch;
+    final isBroken = summary.status == AiShieldChannelStatus.circuitBroken;
+    final activelyProtecting = enabled && summary.isRunning && !isBroken;
+    final pausedByMainStop = enabled && !summary.isRunning && !isBroken;
     final pinnedNode = summary.pinnedNode;
     final nodeDelay = pinnedNode == null
         ? null
         : ref.watch(delayProvider(proxyName: pinnedNode, testUrl: null));
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _syncFill(enabled);
+      if (mounted) _syncFill(activelyProtecting);
     });
 
     return MouseRegion(
@@ -1513,13 +1245,15 @@ class _AiShieldBoosterCardState extends ConsumerState<_AiShieldBoosterCard>
               theme.panelActive,
               (fill * 0.5).clamp(0.0, 1.0),
             )!;
-            final borderColor = Color.lerp(
-              _hovered
-                  ? Color.lerp(theme.line, theme.glow.opacity30, 0.5)!
-                  : theme.line,
-              theme.glow.opacity80,
-              fill,
-            )!;
+            final borderColor = isBroken
+                ? theme.sand.withValues(alpha: 0.72)
+                : Color.lerp(
+                    _hovered
+                        ? Color.lerp(theme.line, theme.glow.opacity30, 0.5)!
+                        : theme.line,
+                    theme.glow.opacity80,
+                    fill,
+                  )!;
 
             return ClipRRect(
               borderRadius: BorderRadius.circular(18),
@@ -1535,164 +1269,155 @@ class _AiShieldBoosterCardState extends ConsumerState<_AiShieldBoosterCard>
                   radius: 18,
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      Row(
                         children: [
-                          Row(
-                            children: [
-                              MorewaterShieldGlyph(
-                                size: 22,
-                                color: enabled ? theme.aqua : theme.soft,
-                                active: enabled,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'AI 护航专线',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: context.textTheme.titleSmall
-                                          ?.copyWith(
-                                            color: theme.ink,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      'ChatGPT · Claude · Cursor 独立防封专口',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: context.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: theme.muted,
-                                            fontSize: 10.5,
-                                          ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              _BoosterToggleButton(
-                                key: const ValueKey('home-ai-booster-toggle'),
-                                theme: theme,
-                                enabled: enabled,
-                                busy: _busy || summary.isBusy,
-                                activeLabel: '护航中',
-                                inactiveLabel: '一键开启',
-                                onTap: () => _toggle(enabled),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          if (enabled)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: _AiLaneLiveCapsule(
-                                theme: theme,
-                                summary: summary,
-                              ),
-                            )
-                          else
-                            Text(
-                              '锁定纯净海外单点 + 断线熔断防漏（即使未开上方总代理也可独立守护）',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.textTheme.bodySmall?.copyWith(
-                                color: theme.soft.withValues(alpha: 0.78),
-                                fontSize: 11.5,
-                              ),
-                            ),
-                        ],
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: theme.panelDeep.withValues(alpha: 0.72),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: theme.line),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(6),
-                                onTap: () =>
-                                    showAiNodePickerSheet(context, ref),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.lock_outline_rounded,
-                                      size: 13,
-                                      color: enabled ? theme.aqua : theme.muted,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Flexible(
-                                      child: Text(
-                                        pinnedNode == null
-                                            ? '点此挑选合规纯净节点'
-                                            : '${stripLeadingFlagEmoji(pinnedNode)} · ${_compactDelayText(nodeDelay)}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: context.textTheme.labelSmall
-                                            ?.copyWith(color: theme.soft),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      '换节点',
-                                      style: context.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: theme.glow,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            Container(
-                              width: 1,
-                              height: 13,
-                              margin: const EdgeInsets.symmetric(horizontal: 8),
-                              color: theme.line,
-                            ),
-                            InkWell(
-                              key: const ValueKey('home-ai-shield-detail-entry'),
-                              borderRadius: BorderRadius.circular(6),
-                              onTap: () => ref
-                                  .read(currentPageLabelProvider.notifier)
-                                  .toPage(PageLabel.aiShield),
+                          Expanded(
+                            child: MorewaterHoverPopover(
+                              title: '独立防封专口 (127.0.0.1:${summary.dedicatedPort})',
+                              message:
+                                  '锁定纯净海外住宅家宽 + 断线熔断防漏，即使未开启上方总代理也可独立守护 Claude / ChatGPT / Cursor。',
                               child: Row(
-                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(
-                                    '护航工作台 ›',
-                                    style: context.textTheme.labelSmall
-                                        ?.copyWith(
-                                          color: theme.glow,
-                                          fontWeight: FontWeight.w700,
+                                  MorewaterShieldGlyph(
+                                    size: 22,
+                                    color: isBroken
+                                        ? theme.sand
+                                        : (enabled ? theme.aqua : theme.soft),
+                                    active: enabled && !isBroken,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'AI 护航专线',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: context.textTheme.titleSmall
+                                              ?.copyWith(
+                                                color: theme.ink,
+                                                fontWeight: FontWeight.w700,
+                                              ),
                                         ),
+                                        const SizedBox(height: 2),
+                                        if (enabled)
+                                          _AiLaneLiveCapsule(
+                                            theme: theme,
+                                            summary: summary,
+                                          )
+                                        else
+                                          Text(
+                                            'ChatGPT · Claude · Cursor',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: context.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: theme.muted,
+                                                  fontSize: 11,
+                                                ),
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
+                          ),
+                          const SizedBox(width: 8),
+                          _BoosterToggleButton(
+                            key: const ValueKey('home-ai-booster-toggle'),
+                            theme: theme,
+                            enabled: activelyProtecting,
+                            warning: isBroken || pausedByMainStop,
+                            busy: _busy || summary.isBusy,
+                            activeLabel: '护航中',
+                            inactiveLabel: isKillSwitch
+                                ? '恢复联网'
+                                : (pausedByMainStop
+                                      ? '恢复护航'
+                                      : (isBroken ? '换新恢复' : '开启护航')),
+                            onTap: () async {
+                              if (_busy) return;
+                              if (isKillSwitch) {
+                                setState(() => _busy = true);
+                                try {
+                                  await ref
+                                      .read(aiShieldControllerProvider)
+                                      .disengageEmergencyKillSwitch(
+                                        context: context,
+                                      );
+                                } finally {
+                                  if (mounted) setState(() => _busy = false);
+                                }
+                                return;
+                              }
+                              if (pausedByMainStop) {
+                                setState(() => _busy = true);
+                                try {
+                                  await ref
+                                      .read(aiShieldControllerProvider)
+                                      .enableAiShield(context: context);
+                                } finally {
+                                  if (mounted) setState(() => _busy = false);
+                                }
+                                return;
+                              }
+                              await _toggle(enabled, isBroken);
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      MorewaterRouteBar(
+                        countryCode: (summary.exitCountry ?? 'US')
+                            .toUpperCase(),
+                        countryTone: isBroken
+                            ? MorewaterCapsuleTone.warn
+                            : (activelyProtecting
+                                  ? MorewaterCapsuleTone.active
+                                  : MorewaterCapsuleTone.idle),
+                        title: pinnedNode == null
+                            ? '粘贴新家宽或选合规节点'
+                            : (isKillSwitch
+                                  ? '${stripLeadingFlagEmoji(pinnedNode)} · 已暂停防漏'
+                                  : (isBroken
+                                        ? '${stripLeadingFlagEmoji(pinnedNode)} · 待换新'
+                                        : stripLeadingFlagEmoji(pinnedNode))),
+                        trailingMeta: (activelyProtecting && pinnedNode != null)
+                            ? _compactDelayText(nodeDelay)
+                            : null,
+                        onTapMain: () => showAiNodePickerSheet(context, ref),
+                        trailingAction: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            MorewaterMicroPill(
+                              label: (isBroken && !isKillSwitch)
+                                  ? '换新家宽 ›'
+                                  : '换家宽 ›',
+                              accentColor: isBroken ? theme.sand : theme.glow,
+                              onTap: () => showAiNodePickerSheet(
+                                context,
+                                ref,
+                                initialTab: AiProxyReplaceTab.customProxy,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            MorewaterMicroPill(
+                              key: const ValueKey('home-ai-shield-detail-entry'),
+                              label: '工作台 ›',
+                              onTap: () => ref
+                                  .read(currentPageLabelProvider.notifier)
+                                  .toPage(PageLabel.aiShield),
+                            ),
                           ],
-                        ),
                         ),
                       ),
                     ],
@@ -1845,176 +1570,99 @@ class _StreamingBoosterCardState extends ConsumerState<_StreamingBoosterCard>
                   radius: 18,
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      Row(
                         children: [
-                          Row(
-                            children: [
-                              _MclashGlyph(
-                                type: _MclashGlyphType.laneStreaming,
-                                size: 22,
-                                color: enabled ? theme.glow : theme.soft,
-                                active: enabled,
-                                ripple: _hovered ? 0.55 : 0,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '流媒体解锁',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: context.textTheme.titleSmall
-                                          ?.copyWith(
-                                            color: theme.ink,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      'Netflix · YouTube · Disney+ 专属选区',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: context.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: theme.muted,
-                                            fontSize: 10.5,
-                                          ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              _BoosterToggleButton(
-                                key: const ValueKey(
-                                  'home-streaming-booster-toggle',
-                                ),
-                                theme: theme,
-                                enabled: enabled,
-                                busy: _busy,
-                                activeLabel: '已分流',
-                                inactiveLabel: '一键开启',
-                                onTap: () => _toggle(enabled),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          if (_noNode)
-                            Text(
-                              '暂无可用节点，请先确认订阅包含可用海外线路',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.textTheme.bodySmall?.copyWith(
-                                color: context.colorScheme.error,
-                                fontSize: 11.5,
-                              ),
-                            )
-                          else if (enabled)
-                            Row(
-                              children: [
-                                MorewaterPulseDot(
-                                  color: theme.glow,
-                                  pulsing: true,
-                                  size: 6.5,
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    '独立影音通道 · ${(nodeCountry ?? 'AUTO').toUpperCase()} · ${_compactDelayText(nodeDelay)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.textTheme.bodySmall
-                                        ?.toJetBrainsMono
-                                        .copyWith(
-                                          color: theme.glow,
-                                          fontSize: 10.2,
-                                        ),
+                          Expanded(
+                            child: MorewaterHoverPopover(
+                              title: '独立影音解锁选区',
+                              message:
+                                  '单独为流媒体指定最快解锁国家（如新加坡 / 日本 / 美区），不改动日常网页与 AI 专线出口。',
+                              child: Row(
+                                children: [
+                                  _MclashGlyph(
+                                    type: _MclashGlyphType.laneStreaming,
+                                    size: 22,
+                                    color: enabled ? theme.glow : theme.soft,
+                                    active: enabled,
+                                    ripple: _hovered ? 0.55 : 0,
                                   ),
-                                ),
-                              ],
-                            )
-                          else
-                            Text(
-                              '单独指定看片解锁国家（如新加坡/日本/美区），不改动主聊天与办公出口',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.textTheme.bodySmall?.copyWith(
-                                color: theme.soft.withValues(alpha: 0.78),
-                                fontSize: 11.5,
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '流媒体解锁',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: context.textTheme.titleSmall
+                                              ?.copyWith(
+                                                color: theme.ink,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          _noNode
+                                              ? '暂无可用节点，请先更新订阅'
+                                              : 'Netflix · YouTube · Disney+',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: context.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: _noNode
+                                                    ? context.colorScheme.error
+                                                    : theme.muted,
+                                                fontSize: 11,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
+                          ),
+                          const SizedBox(width: 8),
+                          _BoosterToggleButton(
+                            key: const ValueKey(
+                              'home-streaming-booster-toggle',
+                            ),
+                            theme: theme,
+                            enabled: enabled,
+                            busy: _busy,
+                            activeLabel: '已解锁',
+                            inactiveLabel: '开启解锁',
+                            onTap: () => _toggle(enabled),
+                          ),
                         ],
                       ),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: theme.panelDeep.withValues(alpha: 0.72),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: theme.line),
-                        ),
-                        child: Row(
+                      const SizedBox(height: 14),
+                      MorewaterRouteBar(
+                        countryCode: (nodeCountry ?? 'AUTO').toUpperCase(),
+                        countryTone: enabled
+                            ? MorewaterCapsuleTone.active
+                            : MorewaterCapsuleTone.idle,
+                        title: nodeName == null
+                            ? '自动优选最快地区 (US / SG / JP)'
+                            : stripLeadingFlagEmoji(nodeName),
+                        trailingMeta: nodeName != null
+                            ? _compactDelayText(nodeDelay)
+                            : null,
+                        onTapMain: () => _pickStreamingNode(context),
+                        trailingAction: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Expanded(
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(6),
-                                onTap: () => _pickStreamingNode(context),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.public_rounded,
-                                      size: 13,
-                                      color: enabled ? theme.glow : theme.muted,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Flexible(
-                                      child: Text(
-                                        nodeName == null
-                                            ? '自动挑最快解锁节点'
-                                            : '${stripLeadingFlagEmoji(nodeName)} · ${_compactDelayText(nodeDelay)}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: context.textTheme.labelSmall
-                                            ?.copyWith(color: theme.soft),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      '换地区 ›',
-                                      style: context.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: theme.glow,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
                             if (nodeName != null) ...[
-                              Container(
-                                width: 1,
-                                height: 13,
-                                margin: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
-                                color: theme.line,
-                              ),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(6),
+                              MorewaterMicroPill(
+                                label: '测速',
                                 onTap: () {
                                   unawaited(
                                     ref
@@ -2024,16 +1672,14 @@ class _StreamingBoosterCardState extends ConsumerState<_StreamingBoosterCard>
                                         ),
                                   );
                                 },
-                                child: Text(
-                                  '测速',
-                                  style: context.textTheme.labelSmall?.copyWith(
-                                    color: theme.soft,
-                                  ),
-                                ),
                               ),
+                              const SizedBox(width: 6),
                             ],
+                            MorewaterMicroPill(
+                              label: '换地区 ›',
+                              onTap: () => _pickStreamingNode(context),
+                            ),
                           ],
-                        ),
                         ),
                       ),
                     ],
@@ -2048,9 +1694,115 @@ class _StreamingBoosterCardState extends ConsumerState<_StreamingBoosterCard>
   }
 }
 
+/// 新手首页顶部「AI 防封断网保护」人话恢复横幅：彻底消除拉闸生效后切回首页找不到恢复入口的恐慌。
+class _HomeAiKillSwitchCrisisBanner extends ConsumerWidget {
+  final EdgeInsetsGeometry margin;
+
+  const _HomeAiKillSwitchCrisisBanner({required this.margin});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final crisis = ref.watch(
+      aiShieldLiveSummaryProvider.select(
+        (s) => (
+          active: s.emergencyKillSwitch,
+          manual: s.isManualKillSwitch,
+          reason: s.killSwitchReason,
+          busy: s.isBusy,
+        ),
+      ),
+    );
+    if (!crisis.active) return const SizedBox.shrink();
+
+    final theme = _MclashTheme.of(context);
+    const coral = Color(0xFFEE8A82);
+    final title = crisis.manual
+        ? 'AI 手动断网测试生效中 · 已临时暂停 Claude / ChatGPT 联网'
+        : 'AI 防封断网保护已自动开启 · 账号安全未暴露';
+    final detail = crisis.manual
+        ? '你的代理线路并未失效，微信与普通网页照常上网。点击右侧按钮即可 1 秒恢复 AI 正常使用。'
+        : '${crisis.reason ?? "检测到线路异常波动"}（已自动拦截 AI 请求防止暴露真实 IP；可一键恢复或换新线路）。';
+
+    return Container(
+      key: const ValueKey('home-ai-killswitch-crisis-banner'),
+      margin: margin,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: coral.withValues(alpha: theme.isDark ? 0.13 : 0.09),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: coral.withValues(alpha: 0.42)),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: theme.ink,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  detail,
+                  style: TextStyle(
+                    color: theme.soft,
+                    fontSize: 11.5,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              MorewaterStateCapsule(
+                key: const ValueKey('home-ai-killswitch-recover-btn'),
+                label: '1 秒恢复 AI 联网',
+                tone: MorewaterCapsuleTone.warn,
+                busy: crisis.busy,
+                showIndicator: false,
+                onTap: crisis.busy
+                    ? null
+                    : () => ref
+                          .read(aiShieldControllerProvider)
+                          .disengageEmergencyKillSwitch(context: context),
+              ),
+              if (!crisis.manual) ...[
+                const SizedBox(width: 8),
+                MorewaterMicroPill(
+                  label: '换新代理 ›',
+                  accentColor: theme.sand,
+                  onTap: () => showAiNodePickerSheet(
+                    context,
+                    ref,
+                    initialTab: AiProxyReplaceTab.customProxy,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _BoosterToggleButton extends StatelessWidget {
   final _MclashTheme theme;
   final bool enabled;
+  final bool warning;
   final bool busy;
   final String activeLabel;
   final String inactiveLabel;
@@ -2060,6 +1812,7 @@ class _BoosterToggleButton extends StatelessWidget {
     super.key,
     required this.theme,
     required this.enabled,
+    this.warning = false,
     required this.busy,
     required this.activeLabel,
     required this.inactiveLabel,
@@ -2068,54 +1821,13 @@ class _BoosterToggleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: busy ? null : onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-          decoration: ShapeDecoration(
-            color: enabled ? theme.glow.opacity15 : theme.panelDeep,
-            shape: StadiumBorder(
-              side: BorderSide(
-                color: enabled ? theme.glow.opacity80 : theme.line,
-              ),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (busy)
-                SizedBox.square(
-                  dimension: 11,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.8,
-                    color: theme.glow,
-                  ),
-                )
-              else
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: enabled ? theme.glow : theme.muted,
-                  ),
-                ),
-              const SizedBox(width: 5),
-              Text(
-                busy ? '处理中' : (enabled ? activeLabel : inactiveLabel),
-                style: context.textTheme.labelSmall?.copyWith(
-                  color: enabled ? theme.glow : theme.soft,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return MorewaterStateCapsule(
+      label: busy ? '处理中' : (enabled ? activeLabel : inactiveLabel),
+      tone: warning
+          ? MorewaterCapsuleTone.warn
+          : (enabled ? MorewaterCapsuleTone.active : MorewaterCapsuleTone.idle),
+      busy: busy,
+      onTap: busy ? null : onTap,
     );
   }
 }

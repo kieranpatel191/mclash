@@ -99,7 +99,7 @@ class System {
     return [
       '-R',
       '+a',
-      'user:$userName allow list,search,add_file,add_subdirectory,delete,delete_child,file_inherit,directory_inherit',
+      'user:$userName allow list,search,add_file,add_subdirectory,delete,delete_child,writeattr,file_inherit,directory_inherit',
       homeDirPath,
     ];
   }
@@ -108,7 +108,9 @@ class System {
   /// 通过 APFS 继承 ACL 保证当前普通用户在切回日常代理或更新订阅时仍拥有完整读写删除权限。
   Future<void> grantHomeDirAccess(String homeDirPath) async {
     if (!isMacOS || homeDirPath.trim().isEmpty) return;
-    final userName = Platform.environment['USER']?.trim();
+    final userName =
+        (Platform.environment['USER'] ?? Platform.environment['LOGNAME'])
+            ?.trim();
     if (userName == null || userName.isEmpty || userName == 'root') return;
     try {
       final dir = Directory(homeDirPath);
@@ -199,8 +201,12 @@ class System {
         return await proc.exitCode == 0;
       }
 
+      if (appPath.corePath.contains('/.mount_')) {
+        globalState.showNotifier('AppImage 只读挂载包不支持原地提权，请使用 deb/rpm/tar 安装包');
+        return AuthorizeCode.error;
+      }
       final chownOk = await runSudoStdin(['chown', 'root:root', appPath.corePath]);
-      final chmodOk = chownOk && await runSudoStdin(['chmod', '+sx', appPath.corePath]);
+      final chmodOk = chownOk && await runSudoStdin(['chmod', '4755', appPath.corePath]);
       if (!chmodOk) {
         return AuthorizeCode.error;
       }

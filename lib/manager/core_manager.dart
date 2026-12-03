@@ -1,5 +1,6 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/custom/core_startup_guard.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -36,6 +37,12 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     ref.listenManual(currentProfileIdProvider, (prev, next) {
       if (prev != next) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (ref
+              .read(aiShieldRuntimeProvider.notifier)
+              .consumeSetupHandledForProfile(next)) {
+            return;
+          }
           ref.read(setupActionProvider.notifier).fullSetup();
         });
       }

@@ -95,7 +95,12 @@ func startServer(arg string) {
 	}
 	defer func() {
 		if isInit.Load() {
+			watchdog := time.AfterFunc(5*time.Second, func() {
+				logError("[CORE-WATCHDOG] shutdown timed out waiting on runLock, forcing exit")
+				os.Exit(0)
+			})
 			handleShutdown()
+			watchdog.Stop()
 		}
 	}()
 

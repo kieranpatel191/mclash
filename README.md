@@ -1,10 +1,11 @@
 <div align="center">
   <img src="website/assets/mclash-icon.png" alt="Mclash Logo" width="88" height="88" />
   <h1>Mclash</h1>
-  <p><strong>深渊静谧 · 极简双平台智能连接与 AI 护航工作台</strong></p>
+  <p><strong>深渊静谧 · 跨平台极简智能代理与 AI 纯净专线护航工作台</strong></p>
   <p>
     <a href="https://mclash.morewater.top/">官方网站 (mclash.morewater.top)</a> ·
-    <a href="https://github.com/kieranpatel191/mclash/releases/tag/v0.9.7-2026120102">最新发行版 v0.9.7</a> ·
+    <a href="https://github.com/kieranpatel191/mclash/releases/latest">最新发行版 v0.9.15</a> ·
+    <a href="docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md">AI Agent 接入与配置全指南</a> ·
     <a href="docs/zh-CN/README.md">L0–L3 工程文档中心</a> ·
     <a href="docs/zh-CN/ARCHITECTURE.zh-CN.md">系统架构速查</a> ·
     <a href="AGENTS.md">开发者与 Agent 规范</a>
@@ -15,61 +16,119 @@
 
 ## 项目概览
 
-**Mclash** 是面向 macOS（Apple Silicon / Intel）与 Windows 10/11（x64）打造的专业级桌面网络代理与 **AI 纯净专线护航客户端**。项目基于定制加固版 **`mihomo v1.19.34-mclash.1`** 内核（`sing-tun v0.4.29`）与 Flutter / Rust FFI 跨平台架构构建，围绕「开箱即用的极简驾驶舱、零泄漏的 AI 专口隔离、跨机可验证的系统级 TUN 接管、以及零冲突多端共存」四大核心目标深度演进。
+**Mclash** 是面向 macOS（Apple Silicon / Intel）、Windows 10/11（x64）、Linux 与 Android 打造的下一代智能网络代理与 **AI Agent 纯净专线护航客户端**。项目基于定制加固版 **`mihomo v1.19.34-mclash.1`** 内核（`sing-tun v0.4.29`）与 Flutter / Rust FFI 构建，将复杂的网络工程防线收敛为非技术用户一眼看懂的极简操作台，同时为 Claude Code、Codex CLI、Cursor、Antigravity 及自研 AI Agent 提供开箱即用的数据面隔离专口与控制面 JSON CLI。
 
-- **当前正式版本**：`v0.9.7+2026120102`（线上发行号 `0.9.7-2026120102`）
-- **内核基线**：`mihomo v1.19.34-mclash.1`（树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`）
-- **自动化验证基线**：Flutter 根工程 + 插件测试 **`538 / 538` 全绿** · Go 内核双架构 & Windows 11 NTFS 真核单测全绿 · Rust 守护服务与 IPC 单测全绿
+- **当前正式版本**：`v0.9.15+2026120301`（线上发行标签 `v0.9.15-2026120301`）
+- **代理内核基线**：`mihomo v1.19.34-mclash.1`（锁定树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`）
+- **自动化验证基线**：Flutter 单元/组件/真实内核 IPC 测试 **`553 / 553` 全绿** · `plugins/proxy` 测试全绿 · Go 内核双架构与 Windows 交叉编译全绿 · Rust 守护服务与 IPC 单测全绿
 
 <p align="center">
   <img src="website/assets/media/showcase-cockpit.jpg" alt="Mclash 极简连接驾驶舱" width="92%" />
 </p>
 
 <p align="center">
-  <img src="website/assets/media/showcase-ai-shield.jpg" alt="Mclash AI 护航六维工作台" width="45.5%" />
-  <img src="website/assets/media/showcase-blueprint.jpg" alt="Mclash 三层安全防线与架构拆解" width="45.5%" />
+  <img src="website/assets/media/showcase-ai-shield.jpg" alt="Mclash AI 护航工作台" width="45.5%" />
+  <img src="website/assets/media/showcase-blueprint.jpg" alt="Mclash 安全防线与架构拆解" width="45.5%" />
 </p>
 
 ---
 
-## 核心架构与产品特性
+## 核心功能矩阵
 
-### 1. 三态同构连接驾驶舱（零真实 IP 暴露）
-- **日常代理**：免管理员授权一键接管浏览器与常规办公应用，开箱即连。
-- **深度代理（TUN 虚拟网卡）**：全机接管终端 CLI、桌面 IDE 与原生套接字流量。从「日常代理」切向「深度代理」采用**原子无断流切换**：保持系统代理有效直至特权内核与 `utun` / `Wintun` 网卡真正就绪（`realTunEnable == true`）后再平滑移交；若用户取消授权或环境异常，**0 秒无损回退日常代理**，绝不断网。
-- **自定义专业模式**：一键无缝进入完整策略组、规则覆写、连接追踪与内核调优视图。
-- **隐私红线**：新手首屏与 AI 护航界面全程**零明文真实公网 IP 展示与留存**。
+### 1. 极简三态连接驾驶舱（零真实 IP 暴露）
+- **日常代理**：免管理员授权一键接管浏览器与常规桌面应用，内置 6 小时滑窗智能评分器与同国家平滑故障推荐（严守同国边界，绝不静默跨国跳线）。
+- **深度代理（TUN 虚拟网卡）**：全机接管终端 CLI、Electron 语言服务器与原生套接字流量。`日常 ↔ 深度` 双向切换均采用**「先建新路、确权后再拆旧桥」的零空窗无断流协议**；若取消管理员授权或环境异常，**0 秒无损回退日常代理**。
+- **自定义专业模式**：一键无损进入完整策略组、脚本覆写、规则分流与实时连接追踪专业视图。
+- **隐私克制红线**：新手首屏与 AI 护航界面全程**零明文真实公网 IP（含压缩 IPv6）展示与留存**。
 
-### 2. AI 护航独立安全专口（`:27890` Fail-Closed 熔断体系）
-专为 ChatGPT、Claude、Cursor、Antigravity 等高频 AI 工具设计的独立防封与纯净出口体系：
-- **独立禁 UDP 监听专口（`127.0.0.1:27890`）**：强制阻断 UDP/QUIC `443` 旁路穿透，锁定单一纯净海外叶子节点（严格剔除嵌套 `proxy-groups` 子组防绕过）。
-- **零直连回落熔断（Fail-Closed）**：当锁定节点缺失、离线或未达纯净度门槛时，策略组末端与空回退硬编码为 `REJECT`，绝不向 `DIRECT` 或日常节点漏出任何一包请求；即使切至「全局/直连」模式，也会在切换前预编译硬锁 `proxy: Mclash-AI-Ingress`。
-- **加密 DoH 域名隔离与四层遥测静默**：AI 核心域名强制走 `#Mclash-AI-Ingress&h3=false` 加密 DoH 解析并自动移出 `fake-ip-filter`；按进程精准拦截客户端遥测上报。
-- **12 项全链路纯净度体检与零打扰并存**：并发核验 6 大 AI 域出口一致性与住宅/机房/风险属性；当本机 `:7890` 已被 Clash Verge 等软件占用时，可一键启用瞬态端口避让并存模式，独立守护 `:27890`。
+### 2. AI 护航四大正交核心板块（总汇实时动态状态机）
+围绕 ChatGPT、Claude、Cursor、Codex CLI、Antigravity 等高频生产力场景，采用渐进式披露设计将防封与隐私能力划分为四大正交板块：
 
-### 3. 双平台系统级特权隔离与密码学验真
-- **macOS（Apple Silicon `arm64` & Intel `x86_64`）**：
-  - 绝不修改已签名的 `/Applications/Mclash.app` 包体，首次开启深度代理时安装版本匹配的独立特权内核 `/Library/PrivilegedHelperTools/com.follow.mclash.core`。
-  - 基于 XNU 内核 `LOCAL_PEERTOKEN`（32 字节 `audit_token_t`）+ `PROC_PIDUNIQIDENTIFIERINFO`（`p_idversion` 前后双检防 `execve` PID 复用竞态）+ `PROC_FLAG_TRACED` 调试拦截 + `--deep --strict` 整包签名校验 + `os.OpenRoot` 目录沙箱 + APFS 继承 ACL；DNS 采用 `sing-tun` 原生 `SCDynamicStore`（进程退出由 `configd` 自动回收，绝不污染 `networksetup`）。
-- **Windows 10/11（64 位 `x64`）**：
-  - 独立命名空间与沙盒目录（`Mclash.exe`、`%APPDATA%\com.follow\mclash`、独立 Inno Setup `AppId`、专属命名管道 `\\.\pipe\MclashCore_<CSPRNG>`），不抢占已安装的 `clash://` 协议，卸载/升级自动清理 WinInet `DefaultConnectionSettings`，与 Clash Verge / 原版 FlClash **100% 零冲突同机共存**。
-  - 独立特权服务 `MclashHelperService`（`127.0.0.1:47895`）：内置编译期 Core SHA-256 哈希锁、启动期 `BCryptGenRandom` 256 位 SDDL 受控密钥（`X-Mclash-Helper-Auth`）、`GetNamedPipeServerProcessId` 同目录进程验真、NTFS Junction 逐级拦截与 `KillOnCloseJob` 防孤儿进程。
+| 核心板块 | 解决的核心问题与技术实现 |
+| :--- | :--- |
+| **① AI 专线护航** | 挂载本地 `127.0.0.1:27890` 独立禁 UDP 混合专口，强制阻断 `UDP 443 (QUIC)` 穿透并将浏览器登录鉴权域与 API 锁定在同一纯净海外叶子节点；原生支持**「日常高速梯子 (`Mclash-AI-Relay`) → 海外独享静态家宽」两跳 `dialer-proxy` 链式代理**，并自动为日常 `include-all` 组追加 `exclude-filter` 严防日常视频/下载偷跑昂贵家宽流量。 |
+| **② AI 环境与 IP 检测** | 并发核验 6 大核心 AI 域出口一致性、匿名识别原生住宅 ISP / 机房托管属性（自动拦截 `HK / CN / RU` 等受限地区），并结合网卡双栈 IPv6、系统时区与 Shell 代理冲突输出 **100 分制环境风控体检报告**。 |
+| **③ 自动断网保护**<br>（支持双向独立开关） | **开启时（Fail-Closed）**：一旦锁定节点离线、出口漂移受限区或检出直连旁路，瞬时将 AI 出口切为 `REJECT`、按 `OrderedMap` 最高优先级将全部 AI 域名与规则集 DNS 锁死为内存级 `rcode://refused`，并调用 `closeConnections()` 斩断存量活跃连接；首页与护航页顶部同步弹出 **「1 秒恢复 AI 联网」** 人话横幅。<br>**关闭时**：节点离线自动平滑降级至主代理组保连通。 |
+| **④ AI 隐私遥测静默** | 覆盖 Claude、Cursor、Antigravity、Codex、Windsurf 等 7 款主流软件的四层后台诊断/遥测上报治理（账号面板指引 + 本地配置改写 + 启动变量注入 + 专口进程级域名精确拦截）；任何本地配置修改前自动生成 **SHA-256 备份**，支持一键逐字节无损还原。 |
 
-### 4. 服务运行状态与对抗级脱敏日志导出
-内置「服务运行状态与问题日志」面板（首屏右上角胶囊 / 工具页直达），实时采集内核、特权守护服务、虚拟网卡与动态 DNS 快照；一键导出 `.log` 时自动脱敏订阅域名、本地 subconverter 参数、全协议节点 URI、密钥 Token、RFC 5952 压缩 IPv6 与多盘符系统用户名。
+### 3. 复杂电脑网络环境零冲突共存与双栈防旁路
+- **与 Clash Verge 等外部工具零打扰共存**：启动前主机端口雷达自动扫描端口占用；若默认 `:7890` 已被外部代理占用，自动瞬态避让至空闲端口（如 `:7892`）并同步透传主机沙盒引擎，独立守护 `:27890` 绝不抢占冲突。
+- **双栈宽带 / 5G 热点防泄漏**：TUN 护航态自动挂载 `inet6-address` 捕获全机双栈 IPv6 路由进虚拟网卡、保持 `dns.ipv6: false` 禁发 `AAAA` 并在首条规则拦截非受控公网 IPv6 与 WebRTC STUN（`UDP 3478/5349/19302`），同时钳制 `mtu: 1500` 根治双跳后量子 TLS 握手分片卡顿。
+- **双平台系统级特权安全**：
+  - **macOS**：独立特权内核 `/Library/PrivilegedHelperTools/com.follow.mclash.core`，基于 XNU `LOCAL_PEERTOKEN` (`audit_token_t`) + `p_idversion` 双检 + Team ID `42M7GZT4B7` 整包验签；DNS 采用原生 `SCDynamicStore` 动态注册，退出瞬间由系统 `configd` 自动零残留回收。
+  - **Windows 10/11**：独立沙盒目录 `%APPDATA%\com.follow\mclash` 与特权服务 `MclashHelperService`（256 位 SDDL 密钥 + Core SHA-256 哈希锁 + 同目录进程验真 + 卸载自动清理 WinInet 代理残留）。
 
 ---
 
-## 官方发行包与校验值（`v0.9.7-2026120102`）
+## AI Agent 如何接入、使用与自动化配置？
 
-最新公证与签名发行包同步托管于 **[mclash.morewater.top](https://mclash.morewater.top/)** 与本仓库 **[GitHub Releases](https://github.com/kieranpatel191/mclash/releases/tag/v0.9.7-2026120102)**：
+> 完整图文拓扑、多语言 SDK 代码、独享家宽两跳配置与排障细节请参阅：**[《Mclash × AI Agent 接入、使用与自动化配置全指南》](docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md)**。
 
-| 平台规格 | 安装包文件名 | 体积 | SHA-256 校验值 |
-| :--- | :--- | :--- | :--- |
-| **macOS 13+ · Apple Silicon (M1–M4)** | `Mclash-0.9.7-2026120102-macos-arm64.dmg` | `63.2 MB` | `050e694258e07cdaa8021ccaacf1828a1a16b66905d66d37a8df994de9742868` |
-| **macOS 13+ · Intel (x86_64)** | `Mclash-0.9.7-2026120102-macos-x64.dmg` | `67.0 MB` | `7c1615512c9b947cbce8c16aeda8bcc5fb3b000753070c0abdd38f577c43b435` |
-| **Windows 10/11 · 64 位安装版 (x64)** | `Mclash-0.9.7-2026120102-windows-x64-setup.exe` | `40.3 MB` | `8f78f4e3b1763d71a2ddaf79ab5289ca1881e6f6972d30b2536cea99a0e9dc07` |
-| **Windows 10/11 · 免安装便携版 (x64 ZIP)** | `Mclash-0.9.7-2026120102-windows-x64-portable.zip` | `63.9 MB` | `9e12e5e96ff19c9830b9c50b54b7dc9fec89f4d59777a60449484d1b83df6276` |
+### 1. 把你的 AI 工具接入 `:27890` 护航专线（数据面接入）
+
+开启 Mclash「AI 护航」后，本地 `127.0.0.1:27890` 即提供 HTTP 与 SOCKS5 混合纯净通道：
+
+- **终端 CLI Agent（Claude Code / Codex CLI / Aider / Gemini CLI）**：
+  - **macOS 内核沙盒模式（推荐）**：在「AI 护航 → AI 应用与启动」点击 **「同步命令行防线」**，自动为 `claude` / `codex` / `agy` 套上 XNU Seatbelt 防直连沙盒围栏。
+  - **跨平台环境变量模式**（务必保留 `NO_PROXY` 以免影响 `localhost` 开发服务与本地 MCP）：
+    ```bash
+    export HTTPS_PROXY="http://127.0.0.1:27890"
+    export HTTP_PROXY="http://127.0.0.1:27890"
+    export ALL_PROXY="socks5://127.0.0.1:27890"
+    export NO_PROXY="localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    ```
+- **桌面 AI IDE（Claude Desktop / Cursor / Antigravity / Windsurf）**：
+  - 直接开启首页 **「深度代理 (TUN)」+「AI 护航」** 全自动无感接管；或在「AI 应用与启动」点击 **「安全启动」** 自动注入 `--proxy-server=http://127.0.0.1:27890 --disable-quic`。
+- **Python / Node.js 自研 Agent SDK 显式绑定**：
+  ```python
+  import httpx
+  from anthropic import Anthropic
+
+  ai_http = httpx.Client(proxy="http://127.0.0.1:27890", timeout=60.0, trust_env=False)
+  client = Anthropic(http_client=ai_http)
+  ```
+
+### 2. 配置独享静态住宅 IP 与两跳中转
+
+在首页点击 **「换家宽 ›」**（或护航页点击 **「粘贴家宽 / 更换节点」**），直接粘贴从服务商获取的连接串即可一键测速激活：
+- 支持 `socks5://user:pass@ip:port#备注`、`http://...`、`ip:port:user:pass`、`user:pass@ip:port`、`ip:port user pass` 以及 `vless://` / `vmess://` / `hy2://` / `trojan://` / `ss://` / `anytls://`；
+- 勾选 **「经日常代理前置中转（推荐）」** 后，Mclash 自动编译 `本机 -> 日常机场高速节点 -> 海外独享静态家宽 -> AI 平台` 两跳链路，解决国内直连海外家宽延迟高或不通的问题。
+
+### 3. 让 AI Agent 编程式读取与配置 Mclash（控制面 CLI）
+
+Mclash 内置面向 Agent 的结构化配置与运维工具，严格遵循 **「默认 Dry-Run 预览、运行态进程锁保护、写前自动 `.bak` 备份」**：
+
+```bash
+# 1. 自发现完整可配置字段与 JSON Schema
+dart run tools/mclash_agent_config.dart schema
+
+# 2. 只读导出当前 AI 护航配置（自动定位 macOS .plist 或 Windows/Linux shared_preferences.json）
+dart run tools/mclash_agent_config.dart export --path beginnerHomeProps.aiShield
+
+# 3. 修改配置：先不加 --write 预览结果；确认无误后先退出 Mclash，再追加 --write 持久化保存
+osascript -e 'tell application "Mclash" to quit'
+dart run tools/mclash_agent_config.dart patch \
+  --json '{"beginnerHomeProps":{"aiShield":{"dedicatedPort":27890,"strictFailClosed":true}}}' \
+  --write
+open -a /Applications/Mclash.app
+
+# 4. 本机 / 远端主机一键 JSON 健康与状态巡检
+SKY_HOST=localhost tools/mclash-ctl status --json
+SKY_HOST=localhost tools/mclash-ctl diagnose --json
+```
+
+---
+
+## 官方发行包下载
+
+最新签名与公证安装包发布于 **[GitHub Releases](https://github.com/kieranpatel191/mclash/releases/latest)** 与官方网站 **[mclash.morewater.top](https://mclash.morewater.top/)**：
+
+- **macOS 13+ · Apple Silicon (`M1–M4`)**：`Mclash-0.9.15-2026120301-macos-arm64.dmg`
+- **macOS 13+ · Intel (`x86_64`)**：`Mclash-0.9.15-2026120301-macos-x64.dmg`
+- **Windows 10/11 · 64 位安装版 (`x64`)**：`Mclash-0.9.15-2026120301-windows-x64-setup.exe`
+- **Windows 10/11 · 免安装便携版 (`x64 ZIP`)**：`Mclash-0.9.15-2026120301-windows-x64-portable.zip`
+
+> 每个 Release 均附带完整的 `SHA256SUMS.txt` 与机器可读构建清单 `release.json`。
 
 ---
 
@@ -78,58 +137,59 @@
 ```text
 ├── lib/
 │   ├── custom/
-│   │   ├── beginner_home.dart            # Mclash 极简连接台、选线器与模式切换控制
-│   │   ├── beginner_home_cockpit.dart    # Morewater 深渊静谧驾驶舱视觉组件
-│   │   ├── service_diagnostics.dart      # 服务运行状态巡检与一键脱敏 .log 导出
-│   │   ├── smart_proxy/                  # 同国家智能评分、测速规划与跨订阅容灾
-│   │   └── ai_shield/                    # AI 护航 6 页签工作台、:27890 编译器与体检引擎
-│   ├── core/                             # 跨平台内核生命周期与双向握手控制器
-│   └── providers/                        # Riverpod 状态机、TUN 原子切换与回滚编排
-├── core/                                 # Go 桌面核心桥接、XNU/Win32 对端鉴权与沙箱边界
-│   └── ENGINE.md                         # mihomo v1.19.34-mclash.1 三补丁重建规范
+│   │   ├── beginner_home.dart            # Mclash 极简连接台、选线器与双向零空窗模式切换
+│   │   ├── beginner_home_cockpit.dart    # Morewater 深渊静谧驾驶舱与跨页断网恢复横幅
+│   │   ├── host_proxy_radar.dart         # 外部代理端口占用雷达与环境冲突一键自愈
+│   │   ├── service_diagnostics.dart      # 五跳链路自检与对抗级隐私脱敏 .log 导出
+│   │   ├── smart_proxy/                  # 6h 滑窗同国家智能评分、测速规划与跨订阅容灾
+│   │   └── ai_shield/                    # AI 护航四大核心板块、:27890 编译器、家宽两跳与体检引擎
+│   ├── core/                             # 跨平台内核生命周期与双向 IPC 握手门面
+│   └── providers/                        # Riverpod 状态图谱、串行写核网关与原子回滚编排
+├── core/                                 # Go 桌面核心桥接、XNU/Win32/Linux 对端鉴权与沙箱边界
+│   └── ENGINE.md                         # mihomo v1.19.34-mclash.1 三补丁可重放规范
 ├── services/helper/                      # Windows MclashHelperService (Rust 特权守护服务)
 ├── plugins/                              # 本地插件集 (proxy / rust_api / window_ext / tray_manager)
-├── tools/                                # macOS 双架构公证脚本、Windows 验真归档与配置 CLI
-├── website/                              # mclash.morewater.top 官网模板与 AppOps 发布脚本
-└── docs/zh-CN/                           # L0–L3 四层渐进式架构、PRD、HLD 与回滚台账
+├── tools/                                # Agent 配置 CLI (mclash_agent_config.dart / mclash-ctl) 与双端打包脚本
+├── website/                              # mclash.morewater.top 官网模板与发布清单
+└── docs/zh-CN/                           # L0–L3 四层渐进式架构、PRD、HLD、Agent 指南与回滚台账
 ```
 
 ---
 
 ## 本地构建与验证速查
 
-> **工具链基线**：Flutter `3.44.2` · Dart `3.12.2` · Go `1.25+` · Rust `1.85+`。首次拉取代码后请按 [core/ENGINE.md](core/ENGINE.md) 还原 `core/Clash.Meta` 子模块与三枚 Mclash 内核补丁（预期树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`）。
+> **工具链基线**：Flutter `3.44.2` · Dart `3.12.2` · Go `1.25+` · Rust `1.85+`。首次克隆仓库后请按 [core/ENGINE.md](core/ENGINE.md) 还原 `core/Clash.Meta` 子模块与三枚 Mclash 内核补丁（锁定树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`）。
 
 ```bash
-# 1. 获取依赖并执行静态分析与全量自动化测试（538 项）
+# 1. 拉取依赖并运行静态检查与全量自动化测试（553+ 用例）
 flutter pub get
-flutter analyze --no-fatal-infos
+flutter analyze --no-pub lib/custom lib/common/task.dart lib/models/config.dart lib/providers/action.dart
 flutter test
 flutter test plugins/proxy/test/proxy_test.dart
 
-# 2. Go 内核安全与并发单测（macOS Desktop 模式需关闭 CGO）
-(cd core && CGO_ENABLED=0 go test -v .)
+# 2. Go 内核安全与并发单测
+(cd core && CGO_ENABLED=0 go test -tags with_gvisor ./...)
 
 # 3. Rust IPC 与 Windows 特权守护服务单测
 (cd plugins/rust_api/rust && cargo test)
 (cd services/helper && TOKEN=dev cargo test)
 
-# 4. macOS 双架构签名、Apple 公证与 DMG 封装
+# 4. macOS 双架构 Developer ID 签名、Apple Notary 公证与 DMG 封装
 bash tools/mclash_macos_release.sh --arch dual
 
-# 5. Windows x64 云端封装（GitHub Actions -> dist/windows-x64）与验真归档
-mdev build windows-x64
-python3 tools/mclash_windows_release.py stage
+# 5. Windows x64 云端封装（GitHub Actions -> windows-x64 制品）
+gh workflow run windows-x64.yml
 ```
 
 ---
 
 ## 工程文档导航（L0 → L3）
 
+- **[AI Agent 接入、使用与自动化配置全指南](docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md)** — 数据面 `:27890` / 沙盒 / SDK 接入、静态家宽两跳配置与控制面 CLI
 - **[L0 文档中心总览](docs/zh-CN/README.md)** — 30 秒按角色定位全部规范文档
-- **[当前状态与交接卡](docs/zh-CN/LATEST-STATUS-HANDOFF.zh-CN.md)** — `v0.9.7+2026120102` 权威哈希、制品与验收矩阵
-- **[阶段台账与无损回滚手册](docs/zh-CN/ROLLBACK-AND-RELEASES.zh-CN.md)** — 历次发布锚点与源码/应用/Helper 四层回滚指令
-- **[产品需求规范 (PRD)](docs/zh-CN/PRD.zh-CN.md)** & **[系统高层设计 (HLD)](docs/zh-CN/HLD.zh-CN.md)** — 核心业务规则与并发安全设计
+- **[当前状态与交接卡](docs/zh-CN/LATEST-STATUS-HANDOFF.zh-CN.md)** — `v0.9.15+2026120301` 权威哈希、制品与验收矩阵
+- **[阶段台账与无损回滚手册](docs/zh-CN/ROLLBACK-AND-RELEASES.zh-CN.md)** — 历次发布锚点与源码/应用/Helper 回滚指令
+- **[产品需求规范 (PRD)](docs/zh-CN/PRD.zh-CN.md)** & **[系统高层设计 (HLD)](docs/zh-CN/HLD.zh-CN.md)** — 核心业务契约与并发安全设计
 
 ---
 

@@ -6,6 +6,15 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+String _normalizeRecommendationUrl(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return trimmed;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  return 'https://$trimmed';
+}
+
 class RecommendationsView extends ConsumerWidget {
   const RecommendationsView({super.key});
 
@@ -45,7 +54,7 @@ class RecommendationsView extends ConsumerWidget {
                   IconButton(
                     tooltip: '打开',
                     onPressed: () {
-                      globalState.openUrl(item.url);
+                      globalState.openUrl(_normalizeRecommendationUrl(item.url));
                     },
                     icon: const Icon(Icons.open_in_new),
                   ),
@@ -131,7 +140,7 @@ class _RecommendationEditorState extends ConsumerState<_RecommendationEditor> {
     if (_formKey.currentState?.validate() != true) return;
     final item = RecommendationItem(
       name: _nameController.text.trim(),
-      url: _urlController.text.trim(),
+      url: _normalizeRecommendationUrl(_urlController.text),
       remark: _remarkController.text.trim(),
     );
     ref.read(beginnerHomeProvider.notifier).update((state) {

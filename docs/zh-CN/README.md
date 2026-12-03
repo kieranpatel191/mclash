@@ -1,6 +1,6 @@
 # Mclash 项目文档中心（渐进式披露导航）
 
-**当前权威基线**：客户端 **`0.9.7+2026120102`**（`com.follow.mclash`，线上发行号 `0.9.7-2026120102`） · 内核 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`，树哈希 `d79d0da4`） · 数据库 **`schemaVersion = 3`（SQLite WAL）** · 全量测试 **`538 / 538` 通过** · 官网 **https://mclash.morewater.top/**（macOS `arm64`/`x64` + Windows `x64` 安装版/便携版四包同发）
+**当前权威基线**：客户端 **`0.9.15+2026120301`**（`com.follow.mclash`，线上发行号 `0.9.15-2026120301`） · 内核 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`，树哈希 `d79d0da4`） · 数据库 **`schemaVersion = 3`（SQLite WAL）** · 全量测试 **`553 / 553` 通过** · 官网 **https://mclash.morewater.top/**（macOS `arm64`/`x64` + Windows `x64` 安装版/便携版四包同发）
 
 本目录采用 **L0 → L3 四层渐进式披露（Progressive Disclosure）** 组织：无论是人类工程师还是 AI Coding Agent，请先在 **30 秒内按任务定位对应层级文档**，避免在历史迭代记录中迷失或读到过期假设。
 
@@ -17,7 +17,7 @@ flowchart TD
 
 | 你的目标 | 直接阅读 | 核心内容 |
 | :--- | :--- | :--- |
-| **AI Agent / 开发者首次进仓** | [AGENTS.md](../../AGENTS.md) | 构建测试命令、二开红线、核心产品契约与目录边界 |
+| **AI Agent / 开发者首次进仓** | [AGENTS.md](../../AGENTS.md) · [AGENT-INTEGRATION-GUIDE.zh-CN.md](AGENT-INTEGRATION-GUIDE.zh-CN.md) | 构建测试命令、二开红线、AI Agent 接入 `:27890` 数据面与控制面 CLI 全指南 |
 | **核对当前最新状态与交付物** | [LATEST-STATUS-HANDOFF.zh-CN.md](LATEST-STATUS-HANDOFF.zh-CN.md) | 当前版本、Git/内核哈希、签名产物摘要、本机验证范围 |
 | **需要回滚代码 / 应用 / 订阅** | [ROLLBACK-AND-RELEASES.zh-CN.md](ROLLBACK-AND-RELEASES.zh-CN.md) | 全部阶段性 Git Tag、DMG 制品台账与一键无损回滚指令 |
 | **在新机器拉起编译与发布** | [PROJECT-HANDOFF.zh-CN.md](PROJECT-HANDOFF.zh-CN.md) | 工具链配置、子模块还原、真实内核回归与 AppOps 发版步骤 |
@@ -44,7 +44,7 @@ flowchart TD
 | **内核补丁与特权边界** | [core/ENGINE.md](../../core/ENGINE.md) | 升级或重建 `core/Clash.Meta` 子模块、核对 3 个可重放补丁或排查 macOS Helper 鉴权 |
 | **上游无损吸收规范** | [UPSTREAM-UPGRADE-STRATEGY.zh-CN.md](UPSTREAM-UPGRADE-STRATEGY.zh-CN.md) | 从上游 `chen08209/FlClash` 或 `MetaCubeX/mihomo` 同步新特性/安全修复、规避 `prism_ui` 与 `schema 26` 硬断层 |
 | **视觉与交互设计系统** | [morewater-ui-design-system.zh-CN.md](morewater-ui-design-system.zh-CN.md) | 修改新手首页 UI、深海三层色板、Hero 水线动效、水位线场景卡片与性能约束 |
-| **Agent 本地配置 CLI** | [mclash-agent-control-guide.md](mclash-agent-control-guide.md) · [tools/README.zh-CN.md](../../tools/README.zh-CN.md) | 通过 `tools/mclash_agent_config.dart` 安全读写 `.plist` / JSON 配置（默认 dry-run + 运行态锁） |
+| **Agent 接入与本地配置 CLI** | [AGENT-INTEGRATION-GUIDE.zh-CN.md](AGENT-INTEGRATION-GUIDE.zh-CN.md) · [mclash-agent-control-guide.md](mclash-agent-control-guide.md) · [tools/README.zh-CN.md](../../tools/README.zh-CN.md) | 把 Claude Code / Codex / Cursor / SDK 接入 `:27890` 专口、配置独享静态家宽两跳中转，或通过 `mclash_agent_config.dart` / `mclash-ctl` 安全编排配置 |
 | **官网模板与发布系统** | [website/README.md](../../website/README.md) · [website/DESIGN.md](../../website/DESIGN.md) | 维护 `mclash.morewater.top` 静态下载页、校验清单与 AppOps 发布流水线 |
 | **实战踩坑与避雷库** | [dev-notes-lessons.zh-CN.md](dev-notes-lessons.zh-CN.md) | 排查 Bundle 隔离、无限高布局崩溃、Rust 双工具链冲突、原生 TUN DNS 与单机隔离测试红线 |
 

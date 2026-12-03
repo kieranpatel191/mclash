@@ -360,8 +360,11 @@ class _AiLatencyOscilloscopeState extends State<AiLatencyOscilloscope> {
   Widget build(BuildContext context) {
     final theme = MorewaterTheme.of(context);
     final primaryColor = widget.circuitTripped
-        ? const Color(0xFFFF7A7A)
-        : (widget.light == AiTrafficLight.yellow ? theme.sand : theme.aqua);
+        ? const Color(0xFFEE8A82)
+        : theme.glow.withValues(alpha: 0.84);
+    final everydayCurveColor = theme.isDark
+        ? Colors.white.withValues(alpha: 0.24)
+        : Colors.black.withValues(alpha: 0.22);
     final samples = widget.history.samples;
     final hovered = (_hoverIndex != null &&
             _hoverIndex! >= 0 &&
@@ -370,70 +373,52 @@ class _AiLatencyOscilloscopeState extends State<AiLatencyOscilloscope> {
         : null;
 
     return MorewaterPanel(
-      deep: true,
-      padding: const EdgeInsets.all(15),
+      padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '双通道响应与稳定性示波仪',
-                      style: TextStyle(
-                        color: theme.ink,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '实时采样 AI 专口与日常通道延迟波形（鼠标悬停曲线可查看单点读数）',
-                      style: TextStyle(color: theme.muted, fontSize: 11),
-                    ),
-                  ],
+                child: Text(
+                  '双通道响应与稳定性示波仪',
+                  style: TextStyle(
+                    color: theme.ink,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: primaryColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '稳定率 ${widget.history.stabilityPercent}%',
-                  style: TextStyle(
-                    color: primaryColor,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [ui.FontFeature.tabularFigures()],
-                  ),
+              Text(
+                '稳定率 ${widget.history.stabilityPercent}%',
+                style: TextStyle(
+                  color: theme.muted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [ui.FontFeature.tabularFigures()],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Row(
             children: [
               _channelReadout(
                 theme: theme,
                 dotColor: primaryColor,
-                label: 'AI 专属安全通道',
+                label: 'AI 专口通道',
                 value: widget.circuitTripped
-                    ? '已熔断'
+                    ? '已断闸'
                     : (widget.currentDedicatedMs != null
                           ? '${widget.currentDedicatedMs}'
                           : '—'),
                 unit: widget.circuitTripped ? '' : 'ms',
                 highlight: widget.circuitTripped,
               ),
-              const SizedBox(width: 22),
+              const SizedBox(width: 24),
               _channelReadout(
                 theme: theme,
-                dotColor: theme.glow,
+                dotColor: everydayCurveColor,
                 label: '日常浏览通道',
                 value: widget.currentEverydayMs != null
                     ? '${widget.currentEverydayMs}'
@@ -443,25 +428,14 @@ class _AiLatencyOscilloscopeState extends State<AiLatencyOscilloscope> {
               ),
               const Spacer(),
               if (hovered != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: theme.background.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: theme.line),
-                  ),
-                  child: Text(
-                    '${hovered.at.hour.toString().padLeft(2, '0')}:${hovered.at.minute.toString().padLeft(2, '0')}:${hovered.at.second.toString().padLeft(2, '0')} · '
-                    '专口 ${hovered.dedicatedLatencyMs != null ? '${hovered.dedicatedLatencyMs}ms' : '待命'} · '
-                    '日常 ${hovered.everydayLatencyMs != null ? '${hovered.everydayLatencyMs}ms' : '—'}',
-                    style: TextStyle(
-                      color: theme.soft,
-                      fontSize: 10.5,
-                      fontFeatures: const [ui.FontFeature.tabularFigures()],
-                    ),
+                Text(
+                  '${hovered.at.hour.toString().padLeft(2, '0')}:${hovered.at.minute.toString().padLeft(2, '0')}:${hovered.at.second.toString().padLeft(2, '0')} · '
+                  '专口 ${hovered.dedicatedLatencyMs != null ? '${hovered.dedicatedLatencyMs}ms' : '待命'} / '
+                  '日常 ${hovered.everydayLatencyMs != null ? '${hovered.everydayLatencyMs}ms' : '—'}',
+                  style: TextStyle(
+                    color: theme.soft,
+                    fontSize: 11.5,
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
                   ),
                 ),
             ],
@@ -492,21 +466,21 @@ class _AiLatencyOscilloscopeState extends State<AiLatencyOscilloscope> {
                 },
                 child: Container(
                   width: double.infinity,
-                  height: 104,
+                  height: 98,
                   decoration: BoxDecoration(
-                    color: theme.background.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: theme.line),
+                    color: theme.panelDeep,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: theme.line.withValues(alpha: 0.65)),
                   ),
                   child: RepaintBoundary(
                     child: CustomPaint(
-                      size: const Size(double.infinity, 104),
+                      size: const Size(double.infinity, 98),
                       painter: _OscilloscopePainter(
                         samples: samples,
                         hoverIndex: _hoverIndex,
                         circuitTripped: widget.circuitTripped,
                         primaryColor: primaryColor,
-                        everydayColor: theme.glow,
+                        everydayColor: everydayCurveColor,
                         gridColor: theme.line,
                         labelColor: theme.muted,
                       ),
@@ -775,7 +749,7 @@ class _OscilloscopePainter extends CustomPainter {
   }
 }
 
-/// 四象限实时连接分流与防泄漏仪。
+/// 去盒化细线实时连接去向计数表。
 class AiConnectionSplitMeter extends StatelessWidget {
   final AiHostSocketSummary sockets;
   final VoidCallback onTapApps;
@@ -790,220 +764,103 @@ class AiConnectionSplitMeter extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = MorewaterTheme.of(context);
     final hasEveryday = sockets.everyday > 0;
-    final badgeColor = hasEveryday ? theme.sand : theme.aqua;
 
     return MorewaterPanel(
-      deep: true,
-      padding: const EdgeInsets.all(15),
+      padding: const EdgeInsets.all(20),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '实时连接分流与防泄漏仪',
-                      style: TextStyle(
-                        color: theme.ink,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '统计本机所有受监管 AI 进程的实时活跃连接去向',
-                      style: TextStyle(color: theme.muted, fontSize: 11),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '${sockets.protectedPercent}% 受护',
-                  style: TextStyle(
-                    color: badgeColor,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [ui.FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                '${sockets.total}',
+                '实时连接分流与防泄漏仪',
                 style: TextStyle(
                   color: theme.ink,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  fontFeatures: const [ui.FontFeature.tabularFigures()],
-                ),
-              ),
-              const SizedBox(width: 5),
-              Text(
-                '条实时活跃连接',
-                style: TextStyle(color: theme.muted, fontSize: 11),
-              ),
-              const Spacer(),
-              Text(
-                hasEveryday
-                    ? '${sockets.everyday} 条误入日常口'
-                    : (sockets.tunFakeIp > 0
-                          ? '${sockets.tunFakeIp} 条虚拟网卡托管'
-                          : '0 条串线泄漏'),
-                style: TextStyle(
-                  color: badgeColor,
-                  fontSize: 11,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // Proportional Multi-Segment Bar
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              height: 10,
-              color: theme.line,
-              child: sockets.total == 0
-                  ? Container(color: theme.aqua.withValues(alpha: 0.36))
-                  : Row(
-                      children: [
-                        if (sockets.dedicated > 0)
-                          Expanded(
-                            flex: sockets.dedicated,
-                            child: Container(color: theme.aqua),
-                          ),
-                        if (sockets.local > 0)
-                          Expanded(
-                            flex: sockets.local,
-                            child: Container(color: theme.glow),
-                          ),
-                        if (sockets.tunFakeIp + sockets.offGuard > 0)
-                          Expanded(
-                            flex: sockets.tunFakeIp + sockets.offGuard,
-                            child: Container(
-                              color: theme.glow.withValues(alpha: 0.52),
-                            ),
-                          ),
-                        if (sockets.everyday > 0)
-                          Expanded(
-                            flex: sockets.everyday,
-                            child: Container(color: theme.sand),
-                          ),
-                      ],
-                    ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _quadCell(
-                  theme: theme,
-                  label: '专属安全通道',
-                  count: sockets.dedicated,
-                  color: theme.aqua,
-                  onTap: onTapApps,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _quadCell(
-                  theme: theme,
-                  label: '本机开发放行',
-                  count: sockets.local,
-                  color: theme.glow,
-                  onTap: onTapApps,
+              Text(
+                '共 ${sockets.total} 条',
+                style: TextStyle(
+                  color: theme.muted,
+                  fontSize: 12,
+                  fontFeatures: const [ui.FontFeature.tabularFigures()],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _quadCell(
-                  theme: theme,
-                  label: '误入日常代理',
-                  count: sockets.everyday,
-                  color: theme.sand,
-                  onTap: onTapApps,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _quadCell(
-                  theme: theme,
-                  label: '虚拟网卡/旧会话',
-                  count: sockets.tunFakeIp + sockets.offGuard,
-                  color: theme.glow.withValues(alpha: 0.72),
-                  onTap: onTapApps,
-                ),
-              ),
-            ],
+          const SizedBox(height: 12),
+          _ledgerRow(
+            theme: theme,
+            label: 'AI 专属安全通道',
+            count: sockets.dedicated,
+            warn: false,
+            onTap: onTapApps,
+          ),
+          _ledgerRow(
+            theme: theme,
+            label: '本机回环开发放行 (localhost)',
+            count: sockets.local,
+            warn: false,
+            onTap: onTapApps,
+          ),
+          _ledgerRow(
+            theme: theme,
+            label: '误入日常代理口串线',
+            count: sockets.everyday,
+            warn: hasEveryday,
+            onTap: onTapApps,
+          ),
+          _ledgerRow(
+            theme: theme,
+            label: '虚拟网卡 / 旧会话托管',
+            count: sockets.tunFakeIp + sockets.offGuard,
+            warn: false,
+            onTap: onTapApps,
           ),
         ],
       ),
     );
   }
 
-  Widget _quadCell({
+  Widget _ledgerRow({
     required MorewaterTheme theme,
     required String label,
     required int count,
-    required Color color,
+    required bool warn,
     required VoidCallback onTap,
   }) {
     return InkWell(
-      borderRadius: BorderRadius.circular(9),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 9),
         decoration: BoxDecoration(
-          color: theme.background.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: theme.line),
+          border: Border(
+            top: BorderSide(color: theme.line.withValues(alpha: 0.65)),
+          ),
         ),
         child: Row(
           children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: theme.soft, fontSize: 11),
+                style: TextStyle(
+                  color: warn ? theme.sand : theme.soft,
+                  fontSize: 12.5,
+                ),
               ),
             ),
             Text(
               '$count',
               style: TextStyle(
-                color: theme.ink,
+                color: warn ? theme.sand : theme.ink,
                 fontSize: 13.5,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w600,
                 fontFeatures: const [ui.FontFeature.tabularFigures()],
               ),
             ),
@@ -1094,23 +951,23 @@ class AiDefenseRingCard extends StatelessWidget {
   }
 }
 
-/// F .. A+ 出口纯净度六档光谱条。
+/// F .. A+ 灰阶蚀刻出口纯净度六档标尺（仅当前档微亮描边，消除高饱和实色砖块）。
 class AiPuritySpectrumBar extends StatelessWidget {
   final AiPurityTier activeTier;
 
   const AiPuritySpectrumBar({super.key, required this.activeTier});
 
-  Color _tierColor(MorewaterTheme theme, AiPurityTier tier) {
+  Color _activeBorder(MorewaterTheme theme, AiPurityTier tier) {
     switch (tier) {
       case AiPurityTier.aPlus:
       case AiPurityTier.a:
-        return theme.aqua;
+        return theme.aqua.withValues(alpha: 0.44);
       case AiPurityTier.b:
       case AiPurityTier.c:
-        return theme.sand;
+        return theme.sand.withValues(alpha: 0.44);
       case AiPurityTier.d:
       case AiPurityTier.f:
-        return const Color(0xFFFF7A7A);
+        return const Color(0xFFEE8A82).withValues(alpha: 0.48);
     }
   }
 
@@ -1119,41 +976,38 @@ class AiPuritySpectrumBar extends StatelessWidget {
     final theme = MorewaterTheme.of(context);
     return Row(
       children: [
-        for (final tier in AiPurityTier.values) ...[
+        for (final tier in AiPurityTier.values)
           Expanded(
             child: Container(
               margin: EdgeInsets.only(
-                right: tier == AiPurityTier.aPlus ? 0 : 5,
+                right: tier == AiPurityTier.aPlus ? 0 : 4,
               ),
-              padding: const EdgeInsets.symmetric(vertical: 5),
+              padding: const EdgeInsets.symmetric(vertical: 4),
               decoration: BoxDecoration(
                 color: tier == activeTier
-                    ? _tierColor(theme, tier)
-                    : theme.background.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(7),
+                    ? _activeBorder(theme, tier).withValues(alpha: 0.14)
+                    : theme.panelDeep,
+                borderRadius: BorderRadius.circular(6),
                 border: Border.all(
                   color: tier == activeTier
-                      ? _tierColor(theme, tier)
-                      : theme.line,
+                      ? _activeBorder(theme, tier)
+                      : theme.line.withValues(alpha: 0.65),
                 ),
               ),
               child: Text(
                 tier.label,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: tier == activeTier
-                      ? const Color(0xFF041017)
-                      : theme.muted,
-                  fontSize: 11,
+                  color: tier == activeTier ? theme.ink : theme.muted,
+                  fontSize: 11.5,
                   fontWeight: tier == activeTier
-                      ? FontWeight.w800
-                      : FontWeight.w600,
+                      ? FontWeight.w700
+                      : FontWeight.w500,
                   fontFeatures: const [ui.FontFeature.tabularFigures()],
                 ),
               ),
             ),
           ),
-        ],
       ],
     );
   }

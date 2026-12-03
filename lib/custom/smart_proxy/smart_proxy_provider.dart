@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart';
 import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -98,10 +99,16 @@ final smartProxyCandidatesProvider =
       final profileId = ref.watch(currentProfileIdProvider)?.toString();
       if (profileId == null) return const [];
       final groups = ref.watch(currentGroupsStateProvider).value;
+      final customNames = ref.watch(
+        beginnerHomeProvider.select(
+          (s) => s.aiShield.customProxies.map((c) => c.name).toSet(),
+        ),
+      );
       return buildSmartProxyCandidates(
         profileId: profileId,
         groups: groups,
         countryCode: countryCode,
+        excludedProxyNames: customNames,
       );
     });
 
@@ -470,6 +477,12 @@ class SmartProxyProbeController {
         .updateCurrentSelectedMap(next.groupName, next.proxyName);
     activate(plan.policy, plan.target);
     _lastSwitchAt = DateTime.now();
+    // 若 AI 护航正启用链式家宽中转，同步更新前置中转组 Mclash-AI-Relay 首选跳板。
+    final aiCfg = ref.read(beginnerHomeProvider).aiShield;
+    if (ref.read(isStartProvider) &&
+        aiCfg.customProxies.any((c) => c.relayViaDailyProxy)) {
+      ref.read(setupActionProvider.notifier).applyProfileDebounce(silence: true);
+    }
     ref
         .read(smartProxyProbeStoreProvider.notifier)
         .add(
@@ -521,41 +534,47 @@ class SmartProxyProbeController {
           .put(profile.copyWith(selectedMap: selectedMap));
       // Carry over active AI Shield Fail-Closed state to the backup vendor profile
       // so cross-vendor failover never disarms :27890 or TUN AI domain rules.
-      if (currentProfileId != null) {
-        final homeProps = ref.read(beginnerHomeProvider);
-        final prevAiLane = homeProps.profiles['$currentProfileId']?.lanes
-            .where((l) => l.scene == LaneScene.ai && l.enable)
-            .firstOrNull;
-        if (prevAiLane != null) {
-          final nextKey = '$profileId';
-          final existingPreset =
-              homeProps.profiles[nextKey] ?? const BeginnerProfilePreset();
-          final hasAiAlready = existingPreset.lanes.any(
-            (l) => l.scene == LaneScene.ai && l.enable,
-          );
-          if (!hasAiAlready) {
-            // Preserve target if same proxyName exists on backup vendor; otherwise
-            // pass target: null so injectAiShieldConfig activates REJECT circuit-breaker!
-            final carriedLane = prevAiLane.copyWith(target: prevAiLane.target);
-            final mergedLanes = <ProxyLane>[
-              for (final l in existingPreset.lanes)
-                if (l.scene != LaneScene.ai) l,
-              carriedLane,
-            ];
-            final nextProfiles = Map<String, BeginnerProfilePreset>.from(
-              homeProps.profiles,
-            )..[nextKey] = existingPreset.copyWith(lanes: mergedLanes);
-            ref
-                .read(beginnerHomeProvider.notifier)
-                .update((s) => s.copyWith(profiles: nextProfiles));
-          }
-        }
-      }
-      ref.read(currentProfileIdProvider.notifier).value = profileId;
       final backupTarget = target.copyWith(
         type: plan.target.type,
         failoverTargets: plan.target.failoverTargets,
       );
+      var updatedBackupPreset = false;
+      final nextKey = '$profileId';
+      BeginnerProfilePreset? priorNextPreset;
+      ProxyLane? carriedAiLane;
+      if (currentProfileId != null) {
+        final homeProps = ref.read(beginnerHomeProvider);
+        priorNextPreset = homeProps.profiles[nextKey];
+        var nextPreset = priorNextPreset ?? const BeginnerProfilePreset();
+        nextPreset = plan.policy == SmartProxyPolicy.deep
+            ? nextPreset.copyWith(deep: backupTarget)
+            : nextPreset.copyWith(daily: backupTarget);
+        final prevAiLane = homeProps.profiles['$currentProfileId']?.lanes
+            .where((l) => l.scene == LaneScene.ai && l.enable)
+            .firstOrNull;
+        if (prevAiLane != null) {
+          final hasAiAlready = nextPreset.lanes.any(
+            (l) => l.scene == LaneScene.ai && l.enable,
+          );
+          if (!hasAiAlready) {
+            carriedAiLane = prevAiLane.copyWith(target: prevAiLane.target);
+            final mergedLanes = <ProxyLane>[
+              for (final l in nextPreset.lanes)
+                if (l.scene != LaneScene.ai) l,
+              carriedAiLane,
+            ];
+            nextPreset = nextPreset.copyWith(lanes: mergedLanes);
+          }
+        }
+        updatedBackupPreset = true;
+        final nextProfiles = Map<String, BeginnerProfilePreset>.from(
+          homeProps.profiles,
+        )..[nextKey] = nextPreset;
+        ref
+            .read(beginnerHomeProvider.notifier)
+            .update((s) => s.copyWith(profiles: nextProfiles));
+      }
+      ref.read(currentProfileIdProvider.notifier).value = profileId;
       activate(plan.policy, backupTarget);
       operation = _generation;
       var healthy = false;
@@ -592,6 +611,20 @@ class SmartProxyProbeController {
       if (!healthy) {
         // Roll back only while this operation still owns the active profile.
         // A user change takes precedence over recovery from an old probe.
+        if (updatedBackupPreset) {
+          final curHome = ref.read(beginnerHomeProvider);
+          final nextProfiles = Map<String, BeginnerProfilePreset>.from(
+            curHome.profiles,
+          );
+          if (priorNextPreset == null) {
+            nextProfiles.remove(nextKey);
+          } else {
+            nextProfiles[nextKey] = priorNextPreset;
+          }
+          ref
+              .read(beginnerHomeProvider.notifier)
+              .update((s) => s.copyWith(profiles: nextProfiles));
+        }
         ref.read(profilesProvider.notifier).put(profile);
         ref.read(currentProfileIdProvider.notifier).value = currentProfileId;
         activate(plan.policy, plan.target);
@@ -603,6 +636,23 @@ class SmartProxyProbeController {
         continue;
       }
       _lastSwitchAt = DateTime.now();
+      // 若跨订阅容灾后携带的旧订阅 AI 节点在新订阅中不存在而落入 REJECT 熔断，自动触发新订阅 AI 节点交接。
+      final aiIngressGroup = ref
+          .read(groupsProvider)
+          .getGroup('Mclash-AI-Ingress');
+      if (carriedAiLane != null &&
+          aiIngressGroup != null &&
+          aiIngressGroup.now == 'REJECT') {
+        unawaited(
+          ref
+              .read(aiShieldControllerProvider)
+              .resolveHandoverForProfile(
+                profileId,
+                prevLane: carriedAiLane,
+                silentIfValid: true,
+              ),
+        );
+      }
       ref
           .read(smartProxyProbeStoreProvider.notifier)
           .add(
@@ -721,17 +771,27 @@ String? _inferCandidateCountry({
   return null;
 }
 
+bool _isSyntheticInternalGroupName(String name) {
+  final n = name.trim();
+  return n == 'GLOBAL' ||
+      n.startsWith('Mclash-AI-') ||
+      n.startsWith('Mclash-Streaming');
+}
+
 List<SmartProxyCandidate> buildSmartProxyCandidates({
   required String profileId,
   required List<Group> groups,
   String? countryCode,
+  Set<String> excludedProxyNames = const {},
 }) {
   final groupNames = groups.map((g) => g.name).toSet();
   final candidates = <SmartProxyCandidate>[];
   for (final group in groups) {
+    if (_isSyntheticInternalGroupName(group.name)) continue;
     for (final proxy in group.all) {
       final trimmed = proxy.name.trim();
       if (trimmed.isEmpty ||
+          excludedProxyNames.contains(trimmed) ||
           _kNonCandidateProxyNames.contains(trimmed.toUpperCase()) ||
           groupNames.contains(trimmed) ||
           _kGroupProxyTypes.contains(proxy.type) ||
@@ -766,19 +826,56 @@ List<SmartProxyCandidate> buildSmartProxyCandidatesFromConfigMap({
   String? countryCode,
 }) {
   final groups = configMap['proxy-groups'];
-  if (groups is! List) return const [];
   final groupNames = <String>{
-    for (final item in groups)
-      if (item is Map && item['name'] != null) item['name'].toString(),
+    if (groups is List)
+      for (final item in groups)
+        if (item is Map && item['name'] != null) item['name'].toString(),
   };
   final candidates = <SmartProxyCandidate>[];
-  for (final item in groups) {
-    if (item is! Map) continue;
-    final groupName = item['name']?.toString();
-    final proxies = item['proxies'];
-    if (groupName == null || proxies is! List) continue;
-    for (final proxy in proxies) {
-      final proxyName = proxy.toString().trim();
+  String? fallbackSelectorGroup;
+  if (groups is List) {
+    for (final item in groups) {
+      if (item is! Map) continue;
+      final groupName = item['name']?.toString();
+      if (groupName == null || _isSyntheticInternalGroupName(groupName)) {
+        continue;
+      }
+      fallbackSelectorGroup ??= groupName;
+      final proxies = item['proxies'];
+      if (proxies is! List) continue;
+      for (final proxy in proxies) {
+        final proxyName = proxy.toString().trim();
+        if (proxyName.isEmpty ||
+            _kNonCandidateProxyNames.contains(proxyName.toUpperCase()) ||
+            groupNames.contains(proxyName) ||
+            _isSubscriptionMetadataNode(proxyName)) {
+          continue;
+        }
+        final code = _inferCandidateCountry(
+          groupName: groupName,
+          proxyName: proxyName,
+        );
+        if (code == null) continue;
+        if (countryCode != null && code != countryCode.toUpperCase()) continue;
+        candidates.add(
+          SmartProxyCandidate(
+            profileId: profileId,
+            groupName: groupName,
+            proxyName: proxy.toString(),
+            countryCode: code,
+            source: source,
+          ),
+        );
+      }
+    }
+  }
+  // 兜底：若 proxy-groups 使用 `use:` / `include-all` 未显式列出 `proxies` 数组，
+  // 直接从顶层 `proxies` 列表提取真实叶子节点，避免误判订阅无可用节点。
+  if (candidates.isEmpty && configMap['proxies'] is List) {
+    final targetGroup = fallbackSelectorGroup ?? 'GLOBAL';
+    for (final item in configMap['proxies'] as List) {
+      if (item is! Map) continue;
+      final proxyName = item['name']?.toString().trim() ?? '';
       if (proxyName.isEmpty ||
           _kNonCandidateProxyNames.contains(proxyName.toUpperCase()) ||
           groupNames.contains(proxyName) ||
@@ -786,7 +883,7 @@ List<SmartProxyCandidate> buildSmartProxyCandidatesFromConfigMap({
         continue;
       }
       final code = _inferCandidateCountry(
-        groupName: groupName,
+        groupName: targetGroup,
         proxyName: proxyName,
       );
       if (code == null) continue;
@@ -794,8 +891,8 @@ List<SmartProxyCandidate> buildSmartProxyCandidatesFromConfigMap({
       candidates.add(
         SmartProxyCandidate(
           profileId: profileId,
-          groupName: groupName,
-          proxyName: proxy.toString(),
+          groupName: targetGroup,
+          proxyName: proxyName,
           countryCode: code,
           source: source,
         ),

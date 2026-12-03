@@ -3,8 +3,12 @@ import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_conflict.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/custom/core_startup_guard.dart';
+import 'package:fl_clash/custom/host_proxy_radar.dart';
+import 'package:fl_clash/custom/smart_proxy/smart_proxy.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -304,6 +308,25 @@ class SetupAction extends _$SetupAction {
         : ref.read(appSettingProvider).autoRun;
     if (status == true) {
       await updateStatus(true, isInit: true);
+      // 开机自启 / 自动连接恢复时，若当前处于新手首页且保存了对应档位节点，自动恢复 SmartProxy 后台巡检。
+      if (ref.read(isStartProvider) &&
+          ref.read(currentPageLabelProvider) == PageLabel.home) {
+        final pid = ref.read(currentProfileIdProvider);
+        if (pid != null) {
+          final homeProps = ref.read(beginnerHomeProvider);
+          final preset = homeProps.profiles['$pid'];
+          final isDeep = ref.read(realTunEnableProvider);
+          final target = isDeep ? preset?.deep : preset?.daily;
+          if (target != null) {
+            ref
+                .read(smartProxyProbeControllerProvider)
+                .activate(
+                  isDeep ? SmartProxyPolicy.deep : SmartProxyPolicy.daily,
+                  target,
+                );
+          }
+        }
+      }
     } else {
       await applyProfile(force: true);
     }
@@ -342,6 +365,52 @@ class SetupAction extends _$SetupAction {
       } else {
         globalState.needInitStatus = false;
       }
+      // 防止托盘 / 快捷键 / 自启动在曾点击「关闭代理」后进入「系统代理与 TUN 双关」的空转假连接态：
+      // 只要当前是规则分流模式且非纯独立 AI 底座并存态，自动按 preferredMode 恢复接管。
+      final curPatch = ref.read(patchClashConfigProvider);
+      final curNet = ref.read(networkSettingProvider);
+      if (curPatch.mode == Mode.rule &&
+          !curNet.systemProxy &&
+          !curPatch.tun.enable &&
+          ref.read(currentProfileProvider)?.label != 'AI 独立代理底座') {
+        final preferDeep =
+            ref.read(beginnerHomeProvider).preferredMode == 'deep';
+        if (preferDeep) {
+          ref
+              .read(patchClashConfigProvider.notifier)
+              .update((s) => s.copyWith.tun(enable: true));
+        } else {
+          ref
+              .read(networkSettingProvider.notifier)
+              .update((s) => s.copyWith(systemProxy: true));
+        }
+      }
+      // 启动前自动检测主混合端口（如默认 :7890）是否已被其他梯子（如 Clash Verge）占用：
+      // 若已被外部进程占用，自动分配空闲端口（如 :7892）避让，防止绑定失败且误将系统代理导流进其他软件。
+      if (!wasStarted &&
+          !Platform.environment.containsKey('FLUTTER_TEST') &&
+          ref.read(transientMixedPortOverrideProvider) == null) {
+        final configuredMixed = ref.read(patchClashConfigProvider).mixedPort;
+        final mainConflict = await AiShieldConflictDetector().inspect(
+          port: configuredMixed,
+          ownedByMclash: false,
+        );
+        if (mainConflict.hasConflict) {
+          final aiPort = ref.read(beginnerHomeProvider).aiShield.dedicatedPort;
+          final freeMixed = await HostProxyEnvironmentScanner()
+              .findCleanMixedPort(exclude: {configuredMixed, aiPort});
+          ref
+              .read(transientMixedPortOverrideProvider.notifier)
+              .setOverride(freeMixed);
+          commonPrint.log(
+            '[APP] 检测到主端口 :$configuredMixed 已被「${mainConflict.ownerLabel}」占用，已自动避让至空闲端口 :$freeMixed 启动',
+            logLevel: LogLevel.warning,
+          );
+          globalState.showNotifier(
+            '端口 :$configuredMixed 已被${mainConflict.ownerLabel}占用，已自动避让至 :$freeMixed 启动',
+          );
+        }
+      }
       final applied = await applyProfileChecked(force: true, silence: !isInit);
       if (!applied || !_desiredStart) {
         if (!applied && !wasStarted) _desiredStart = false;
@@ -358,6 +427,7 @@ class SetupAction extends _$SetupAction {
       return started;
     } else {
       await handleStop();
+      ref.read(transientMixedPortOverrideProvider.notifier).setOverride(null);
       _core.resetTraffic();
       ref.read(trafficsProvider.notifier).clear();
       ref.read(totalTrafficProvider.notifier).value = const Traffic();
@@ -402,7 +472,15 @@ class SetupAction extends _$SetupAction {
           writeComplete.complete();
         }
         if (needsSetup) {
-          await applyProfileChecked(force: true, silence: true);
+          final applied = await applyProfileChecked(force: true, silence: true);
+          // 托盘或仪表盘直接切换 TUN 失败时，自动把开关状态回退为 false，杜绝界面显示已开而实际未生效。
+          if (isStart &&
+              ref.read(patchClashConfigProvider).tun.enable &&
+              (!applied || !ref.read(realTunEnableProvider))) {
+            ref
+                .read(patchClashConfigProvider.notifier)
+                .update((s) => s.copyWith.tun(enable: false));
+          }
         }
       });
     });
@@ -842,10 +920,14 @@ class SetupAction extends _$SetupAction {
       rules.addAll(setupState.rules);
     }
     final mixedPortOverride = ref.read(transientMixedPortOverrideProvider);
+    final beginnerHome = ref.read(beginnerHomeProvider);
     final realPatchConfig = patchConfig.copyWith(
       mode: _stagingAiOutboundMode ?? patchConfig.mode,
       mixedPort: mixedPortOverride ?? patchConfig.mixedPort,
-      tun: patchConfig.tun.getRealTun(routeMode),
+      tun: patchConfig.tun.getRealTun(
+        routeMode,
+        bypassDesktopIntranet: beginnerHome.tunBypassIntranet,
+      ),
     );
     Map<String, dynamic> rawConfig = configMap;
     if (scriptContent?.isNotEmpty == true) {
@@ -853,10 +935,26 @@ class SetupAction extends _$SetupAction {
     }
     final directory = await appPath.profilesPath;
     // 场景专线（AI 护航等）：取当前 profile 的 lanes 与 AI 护航参数，由 task.dart 编译注入。
-    final beginnerHome = ref.read(beginnerHomeProvider);
-    final lanes =
-        beginnerHome.profiles[profileId.toString()]?.lanes ??
-        const <ProxyLane>[];
+    final preset = beginnerHome.profiles[profileId.toString()];
+    final lanes = preset?.lanes ?? const <ProxyLane>[];
+    final modeTarget = realPatchConfig.tun.enable
+        ? (preset?.deep ?? preset?.daily)
+        : (preset?.daily ?? preset?.deep);
+    final selectedMap = ref.read(selectedMapProvider);
+    String? preferredRelay = modeTarget?.proxyName;
+    if (preferredRelay != null && selectedMap.containsKey(preferredRelay)) {
+      preferredRelay = selectedMap[preferredRelay];
+    } else if (preferredRelay == null && selectedMap.isNotEmpty) {
+      for (final entry in selectedMap.entries) {
+        if (entry.key != 'GLOBAL' &&
+            !entry.key.startsWith('Mclash-AI-') &&
+            entry.value != 'DIRECT' &&
+            entry.value != 'REJECT') {
+          preferredRelay = entry.value;
+          break;
+        }
+      }
+    }
     final aiBackups = ref.read(aiShieldVerifiedBackupsProvider(profileId));
     final res = makeRealProfileTask(
       MakeRealProfileState(
@@ -873,6 +971,7 @@ class SetupAction extends _$SetupAction {
         lanes: lanes,
         aiShield: beginnerHome.aiShield,
         aiShieldVerifiedBackupProxies: aiBackups,
+        preferredRelayProxy: preferredRelay,
         defaultTunDnsMode: system.isMacOS
             ? (autoSetSystemDns ? 'native' : 'disabled')
             : null,
@@ -1001,8 +1100,11 @@ class SetupAction extends _$SetupAction {
     final patchConfig = ref.read(patchClashConfigProvider);
     final selectedMap = Map<String, String>.of(ref.read(selectedMapProvider));
     final beginnerConfig = ref.read(beginnerHomeProvider);
+    // 冷启动未开启代理(_desiredStart=false 且 isStart=false)时绝不提前弹出系统管理员密码框，
+    // 保证订阅节点组 100% 静默加载；待用户真正点击启动时再按需提权开启虚拟网卡。
+    final wantTunNow = patchConfig.tun.enable && (_desiredStart || isStart);
     final res = await _requestAdmin(
-      patchConfig.tun.enable,
+      wantTunNow,
       isCurrent: isCurrent,
     );
     if (res.restarted != null) {
@@ -1398,9 +1500,21 @@ class SystemAction extends _$SystemAction {
   }
 
   void updateTun() {
+    final currentTun = ref.read(patchClashConfigProvider).tun.enable;
+    final nextTun = !currentTun;
+    // 从托盘单独关闭 TUN 时，若当前处于规则模式已连接态且非纯独立 AI 底座，自动恢复日常系统代理防双关裸奔。
+    if (!nextTun &&
+        ref.read(isStartProvider) &&
+        ref.read(patchClashConfigProvider).mode == Mode.rule &&
+        !ref.read(networkSettingProvider).systemProxy &&
+        ref.read(currentProfileProvider)?.label != 'AI 独立代理底座') {
+      ref
+          .read(networkSettingProvider.notifier)
+          .update((s) => s.copyWith(systemProxy: true));
+    }
     ref
         .read(patchClashConfigProvider.notifier)
-        .update((state) => state.copyWith.tun(enable: !state.tun.enable));
+        .update((state) => state.copyWith.tun(enable: nextTun));
   }
 
   void updateSystemProxy() {
@@ -1626,14 +1740,46 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> deleteProfile(int id) async {
+    final prevAiLane = ref
+        .read(beginnerHomeProvider)
+        .profiles['$id']
+        ?.lanes
+        .where((l) => l.scene == LaneScene.ai && l.enable)
+        .firstOrNull;
     ref.read(profilesProvider.notifier).del(id);
+    ref.read(beginnerHomeProvider.notifier).update((s) {
+      final map = Map<String, BeginnerProfilePreset>.from(s.profiles)
+        ..remove('$id');
+      return s.copyWith(profiles: map);
+    });
     clearEffect(id);
     final currentProfileId = ref.read(currentProfileIdProvider);
     if (currentProfileId == id) {
       final profiles = ref.read(profilesProvider);
       if (profiles.isNotEmpty) {
         final updateId = profiles.first.id;
+        if (prevAiLane != null) {
+          ref.read(beginnerHomeProvider.notifier).update((s) {
+            final map = Map<String, BeginnerProfilePreset>.from(s.profiles);
+            final targetPreset =
+                map['$updateId'] ?? const BeginnerProfilePreset();
+            if (!targetPreset.lanes.any(
+              (l) => l.scene == LaneScene.ai && l.enable,
+            )) {
+              final lanes = List<ProxyLane>.from(targetPreset.lanes)
+                ..removeWhere((l) => l.scene == LaneScene.ai)
+                ..add(prevAiLane);
+              map['$updateId'] = targetPreset.copyWith(lanes: lanes);
+            }
+            return s.copyWith(profiles: map);
+          });
+        }
         ref.read(currentProfileIdProvider.notifier).value = updateId;
+      } else if (prevAiLane != null &&
+          ref.read(aiShieldConfigProvider).customProxies.isNotEmpty) {
+        await ref
+            .read(aiShieldControllerProvider)
+            .preserveCustomAiOnEmptyProfiles(prevAiLane);
       } else {
         ref.read(currentProfileIdProvider.notifier).value = null;
         ref.read(setupActionProvider.notifier).updateStatus(false);
@@ -1660,7 +1806,40 @@ class ProfilesAction extends _$ProfilesAction {
 
   void putProfile(Profile profile) {
     ref.read(profilesProvider.notifier).put(profile);
-    if (ref.read(currentProfileIdProvider) != null) return;
+    final currentId = ref.read(currentProfileIdProvider);
+    if (currentId != null) {
+      final currentProfile = ref.read(profilesProvider).getProfile(currentId);
+      final isBootstrapPlaceholder = currentProfile?.label == 'AI 独立代理底座';
+      final aiSummary = ref.read(aiShieldLiveSummaryProvider);
+      if (!isBootstrapPlaceholder &&
+          aiSummary.status != AiShieldChannelStatus.circuitBroken) {
+        return;
+      }
+      if (isBootstrapPlaceholder && profile.id != currentId) {
+        // 交接旧底座上的独立 AI 护航状态并清理临时空底座
+        final prevAiLane = ref
+            .read(beginnerHomeProvider)
+            .profiles['$currentId']
+            ?.lanes
+            .where((l) => l.scene == LaneScene.ai && l.enable)
+            .firstOrNull;
+        ref.read(profilesProvider.notifier).del(currentId);
+        unawaited(clearEffect(currentId));
+        ref.read(beginnerHomeProvider.notifier).update((s) {
+          final map = Map<String, BeginnerProfilePreset>.from(s.profiles)
+            ..remove('$currentId');
+          if (prevAiLane != null) {
+            final preset =
+                map['${profile.id}'] ?? const BeginnerProfilePreset();
+            final lanes = List<ProxyLane>.from(preset.lanes)
+              ..removeWhere((l) => l.scene == LaneScene.ai)
+              ..add(prevAiLane);
+            map['${profile.id}'] = preset.copyWith(lanes: lanes);
+          }
+          return s.copyWith(profiles: map);
+        });
+      }
+    }
     ref.read(currentProfileIdProvider.notifier).value = profile.id;
   }
 
@@ -1683,6 +1862,22 @@ class ProfilesAction extends _$ProfilesAction {
       final newProfile = await profile.update();
       ref.read(profilesProvider.notifier).put(newProfile);
       if (profile.id == ref.read(currentProfileIdProvider)) {
+        final activeAiLane = ref
+            .read(beginnerHomeProvider)
+            .profiles['${profile.id}']
+            ?.lanes
+            .where((l) => l.scene == LaneScene.ai && l.enable)
+            .firstOrNull;
+        if (activeAiLane != null &&
+            ref.read(aiShieldConfigProvider).autoHandoverOnProfileSwitch) {
+          await ref
+              .read(aiShieldControllerProvider)
+              .resolveHandoverForProfile(
+                profile.id,
+                prevLane: activeAiLane,
+                silentIfValid: true,
+              );
+        }
         ref
             .read(setupActionProvider.notifier)
             .applyProfileDebounce(silence: true);

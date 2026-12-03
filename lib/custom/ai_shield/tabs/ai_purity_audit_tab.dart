@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_sidecar_stub.dart';
+import 'package:fl_clash/custom/ai_shield/widgets/ai_quick_guide_drawer.dart';
 import 'package:fl_clash/custom/ai_shield/widgets/ai_telemetry_charts.dart';
 import 'package:fl_clash/custom/morewater_theme.dart';
 import 'package:flutter/material.dart';
@@ -152,7 +153,25 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
                       ),
                     ),
                   );
-                  if (deckConstraints.maxWidth < 680) {
+                  final replaceBtn = OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: theme.glow,
+                      side: BorderSide(color: theme.line),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 13,
+                        vertical: 11,
+                      ),
+                    ),
+                    onPressed: () => showAiNodePickerSheet(context, ref),
+                    child: const Text(
+                      '更换 / 导入代理',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  );
+                  if (deckConstraints.maxWidth < 760) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -161,7 +180,7 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
-                          children: [copyBtn, runBtn],
+                          children: [replaceBtn, copyBtn, runBtn],
                         ),
                       ],
                     );
@@ -171,6 +190,8 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
                     children: [
                       Expanded(child: titleBlock),
                       const SizedBox(width: 12),
+                      replaceBtn,
+                      const SizedBox(width: 8),
                       copyBtn,
                       const SizedBox(width: 8),
                       runBtn,
@@ -1285,18 +1306,24 @@ class _AiPurityAuditTabState extends ConsumerState<AiPurityAuditTab> {
     required String label,
     required Color color,
   }) {
+    final isAlert =
+        color == theme.sand || color.toARGB32() == const Color(0xFFFF7A7A).toARGB32();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
+      decoration: ShapeDecoration(
+        color: isAlert ? color.withValues(alpha: 0.10) : theme.panelDeep,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: isAlert ? color.withValues(alpha: 0.34) : theme.line,
+          ),
+        ),
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: color,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
+          color: isAlert ? color : theme.soft,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
           fontFeatures: const [ui.FontFeature.tabularFigures()],
         ),
       ),

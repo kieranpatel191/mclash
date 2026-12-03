@@ -8,7 +8,9 @@ enum ServiceLogSource {
   core('代理内核'),
   ipc('IPC通道'),
   privilege('特权守护'),
-  tun('深度TUN');
+  tun('深度TUN'),
+  aiShield('AI护航'),
+  smartProxy('智能容灾');
 
   final String label;
   const ServiceLogSource(this.label);
@@ -28,6 +30,52 @@ class ServiceLogEntry {
   });
 
   bool get isProblem => level == LogLevel.error || level == LogLevel.warning;
+
+  /// 将底层技术报错自动翻译为小白用户一眼能看懂的「人话原因 + 自助修复指引」。
+  String? get plainDiagnosis {
+    if (!isProblem) return null;
+    final lower = message.toLowerCase();
+    if (message.contains('已有活动虚拟网卡') ||
+        lower.contains('file exists') ||
+        lower.contains('rtm_add') ||
+        lower.contains('eexist')) {
+      return '人话诊断：电脑上已有另一款代理软件（如 Clash Verge）开启了 TUN 虚拟网卡。直接用「日常代理」即可稳定并存，或先关闭另一款软件的 TUN 开关。';
+    }
+    if (message.contains('[PRIV-AUTH]') ||
+        lower.contains('authorizecore') ||
+        message.contains('提权') ||
+        lower.contains('exit: 78') ||
+        lower.contains('exit=78')) {
+      return '人话诊断：深度代理所需的系统管理员授权未完成或被取消。若不想输入电脑密码，直接使用「日常代理」即可正常上网。';
+    }
+    if (message.contains('前置日常梯子') ||
+        lower.contains('mclash-ai-relay')) {
+      return '人话诊断：独立家宽本身未损坏，但负责前置中转的「日常梯子节点」不通。请换一条可用的日常节点，或在换代理面板一键切为「本机直连」。';
+    }
+    if (message.contains('熔断保护') ||
+        lower.contains('fail-closed') ||
+        (message.contains('[ai-shield]') && message.contains('不可用'))) {
+      return '人话诊断：当前 AI 代理节点已失效，防漏闸门已自动拦截 AI 请求以保护账号不暴露真实 IP。点「换新家宽 / 换节点」即可一键恢复。';
+    }
+    if (lower.contains('bad cpu type') ||
+        lower.contains('exec format error') ||
+        lower.contains('os error 193') ||
+        lower.contains('not a valid win32 application')) {
+      return '人话诊断：当前安装的内核芯片架构与电脑不匹配，请下载对应芯片版本（Apple Silicon / Intel / Windows x64）覆盖安装。';
+    }
+    if (lower.contains('address already in use') ||
+        message.contains('端口冲突') ||
+        lower.contains('bind:')) {
+      return '人话诊断：本地监听端口被其他程序占用，可在「体检与自愈」中一键切换并存端口自动避让。';
+    }
+    if (lower.contains('i/o timeout') ||
+        lower.contains('connection refused') ||
+        lower.contains('connection reset') ||
+        lower.contains('socks5')) {
+      return '人话诊断：目标代理节点连接超时或账密有误，建议测速换一条线路或核对家宽 IP/端口/账号密码。';
+    }
+    return null;
+  }
 
   String formatLine({bool redact = true}) {
     final ts = _formatTimestamp(timestamp);
@@ -126,6 +174,17 @@ class ServiceLogBuffer extends ChangeNotifier {
         lower.contains('before ipc connection') ||
         lower.contains('flclashsocket')) {
       return ServiceLogSource.ipc;
+    }
+    if (text.contains('[ai-shield]') ||
+        text.contains('AI 护航') ||
+        text.contains('AI 专线') ||
+        lower.contains('mclash-ai-')) {
+      return ServiceLogSource.aiShield;
+    }
+    if (text.contains('智能护航') ||
+        lower.contains('samecountryvendorfailover') ||
+        lower.contains('smartproxy')) {
+      return ServiceLogSource.smartProxy;
     }
     if (text.startsWith('[APP]')) {
       return ServiceLogSource.app;

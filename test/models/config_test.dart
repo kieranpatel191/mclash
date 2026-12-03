@@ -207,31 +207,39 @@ void main() {
       expect(restored.onboardingDismissed, isTrue);
     });
 
-    test('defaults include traffic usage and editable recommendations', () {
+    test('defaults include traffic usage and editable recommendations, and legacy defaults auto-migrate', () {
       const props = BeginnerHomeProps();
       expect(props.modules, contains(BeginnerHomeModule.trafficUsage));
       expect(props.recommendations, [
         const RecommendationItem(
-          name: '三文鱼',
-          url: 'https://dla.swywl.com/',
-          remark: '便宜实惠',
+          name: 'ssrdog',
+          url: 'https://dog.ssrdog.com/',
+          remark: '速度极快的多节点机场',
         ),
         const RecommendationItem(
-          name: 'TAG稳定',
-          url: 'https://tagss.pro/',
-          remark: '贵，节点多',
+          name: '影子',
+          url: 'https://www.yingzi03.com/',
+          remark: '有部分优化 IP，相对纯净',
         ),
         const RecommendationItem(
-          name: 'WgetCloud 全球加速',
-          url: 'https://wgetcloud.org/',
-          remark: '高端专线机场,稳定翻墙之选。',
-        ),
-        const RecommendationItem(
-          name: 'E-IX 机场',
-          url: 'https://ap.cdn.e-ix.com',
-          remark: 'BGP 入口高端专线。',
+          name: 'pp',
+          url: 'https://www.peakpassvpn.com/',
+          remark: '三网优化服务器，定制 1v1 家宽 IP，比较稳定（较贵）',
         ),
       ]);
+
+      // Legacy persisted built-in bookmarks migrate automatically while preserving custom user bookmarks
+      final migrated = BeginnerHomeProps.safeFromJson({
+        'recommendations': [
+          {'name': '三文鱼', 'url': 'https://dla.swywl.com/', 'remark': '便宜实惠'},
+          {'name': 'TAG稳定', 'url': 'https://tagss.pro/', 'remark': '贵，节点多'},
+          {'name': 'MyCustom', 'url': 'https://custom.example/', 'remark': '自建'},
+        ],
+      });
+      expect(
+        migrated.recommendations.map((e) => e.name).toList(),
+        ['ssrdog', '影子', 'pp', 'MyCustom'],
+      );
     });
 
     test('recommendations survive round-trip', () {

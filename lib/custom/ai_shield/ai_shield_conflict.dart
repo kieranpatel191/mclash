@@ -4,6 +4,7 @@ import 'package:fl_clash/common/system.dart';
 
 import 'ai_shield_audit.dart';
 import 'ai_shield_models.dart';
+import 'ai_shield_sidecar_stub.dart';
 
 typedef PortBindCheck = Future<bool> Function(int port);
 
@@ -22,7 +23,7 @@ class AiShieldConflictDetector {
     ProcessRunner? runner,
     AiTcpPortProbe? tcpProbe,
     PortBindCheck? canBindPort,
-  }) : _runProcess = runner ?? Process.run,
+  }) : _runProcess = runner ?? MacosHostProtectionBridge.runBoundedProcess,
        _tcpProbe = tcpProbe ?? AiShieldAuditService.defaultTcpPortProbe,
        _canBindPort = canBindPort ?? _defaultCanBindPort;
 
@@ -183,5 +184,57 @@ class AiShieldConflictDetector {
       hasExternalGuardProcess: hasExternalGuard,
       suggestedBackupPort: backupPort,
     );
+  }
+
+  /// 检测本机是否已有其他代理客户端（如 Clash Verge 的 `Meta` 网卡或 Sing-box TUN）占用了
+  /// `198.18.0.x` Fake-IP 网段，避免在 Windows 上形成双虚拟网卡 Metric=0 抢包黑洞。
+  static Future<String?> detectExternalTunConflict({
+    required bool mclashTunActive,
+    Future<List<NetworkInterface>> Function()? interfaceLister,
+  }) async {
+    if (interfaceLister == null &&
+        Platform.environment.containsKey('FLUTTER_TEST')) {
+      return null;
+    }
+    try {
+      final listFn =
+          interfaceLister ??
+          (() => NetworkInterface.list(
+                includeLoopback: false,
+                includeLinkLocal: false,
+              ));
+      final interfaces = await listFn();
+      final conflictingNames = <String>[];
+      var mclashAdapterSeen = false;
+      for (final nic in interfaces) {
+        final nameLower = nic.name.toLowerCase();
+        final isMclashAdapter = nameLower == 'mclash' ||
+            nameLower.contains('mclash');
+        if (isMclashAdapter) {
+          mclashAdapterSeen = true;
+        }
+        final hasFakeIpRange = nic.addresses.any(
+          (addr) =>
+              addr.type == InternetAddressType.IPv4 &&
+              addr.address.startsWith('198.18.'),
+        );
+        if (!hasFakeIpRange) continue;
+        if (!mclashTunActive) {
+          conflictingNames.add(nic.name);
+        } else if (!isMclashAdapter && Platform.isWindows) {
+          conflictingNames.add(nic.name);
+        }
+      }
+      if (mclashTunActive &&
+          Platform.isMacOS &&
+          !mclashAdapterSeen &&
+          conflictingNames.length <= 1) {
+        return null;
+      }
+      if (conflictingNames.isEmpty) return null;
+      return conflictingNames.join(', ');
+    } catch (_) {
+      return null;
+    }
   }
 }

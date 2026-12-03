@@ -69,42 +69,35 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  SizedBox(
-                    width: 68,
-                    height: 68,
-                    child: Stack(
-                      alignment: Alignment.center,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.panelDeep,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: theme.line),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        CircularProgressIndicator(
-                          value: (score / 100.0).clamp(0.06, 1.0),
-                          strokeWidth: 6.0,
-                          backgroundColor: theme.line,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            score >= 85 ? theme.aqua : theme.sand,
+                        Text(
+                          '$score',
+                          style: TextStyle(
+                            color: theme.ink,
+                            fontSize: 24,
+                            height: 1.15,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [
+                              ui.FontFeature.tabularFigures(),
+                            ],
                           ),
                         ),
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '$score',
-                              style: TextStyle(
-                                color: theme.ink,
-                                fontSize: 19,
-                                fontWeight: FontWeight.w800,
-                                fontFeatures: const [
-                                  ui.FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              '静默分',
-                              style: TextStyle(
-                                color: theme.muted,
-                                fontSize: 9.5,
-                              ),
-                            ),
-                          ],
+                        const SizedBox(height: 2),
+                        Text(
+                          '静默分',
+                          style: TextStyle(color: theme.muted, fontSize: 11),
                         ),
                       ],
                     ),
@@ -845,18 +838,25 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
   }
 
   Widget _pill(String text, Color color) {
+    final theme = MorewaterTheme.of(context);
+    final isAlert =
+        color == theme.sand || color.toARGB32() == const Color(0xFFFF7A7A).toARGB32();
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+      decoration: ShapeDecoration(
+        color: isAlert ? color.withValues(alpha: 0.10) : theme.panelDeep,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: isAlert ? color.withValues(alpha: 0.34) : theme.line,
+          ),
+        ),
       ),
       child: Text(
         text,
         style: TextStyle(
-          color: color,
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
+          color: isAlert ? color : theme.soft,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );

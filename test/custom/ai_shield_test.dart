@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/theme.dart';
+import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/custom/custom.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
@@ -14,6 +16,19 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yaml/yaml.dart';
+
+class _TrackingKillCore extends CoreHandlerInterface {
+  int closeConnectionsCalls = 0;
+
+  @override
+  Future<bool> closeConnections() async {
+    closeConnectionsCalls++;
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _TestProfiles extends Profiles {
   @override
@@ -666,17 +681,31 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('AI 护航'), findsWidgets);
+      expect(find.byKey(const ValueKey('ai-master-toggle-btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ai-pillar-escort')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ai-pillar-audit')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ai-pillar-killswitch')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ai-pillar-telemetry')), findsOneWidget);
+      expect(
+        find.textContaining('① AI 专线护航 · 固定海外通道与受护软件安全接管'),
+        findsOneWidget,
+      );
+      expect(find.byType(DropdownButton), findsNothing);
+
+      // Click Pillar ③ (Auto Cutoff Protection) on the live state machine, then drill into Defense sub-page
+      await tester.tap(find.byKey(const ValueKey('ai-pillar-killswitch')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('③ 自动断网保护 · 异常自动断流防漏门禁'), findsOneWidget);
+
+      await tester.tap(find.text('三层防线与选线 ›'));
+      await tester.pumpAndSettle();
+      expect(find.text('‹ 返回实时总汇'), findsOneWidget);
       expect(find.text('驾驶舱总览'), findsOneWidget);
       expect(find.text('纯净度与 IP 体检'), findsOneWidget);
       expect(find.text('三层防线与选线'), findsOneWidget);
       expect(find.text('AI 应用与启动'), findsOneWidget);
       expect(find.text('四层遥测静默'), findsOneWidget);
       expect(find.text('动态日志与快照'), findsOneWidget);
-      expect(find.byType(DropdownButton), findsNothing);
-
-      // Navigate to Defense & Channels tab and verify zero-dropdown controls
-      await tester.tap(find.text('三层防线与选线'));
-      await tester.pumpAndSettle();
       expect(find.text('同国高洁净备线自动接替'), findsOneWidget);
       expect(find.textContaining(':27890'), findsWidgets);
 
@@ -691,7 +720,116 @@ void main() {
         final content = widget.data ?? widget.textSpan?.toPlainText() ?? '';
         expect(content.toUpperCase(), isNot(contains('SSAFE')));
       }
+      expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'AiShieldView numerical 3-stage pipeline renders zero overflow across standard/pro modes and narrow/wide viewports',
+      (tester) async {
+        for (final size in const [Size(1100, 900), Size(460, 880)]) {
+          await tester.binding.setSurfaceSize(size);
+          final container = ProviderContainer(
+            overrides: [
+              isStartProvider.overrideWith((_) => true),
+              currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+              profilesProvider.overrideWith(_TestProfiles.new),
+              beginnerHomeProvider.overrideWithBuild(
+                (_, _) => const BeginnerHomeProps(
+                  profiles: {
+                    '1': BeginnerProfilePreset(
+                      lanes: [
+                        ProxyLane(
+                          scene: LaneScene.ai,
+                          enable: true,
+                          target: BeginnerProxyTarget(
+                            groupName: 'PROXY',
+                            proxyName: 'US-Clean-01',
+                            countryCode: 'US',
+                          ),
+                        ),
+                      ],
+                    ),
+                  },
+                ),
+              ),
+              groupsProvider.overrideWithBuild(
+                (_, _) => const [
+                  Group(
+                    name: 'Mclash-AI-Ingress',
+                    type: GroupType.Fallback,
+                    now: 'REJECT',
+                    all: [
+                      Proxy(name: 'US-Clean-01', type: 'ss'),
+                      Proxy(name: 'REJECT', type: 'Reject'),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          container
+              .read(activeLaneRoutesProvider.notifier)
+              .replace(const {LaneScene.ai: 'Mclash-AI-Ingress'});
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: ThemeData.dark(useMaterial3: true),
+                home: MediaQuery(
+                  data: MediaQueryData(size: size, disableAnimations: true),
+                  child: AiShieldView(key: ValueKey('view-${size.width}')),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('已熔断阻断'), findsOneWidget);
+          expect(
+            find.textContaining('③ 自动断网保护 · 异常自动断流防漏门禁'),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+
+          // Switch across all 4 core functional pillars without overflow on both wide and narrow viewports
+          await tester.ensureVisible(
+            find.byKey(const ValueKey('ai-pillar-escort')),
+          );
+          await tester.tap(find.byKey(const ValueKey('ai-pillar-escort')));
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining('① AI 专线护航 · 固定海外通道与受护软件安全接管'),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+
+          await tester.ensureVisible(
+            find.byKey(const ValueKey('ai-pillar-audit')),
+          );
+          await tester.tap(find.byKey(const ValueKey('ai-pillar-audit')));
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining('② AI 环境与 IP 检测 · 出口纯净度与本机 100 分风控体检'),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+
+          await tester.ensureVisible(
+            find.byKey(const ValueKey('ai-pillar-telemetry')),
+          );
+          await tester.tap(find.byKey(const ValueKey('ai-pillar-telemetry')));
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining('④ AI 隐私遥测静默 · 查看与关闭各 AI 软件后台遥测上报'),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        }
+        await tester.binding.setSurfaceSize(null);
+      },
+    );
 
     testWidgets(
       'BeginnerHomeView renders live AI capsule (:27890 · US · 净度A+) and navigates to PageLabel.aiShield',
@@ -1008,6 +1146,427 @@ void main() {
         final deadCockpit = deadContainer.read(aiCockpitComputedProvider);
         expect(deadCockpit.light, AiTrafficLight.red);
         expect(deadCockpit.circuitTripped, isTrue);
+      },
+    );
+
+    test(
+      'Emergency Kill Switch compiles REJECT + DNS rcode://refused, and auto-cutoff trips on IP region leak & DNS leak',
+      () async {
+        // 1. Compiler locks both TCP/UDP (REJECT) and AI DNS (rcode://refused) when emergencyKillSwitch is true
+        final rawConfig = <String, dynamic>{
+          'proxies': [
+            {'name': 'US-Clean-01', 'type': 'ss'},
+          ],
+          'proxy-groups': <Map<String, dynamic>>[],
+          'dns': {
+            'enable': true,
+            'enhanced-mode': 'fake-ip',
+            'fake-ip-filter': ['+.lan', '+.openai.com', '*.claude.ai'],
+          },
+        };
+        final groups = <dynamic>[];
+        final res = injectAiShieldConfig(
+          aiLane: const ProxyLane(
+            scene: LaneScene.ai,
+            enable: true,
+            target: BeginnerProxyTarget(
+              groupName: 'PROXY',
+              proxyName: 'US-Clean-01',
+              countryCode: 'US',
+            ),
+          ),
+          shieldConfig: const AiShieldConfig(
+            emergencyKillSwitch: true,
+            killSwitchReason: '手动开启一键断网锁死',
+          ),
+          outboundMode: Mode.rule,
+          rawConfig: rawConfig,
+          ruleProviders: <String, dynamic>{},
+          groups: groups,
+          validProxyNames: {'US-Clean-01'},
+          verifiedBackupProxies: const [],
+          providerPathBuilder: (t, u) => '/tmp/$t',
+        );
+        expect(res.isCircuitBroken, isTrue);
+        final aiGroup = groups.firstWhere(
+          (g) => g is Map && g['name'] == res.groupName,
+        ) as Map;
+        expect(aiGroup['proxies'], ['REJECT']);
+        final dnsMap = rawConfig['dns'] as Map;
+        final nsPolicy = dnsMap['nameserver-policy'] as Map;
+        expect(nsPolicy['+.openai.com'], 'rcode://refused');
+        expect(nsPolicy['+.claude.ai'], 'rcode://refused');
+        expect(
+          List<String>.from(dnsMap['fake-ip-filter'] as List),
+          isNot(contains('+.openai.com')),
+        );
+
+        // 1b. Turning strictFailClosed OFF cleanly disables hard REJECT cutoff and falls back to main proxy group
+        final softRaw = <String, dynamic>{
+          'proxies': [
+            {'name': 'US-Clean-01', 'type': 'ss'},
+          ],
+          'proxy-groups': [
+            {
+              'name': 'PROXY',
+              'type': 'select',
+              'proxies': ['US-Clean-01'],
+            },
+          ],
+        };
+        final softGroups = List<dynamic>.from(softRaw['proxy-groups'] as List);
+        final softRes = injectAiShieldConfig(
+          aiLane: const ProxyLane(
+            scene: LaneScene.ai,
+            enable: true,
+            target: BeginnerProxyTarget(
+              groupName: 'PROXY',
+              proxyName: 'Missing-Node',
+              countryCode: 'US',
+            ),
+          ),
+          shieldConfig: const AiShieldConfig(strictFailClosed: false),
+          outboundMode: Mode.rule,
+          rawConfig: softRaw,
+          ruleProviders: <String, dynamic>{},
+          groups: softGroups,
+          validProxyNames: {'US-Clean-01', 'PROXY'},
+          verifiedBackupProxies: const [],
+          providerPathBuilder: (t, u) => '/tmp/$t',
+        );
+        expect(softRes.isCircuitBroken, isFalse);
+        final softAiGroup = softGroups.firstWhere(
+          (g) => g is Map && g['name'] == softRes.groupName,
+        ) as Map;
+        expect(softAiGroup['proxies'], ['PROXY']);
+
+        // 2. Deterministic IP & DNS leak detector covers HK/CN leak, cross-country split, direct_dns fail, and TUN direct leak
+        expect(
+          detectAutoLeakCutoffReason(report: null, tunDirectLeak: true),
+          contains('DNS 旁路泄露'),
+        );
+        expect(
+          detectAutoLeakCutoffReason(
+            report: null,
+            sandboxAudit: AiSandboxAuditSnapshot(
+              checkedAt: DateTime(2026, 12, 2),
+              sandboxEnabled: true,
+              sandboxInstalled: true,
+              allowLocalhostDev: true,
+              passCount: 3,
+              warnCount: 0,
+              failCount: 1,
+              summary: 'DNS fail',
+              checks: const [
+                AiSandboxCheckItem(
+                  id: 'direct_dns',
+                  title: '本机 DNS 阻断实测',
+                  state: 'fail',
+                  headline: '未阻断',
+                  detail: 'DNS leaked',
+                ),
+              ],
+            ),
+          ),
+          contains('DNS 直连旁路泄露'),
+        );
+
+        // 3. runAuditAndEnforceGate automatically engages Kill Switch + severs active connections when IP leaks to HK
+        final fakeSetup = _FakeSetupAction();
+        final trackingCore = _TrackingKillCore();
+        final container = ProviderContainer(
+          overrides: [
+            aiShieldCoreProvider.overrideWithValue(
+              CoreController.test(trackingCore),
+            ),
+            isStartProvider.overrideWith((_) => true),
+            setupActionProvider.overrideWith(() => fakeSetup),
+            currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+            profilesProvider.overrideWith(_TestProfiles.new),
+            groupsProvider.overrideWithBuild(
+              (_, _) => const [
+                Group(
+                  name: 'Mclash-AI-Ingress',
+                  type: GroupType.Fallback,
+                  now: 'US-Clean-01',
+                  all: [
+                    Proxy(name: 'US-Clean-01', type: 'ss'),
+                    Proxy(name: 'REJECT', type: 'Reject'),
+                  ],
+                ),
+              ],
+            ),
+            aiShieldAuditServiceProvider.overrideWithValue(
+              AiShieldAuditService(
+                portProbe: (_, _) async => true,
+                httpGet: (uri, {required proxyPort, required timeout}) async {
+                  if (uri.host == 'api.ipapi.is') {
+                    return (
+                      statusCode: 200,
+                      body: '{"location": {"country_code": "HK"}, "is_datacenter": true}',
+                      latencyMs: 35,
+                    );
+                  }
+                  return (
+                    statusCode: 200,
+                    body: 'ip=203.0.113.77\nloc=HK\ncolo=HKG\n',
+                    latencyMs: 30,
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+        addTearDown(() {
+          CoreController.resetInstance();
+          container.dispose();
+        });
+
+        container.read(beginnerHomeProvider.notifier).update(
+          (s) => s.copyWith(
+            profiles: const {
+              '1': BeginnerProfilePreset(
+                lanes: [
+                  ProxyLane(
+                    scene: LaneScene.ai,
+                    enable: true,
+                    target: BeginnerProxyTarget(
+                      groupName: 'PROXY',
+                      proxyName: 'US-Clean-01',
+                      countryCode: 'US',
+                    ),
+                  ),
+                ],
+              ),
+            },
+          ),
+        );
+
+        await container.read(aiShieldControllerProvider).runAuditAndEnforceGate();
+        final cfgAfterLeak = container.read(aiShieldConfigProvider);
+        expect(cfgAfterLeak.emergencyKillSwitch, isTrue);
+        expect(cfgAfterLeak.killSwitchReason, contains('HK'));
+        expect(fakeSetup.applyCheckedCalls, greaterThanOrEqualTo(1));
+        expect(trackingCore.closeConnectionsCalls, 1);
+      },
+    );
+
+    testWidgets(
+      'AiShieldView renders One-Click Kill Switch button and toggles manual lock cleanly',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1180, 960));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final fakeSetup = _FakeSetupAction();
+        final trackingCore = _TrackingKillCore();
+        final container = ProviderContainer(
+          overrides: [
+            aiShieldCoreProvider.overrideWithValue(
+              CoreController.test(trackingCore),
+            ),
+            isStartProvider.overrideWith((_) => true),
+            setupActionProvider.overrideWith(() => fakeSetup),
+            currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+            profilesProvider.overrideWith(_TestProfiles.new),
+            groupsProvider.overrideWithBuild(
+              (_, _) => const [
+                Group(
+                  name: 'Mclash-AI-Ingress',
+                  type: GroupType.Fallback,
+                  now: 'US-Clean-01',
+                  all: [
+                    Proxy(name: 'US-Clean-01', type: 'ss'),
+                    Proxy(name: 'REJECT', type: 'Reject'),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        );
+        addTearDown(() {
+          CoreController.resetInstance();
+          container.dispose();
+        });
+
+        container.read(beginnerHomeProvider.notifier).update(
+          (s) => s.copyWith(
+            aiShield: const AiShieldConfig(autoVerifyPurityOnSwitch: false),
+            profiles: const {
+              '1': BeginnerProfilePreset(
+                lanes: [
+                  ProxyLane(
+                    scene: LaneScene.ai,
+                    enable: true,
+                    target: BeginnerProxyTarget(
+                      groupName: 'PROXY',
+                      proxyName: 'US-Clean-01',
+                      countryCode: 'US',
+                    ),
+                  ),
+                ],
+              ),
+            },
+          ),
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: const MediaQuery(
+                data: MediaQueryData(
+                  size: Size(1180, 960),
+                  disableAnimations: true,
+                ),
+                child: AiShieldView(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Top bar keeps clean single Master CTA; manual cutoff test lives inside Pillar ③ (自动断网保护)
+        expect(
+          find.byKey(const ValueKey('ai-emergency-kill-switch-btn')),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const ValueKey('ai-pillar-killswitch')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('ai-emergency-kill-switch-btn')),
+          findsOneWidget,
+        );
+        expect(find.text('应急手动断流锁死测试'), findsOneWidget);
+
+        // Engage emergency cutoff -> locks AI traffic & DNS and severs open connections
+        await tester.tap(
+          find.byKey(const ValueKey('ai-emergency-kill-switch-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(container.read(aiShieldConfigProvider).emergencyKillSwitch, isTrue);
+        expect(trackingCore.closeConnectionsCalls, 1);
+        expect(
+          find.text('已开启紧急断流锁死 · AI 流量与 DNS 100% 阻断保护中'),
+          findsOneWidget,
+        );
+        expect(find.text('已自动跳闸保护'), findsOneWidget);
+
+        // Tap Disengage -> restores normal AI protection cleanly
+        await tester.tap(find.byKey(const ValueKey('ai-master-toggle-btn')));
+        await tester.pumpAndSettle();
+        expect(container.read(aiShieldConfigProvider).emergencyKillSwitch, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'v0.9.15 guards: OrderedMap DNS priority, dual-stack TUN IPv6 capture, full IPv6 redaction, and whitespace-tolerant residential parser',
+      () async {
+        // 1. Whitespace-padded & space-mixed residential inputs trim cleanly
+        final spaced = parseAiCustomProxyInput(
+          ' 154.23.45.67 : 5868 : user01 : pass01 ',
+        );
+        expect(spaced.entry, isNotNull);
+        expect(spaced.entry!.proxyConfig['username'], 'user01');
+        expect(spaced.entry!.proxyConfig['password'], 'pass01');
+
+        final spaceMixed = parseAiCustomProxyInput(
+          '154.23.45.67:5868 user02 pass02',
+        );
+        expect(spaceMixed.entry, isNotNull);
+        expect(spaceMixed.entry!.proxyConfig['username'], 'user02');
+        expect(spaceMixed.entry!.proxyConfig['password'], 'pass02');
+
+        // 2. Compressed IPv6 redaction leaves zero trailing hex segments exposed
+        final redacted = AiShieldAuditService.redactPlaintextIp(
+          'exit=2408:8207:1a2b::dead:beef backup=2400::cafe',
+        );
+        expect(redacted, isNot(contains('dead:beef')));
+        expect(redacted, isNot(contains('cafe')));
+
+        // 3. OrderedMap DNS priority puts custom host & AI rules BEFORE subscription geosite:!cn, plus TUN IPv6 capture
+        final domainHome = parseAiCustomProxyInput(
+          'socks5://u:p@home-gw.openai.com:1080#US-ISP',
+          countryCodeOverride: 'US',
+          relayViaDailyOverride: false,
+        ).entry!;
+
+        final prepared = await makeRealProfileTask(
+          MakeRealProfileState(
+            profilesPath: '/tmp/mclash-v0915-test',
+            profileId: 1,
+            rawConfig: {
+              'proxies': [
+                {'name': 'US-Clean-01', 'type': 'ss', 'server': '198.51.100.1', 'port': 443},
+              ],
+              'proxy-groups': [
+                {'name': 'PROXY', 'type': 'select', 'proxies': ['US-Clean-01']},
+              ],
+              'dns': {
+                'enable': true,
+                'enhanced-mode': 'fake-ip',
+                'nameserver': ['https://doh.pub/dns-query'],
+                'nameserver-policy': {
+                  'geosite:geolocation-!cn': 'https://airport-leak.example/dns-query',
+                },
+                'fake-ip-filter': ['*', 'geosite:geolocation-!cn', '+.lan'],
+              },
+              'rules': ['MATCH,PROXY'],
+            },
+            realPatchConfig: defaultClashConfig.copyWith(
+              ipv6: false,
+              tun: defaultTun.copyWith(enable: true),
+            ),
+            overrideDns: false,
+            appendSystemDns: false,
+            proxyGroups: const [],
+            rules: const [],
+            addedRules: const [],
+            defaultUA: 'MclashTest/1.0',
+            lanes: [
+              ProxyLane(
+                scene: LaneScene.ai,
+                enable: true,
+                target: BeginnerProxyTarget(
+                  groupName: kAiShieldBaseGroupName,
+                  proxyName: domainHome.name,
+                  countryCode: 'US',
+                ),
+              ),
+            ],
+            aiShield: AiShieldConfig(customProxies: [domainHome]),
+          ),
+        );
+
+        final doc = loadYaml(prepared.yaml) as YamlMap;
+        expect(doc['ipv6'], isTrue);
+        final tun = doc['tun'] as YamlMap;
+        expect(tun['mtu'], 1500);
+        expect(
+          List<String>.from(tun['inet6-address'] as List),
+          equals(['fdfe:dcba:9876::1/126']),
+        );
+        final dns = doc['dns'] as YamlMap;
+        expect(dns['ipv6'], isFalse);
+        final policyKeys = (dns['nameserver-policy'] as YamlMap).keys
+            .map((k) => k.toString())
+            .toList();
+        final idxCustom = policyKeys.indexOf('home-gw.openai.com');
+        final idxClaude = policyKeys.indexOf('+.claude.ai');
+        final idxRuleSet = policyKeys.indexOf('rule-set:mclash-AI-aicn');
+        final idxAirport = policyKeys.indexOf('geosite:geolocation-!cn');
+        expect(idxCustom, greaterThanOrEqualTo(0));
+        expect(idxCustom, lessThan(idxClaude));
+        expect(idxClaude, lessThan(idxRuleSet));
+        expect(idxRuleSet, lessThan(idxAirport));
+
+        final rules = List<String>.from(doc['rules'] as List);
+        expect(rules.first, 'IP-CIDR6,::/0,REJECT,no-resolve');
+        expect(
+          List<String>.from(dns['fake-ip-filter'] as List),
+          isNot(contains('*')),
+        );
       },
     );
   });

@@ -1,5 +1,6 @@
 export 'ai_shield/ai_shield.dart';
 export 'beginner_home.dart';
+export 'host_proxy_radar.dart';
 export 'morewater_theme.dart';
 export 'recommendations_view.dart';
 export 'service_diagnostics.dart';

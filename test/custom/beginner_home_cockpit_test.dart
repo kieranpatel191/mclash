@@ -6,6 +6,7 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -114,15 +115,21 @@ void main() {
         expect(find.text('一键开启深度代理'), findsOneWidget);
         expect(find.text('US-Deep-01'), findsOneWidget);
 
-        // 3. Domestic split-tunneling "有什么用？" dialog explains why closing proxy is unnecessary.
-        await tester.tap(find.text('有什么用？'));
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(
-          find.text('为什么有「国内外智能分流」？关代理不就直连了吗？'),
-          findsOneWidget,
+        // 3. Domestic split-tunneling capsule reveals explanation popover on hover without permanent prose clutter.
+        final splitCapsule = find.byKey(
+          const ValueKey('home-domestic-split-toggle'),
         );
-        await tester.tap(find.text('明白了'));
-        await tester.pump(const Duration(milliseconds: 300));
+        expect(splitCapsule, findsOneWidget);
+        final gesture = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        await gesture.addPointer(location: Offset.zero);
+        addTearDown(gesture.removePointer);
+        await gesture.moveTo(tester.getCenter(splitCapsule));
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(find.textContaining('国内外智能分流守护中'), findsOneWidget);
+        await gesture.moveTo(const Offset(2, 2));
+        await tester.pump(const Duration(milliseconds: 220));
 
         // 4. Clicking Custom mode expands Pro sidebar and enters Dashboard.
         await tester.tap(find.byKey(const ValueKey('home-mode-segment-custom')));

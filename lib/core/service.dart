@@ -390,10 +390,27 @@ class CoreService extends CoreHandlerInterface {
     try {
       final process = _process;
       final activeExec = _activeExecutablePath;
+      final wasWindowsHelper = _startedViaWindowsHelper;
       _process = null;
       _activeExecutablePath = null;
       _startedViaWindowsHelper = false;
       if (system.isWindows) {
+        if (wasWindowsHelper) {
+          try {
+            await _transport
+                .send(
+                  json.encode(
+                    Action(
+                      id: 'shutdown#${utils.id}',
+                      method: ActionMethod.shutdown,
+                      data: null,
+                    ),
+                  ),
+                )
+                .timeout(const Duration(milliseconds: 300));
+            await Future<void>.delayed(const Duration(milliseconds: 120));
+          } catch (_) {}
+        }
         await request.stopCoreByHelper();
       }
       if (process == null) {

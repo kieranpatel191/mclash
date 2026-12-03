@@ -823,8 +823,8 @@ return $default(_that.daily,_that.deep,_that.lanes);case _:
 }
 
 /// @nodoc
-@JsonSerializable()
 
+@JsonSerializable(explicitToJson: true)
 class _BeginnerProfilePreset implements BeginnerProfilePreset {
   const _BeginnerProfilePreset({this.daily, this.deep, final  List<ProxyLane> lanes = const []}): _lanes = lanes;
   factory _BeginnerProfilePreset.fromJson(Map<String, dynamic> json) => _$BeginnerProfilePresetFromJson(json);
@@ -927,9 +927,299 @@ $BeginnerProxyTargetCopyWith<$Res>? get deep {
 
 
 /// @nodoc
+mixin _$AiCustomProxyEntry {
+
+ String get id; String get name; String get protocol; String get countryCode; bool get relayViaDailyProxy; Map<String, dynamic> get proxyConfig; String get endpointHint; int get createdAtMs;
+/// Create a copy of AiCustomProxyEntry
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AiCustomProxyEntryCopyWith<AiCustomProxyEntry> get copyWith => _$AiCustomProxyEntryCopyWithImpl<AiCustomProxyEntry>(this as AiCustomProxyEntry, _$identity);
+
+  /// Serializes this AiCustomProxyEntry to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AiCustomProxyEntry&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.protocol, protocol) || other.protocol == protocol)&&(identical(other.countryCode, countryCode) || other.countryCode == countryCode)&&(identical(other.relayViaDailyProxy, relayViaDailyProxy) || other.relayViaDailyProxy == relayViaDailyProxy)&&const DeepCollectionEquality().equals(other.proxyConfig, proxyConfig)&&(identical(other.endpointHint, endpointHint) || other.endpointHint == endpointHint)&&(identical(other.createdAtMs, createdAtMs) || other.createdAtMs == createdAtMs));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,id,name,protocol,countryCode,relayViaDailyProxy,const DeepCollectionEquality().hash(proxyConfig),endpointHint,createdAtMs);
+
+@override
+String toString() {
+  return 'AiCustomProxyEntry(id: $id, name: $name, protocol: $protocol, countryCode: $countryCode, relayViaDailyProxy: $relayViaDailyProxy, proxyConfig: $proxyConfig, endpointHint: $endpointHint, createdAtMs: $createdAtMs)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AiCustomProxyEntryCopyWith<$Res>  {
+  factory $AiCustomProxyEntryCopyWith(AiCustomProxyEntry value, $Res Function(AiCustomProxyEntry) _then) = _$AiCustomProxyEntryCopyWithImpl;
+@useResult
+$Res call({
+ String id, String name, String protocol, String countryCode, bool relayViaDailyProxy, Map<String, dynamic> proxyConfig, String endpointHint, int createdAtMs
+});
+
+
+
+
+}
+/// @nodoc
+class _$AiCustomProxyEntryCopyWithImpl<$Res>
+    implements $AiCustomProxyEntryCopyWith<$Res> {
+  _$AiCustomProxyEntryCopyWithImpl(this._self, this._then);
+
+  final AiCustomProxyEntry _self;
+  final $Res Function(AiCustomProxyEntry) _then;
+
+/// Create a copy of AiCustomProxyEntry
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? protocol = null,Object? countryCode = null,Object? relayViaDailyProxy = null,Object? proxyConfig = null,Object? endpointHint = null,Object? createdAtMs = null,}) {
+  return _then(_self.copyWith(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,protocol: null == protocol ? _self.protocol : protocol // ignore: cast_nullable_to_non_nullable
+as String,countryCode: null == countryCode ? _self.countryCode : countryCode // ignore: cast_nullable_to_non_nullable
+as String,relayViaDailyProxy: null == relayViaDailyProxy ? _self.relayViaDailyProxy : relayViaDailyProxy // ignore: cast_nullable_to_non_nullable
+as bool,proxyConfig: null == proxyConfig ? _self.proxyConfig : proxyConfig // ignore: cast_nullable_to_non_nullable
+as Map<String, dynamic>,endpointHint: null == endpointHint ? _self.endpointHint : endpointHint // ignore: cast_nullable_to_non_nullable
+as String,createdAtMs: null == createdAtMs ? _self.createdAtMs : createdAtMs // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [AiCustomProxyEntry].
+extension AiCustomProxyEntryPatterns on AiCustomProxyEntry {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _AiCustomProxyEntry value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _AiCustomProxyEntry() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _AiCustomProxyEntry value)  $default,){
+final _that = this;
+switch (_that) {
+case _AiCustomProxyEntry():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _AiCustomProxyEntry value)?  $default,){
+final _that = this;
+switch (_that) {
+case _AiCustomProxyEntry() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String protocol,  String countryCode,  bool relayViaDailyProxy,  Map<String, dynamic> proxyConfig,  String endpointHint,  int createdAtMs)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _AiCustomProxyEntry() when $default != null:
+return $default(_that.id,_that.name,_that.protocol,_that.countryCode,_that.relayViaDailyProxy,_that.proxyConfig,_that.endpointHint,_that.createdAtMs);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String protocol,  String countryCode,  bool relayViaDailyProxy,  Map<String, dynamic> proxyConfig,  String endpointHint,  int createdAtMs)  $default,) {final _that = this;
+switch (_that) {
+case _AiCustomProxyEntry():
+return $default(_that.id,_that.name,_that.protocol,_that.countryCode,_that.relayViaDailyProxy,_that.proxyConfig,_that.endpointHint,_that.createdAtMs);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String protocol,  String countryCode,  bool relayViaDailyProxy,  Map<String, dynamic> proxyConfig,  String endpointHint,  int createdAtMs)?  $default,) {final _that = this;
+switch (_that) {
+case _AiCustomProxyEntry() when $default != null:
+return $default(_that.id,_that.name,_that.protocol,_that.countryCode,_that.relayViaDailyProxy,_that.proxyConfig,_that.endpointHint,_that.createdAtMs);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+@JsonSerializable(explicitToJson: true)
+class _AiCustomProxyEntry implements AiCustomProxyEntry {
+  const _AiCustomProxyEntry({required this.id, required this.name, required this.protocol, this.countryCode = 'US', this.relayViaDailyProxy = false, final  Map<String, dynamic> proxyConfig = const <String, dynamic>{}, this.endpointHint = '', this.createdAtMs = 0}): _proxyConfig = proxyConfig;
+  factory _AiCustomProxyEntry.fromJson(Map<String, dynamic> json) => _$AiCustomProxyEntryFromJson(json);
+
+@override final  String id;
+@override final  String name;
+@override final  String protocol;
+@override@JsonKey() final  String countryCode;
+@override@JsonKey() final  bool relayViaDailyProxy;
+ final  Map<String, dynamic> _proxyConfig;
+@override@JsonKey() Map<String, dynamic> get proxyConfig {
+  if (_proxyConfig is EqualUnmodifiableMapView) return _proxyConfig;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableMapView(_proxyConfig);
+}
+
+@override@JsonKey() final  String endpointHint;
+@override@JsonKey() final  int createdAtMs;
+
+/// Create a copy of AiCustomProxyEntry
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$AiCustomProxyEntryCopyWith<_AiCustomProxyEntry> get copyWith => __$AiCustomProxyEntryCopyWithImpl<_AiCustomProxyEntry>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$AiCustomProxyEntryToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AiCustomProxyEntry&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.protocol, protocol) || other.protocol == protocol)&&(identical(other.countryCode, countryCode) || other.countryCode == countryCode)&&(identical(other.relayViaDailyProxy, relayViaDailyProxy) || other.relayViaDailyProxy == relayViaDailyProxy)&&const DeepCollectionEquality().equals(other._proxyConfig, _proxyConfig)&&(identical(other.endpointHint, endpointHint) || other.endpointHint == endpointHint)&&(identical(other.createdAtMs, createdAtMs) || other.createdAtMs == createdAtMs));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,id,name,protocol,countryCode,relayViaDailyProxy,const DeepCollectionEquality().hash(_proxyConfig),endpointHint,createdAtMs);
+
+@override
+String toString() {
+  return 'AiCustomProxyEntry(id: $id, name: $name, protocol: $protocol, countryCode: $countryCode, relayViaDailyProxy: $relayViaDailyProxy, proxyConfig: $proxyConfig, endpointHint: $endpointHint, createdAtMs: $createdAtMs)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$AiCustomProxyEntryCopyWith<$Res> implements $AiCustomProxyEntryCopyWith<$Res> {
+  factory _$AiCustomProxyEntryCopyWith(_AiCustomProxyEntry value, $Res Function(_AiCustomProxyEntry) _then) = __$AiCustomProxyEntryCopyWithImpl;
+@override @useResult
+$Res call({
+ String id, String name, String protocol, String countryCode, bool relayViaDailyProxy, Map<String, dynamic> proxyConfig, String endpointHint, int createdAtMs
+});
+
+
+
+
+}
+/// @nodoc
+class __$AiCustomProxyEntryCopyWithImpl<$Res>
+    implements _$AiCustomProxyEntryCopyWith<$Res> {
+  __$AiCustomProxyEntryCopyWithImpl(this._self, this._then);
+
+  final _AiCustomProxyEntry _self;
+  final $Res Function(_AiCustomProxyEntry) _then;
+
+/// Create a copy of AiCustomProxyEntry
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? protocol = null,Object? countryCode = null,Object? relayViaDailyProxy = null,Object? proxyConfig = null,Object? endpointHint = null,Object? createdAtMs = null,}) {
+  return _then(_AiCustomProxyEntry(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,protocol: null == protocol ? _self.protocol : protocol // ignore: cast_nullable_to_non_nullable
+as String,countryCode: null == countryCode ? _self.countryCode : countryCode // ignore: cast_nullable_to_non_nullable
+as String,relayViaDailyProxy: null == relayViaDailyProxy ? _self.relayViaDailyProxy : relayViaDailyProxy // ignore: cast_nullable_to_non_nullable
+as bool,proxyConfig: null == proxyConfig ? _self._proxyConfig : proxyConfig // ignore: cast_nullable_to_non_nullable
+as Map<String, dynamic>,endpointHint: null == endpointHint ? _self.endpointHint : endpointHint // ignore: cast_nullable_to_non_nullable
+as String,createdAtMs: null == createdAtMs ? _self.createdAtMs : createdAtMs // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+
+/// @nodoc
 mixin _$AiShieldConfig {
 
- bool get dedicatedIngressEnabled; int get dedicatedPort; bool get strictFailClosed; bool get allowSameCountryFailover; bool get pinBrowserAuthDomains; bool get blockAgentTelemetryDomains; bool get autoVerifyPurityOnSwitch; bool get allowAnonymousPurityCheck;
+ bool get dedicatedIngressEnabled; int get dedicatedPort; bool get strictFailClosed; bool get emergencyKillSwitch; String? get killSwitchReason; bool get allowSameCountryFailover; bool get pinBrowserAuthDomains; bool get blockAgentTelemetryDomains; bool get autoVerifyPurityOnSwitch; bool get allowAnonymousPurityCheck; bool get autoHandoverOnProfileSwitch; List<AiCustomProxyEntry> get customProxies;
 /// Create a copy of AiShieldConfig
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -942,16 +1232,16 @@ $AiShieldConfigCopyWith<AiShieldConfig> get copyWith => _$AiShieldConfigCopyWith
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AiShieldConfig&&(identical(other.dedicatedIngressEnabled, dedicatedIngressEnabled) || other.dedicatedIngressEnabled == dedicatedIngressEnabled)&&(identical(other.dedicatedPort, dedicatedPort) || other.dedicatedPort == dedicatedPort)&&(identical(other.strictFailClosed, strictFailClosed) || other.strictFailClosed == strictFailClosed)&&(identical(other.allowSameCountryFailover, allowSameCountryFailover) || other.allowSameCountryFailover == allowSameCountryFailover)&&(identical(other.pinBrowserAuthDomains, pinBrowserAuthDomains) || other.pinBrowserAuthDomains == pinBrowserAuthDomains)&&(identical(other.blockAgentTelemetryDomains, blockAgentTelemetryDomains) || other.blockAgentTelemetryDomains == blockAgentTelemetryDomains)&&(identical(other.autoVerifyPurityOnSwitch, autoVerifyPurityOnSwitch) || other.autoVerifyPurityOnSwitch == autoVerifyPurityOnSwitch)&&(identical(other.allowAnonymousPurityCheck, allowAnonymousPurityCheck) || other.allowAnonymousPurityCheck == allowAnonymousPurityCheck));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AiShieldConfig&&(identical(other.dedicatedIngressEnabled, dedicatedIngressEnabled) || other.dedicatedIngressEnabled == dedicatedIngressEnabled)&&(identical(other.dedicatedPort, dedicatedPort) || other.dedicatedPort == dedicatedPort)&&(identical(other.strictFailClosed, strictFailClosed) || other.strictFailClosed == strictFailClosed)&&(identical(other.emergencyKillSwitch, emergencyKillSwitch) || other.emergencyKillSwitch == emergencyKillSwitch)&&(identical(other.killSwitchReason, killSwitchReason) || other.killSwitchReason == killSwitchReason)&&(identical(other.allowSameCountryFailover, allowSameCountryFailover) || other.allowSameCountryFailover == allowSameCountryFailover)&&(identical(other.pinBrowserAuthDomains, pinBrowserAuthDomains) || other.pinBrowserAuthDomains == pinBrowserAuthDomains)&&(identical(other.blockAgentTelemetryDomains, blockAgentTelemetryDomains) || other.blockAgentTelemetryDomains == blockAgentTelemetryDomains)&&(identical(other.autoVerifyPurityOnSwitch, autoVerifyPurityOnSwitch) || other.autoVerifyPurityOnSwitch == autoVerifyPurityOnSwitch)&&(identical(other.allowAnonymousPurityCheck, allowAnonymousPurityCheck) || other.allowAnonymousPurityCheck == allowAnonymousPurityCheck)&&(identical(other.autoHandoverOnProfileSwitch, autoHandoverOnProfileSwitch) || other.autoHandoverOnProfileSwitch == autoHandoverOnProfileSwitch)&&const DeepCollectionEquality().equals(other.customProxies, customProxies));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,dedicatedIngressEnabled,dedicatedPort,strictFailClosed,allowSameCountryFailover,pinBrowserAuthDomains,blockAgentTelemetryDomains,autoVerifyPurityOnSwitch,allowAnonymousPurityCheck);
+int get hashCode => Object.hash(runtimeType,dedicatedIngressEnabled,dedicatedPort,strictFailClosed,emergencyKillSwitch,killSwitchReason,allowSameCountryFailover,pinBrowserAuthDomains,blockAgentTelemetryDomains,autoVerifyPurityOnSwitch,allowAnonymousPurityCheck,autoHandoverOnProfileSwitch,const DeepCollectionEquality().hash(customProxies));
 
 @override
 String toString() {
-  return 'AiShieldConfig(dedicatedIngressEnabled: $dedicatedIngressEnabled, dedicatedPort: $dedicatedPort, strictFailClosed: $strictFailClosed, allowSameCountryFailover: $allowSameCountryFailover, pinBrowserAuthDomains: $pinBrowserAuthDomains, blockAgentTelemetryDomains: $blockAgentTelemetryDomains, autoVerifyPurityOnSwitch: $autoVerifyPurityOnSwitch, allowAnonymousPurityCheck: $allowAnonymousPurityCheck)';
+  return 'AiShieldConfig(dedicatedIngressEnabled: $dedicatedIngressEnabled, dedicatedPort: $dedicatedPort, strictFailClosed: $strictFailClosed, emergencyKillSwitch: $emergencyKillSwitch, killSwitchReason: $killSwitchReason, allowSameCountryFailover: $allowSameCountryFailover, pinBrowserAuthDomains: $pinBrowserAuthDomains, blockAgentTelemetryDomains: $blockAgentTelemetryDomains, autoVerifyPurityOnSwitch: $autoVerifyPurityOnSwitch, allowAnonymousPurityCheck: $allowAnonymousPurityCheck, autoHandoverOnProfileSwitch: $autoHandoverOnProfileSwitch, customProxies: $customProxies)';
 }
 
 
@@ -962,7 +1252,7 @@ abstract mixin class $AiShieldConfigCopyWith<$Res>  {
   factory $AiShieldConfigCopyWith(AiShieldConfig value, $Res Function(AiShieldConfig) _then) = _$AiShieldConfigCopyWithImpl;
 @useResult
 $Res call({
- bool dedicatedIngressEnabled, int dedicatedPort, bool strictFailClosed, bool allowSameCountryFailover, bool pinBrowserAuthDomains, bool blockAgentTelemetryDomains, bool autoVerifyPurityOnSwitch, bool allowAnonymousPurityCheck
+ bool dedicatedIngressEnabled, int dedicatedPort, bool strictFailClosed, bool emergencyKillSwitch, String? killSwitchReason, bool allowSameCountryFailover, bool pinBrowserAuthDomains, bool blockAgentTelemetryDomains, bool autoVerifyPurityOnSwitch, bool allowAnonymousPurityCheck, bool autoHandoverOnProfileSwitch, List<AiCustomProxyEntry> customProxies
 });
 
 
@@ -979,17 +1269,21 @@ class _$AiShieldConfigCopyWithImpl<$Res>
 
 /// Create a copy of AiShieldConfig
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? dedicatedIngressEnabled = null,Object? dedicatedPort = null,Object? strictFailClosed = null,Object? allowSameCountryFailover = null,Object? pinBrowserAuthDomains = null,Object? blockAgentTelemetryDomains = null,Object? autoVerifyPurityOnSwitch = null,Object? allowAnonymousPurityCheck = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? dedicatedIngressEnabled = null,Object? dedicatedPort = null,Object? strictFailClosed = null,Object? emergencyKillSwitch = null,Object? killSwitchReason = freezed,Object? allowSameCountryFailover = null,Object? pinBrowserAuthDomains = null,Object? blockAgentTelemetryDomains = null,Object? autoVerifyPurityOnSwitch = null,Object? allowAnonymousPurityCheck = null,Object? autoHandoverOnProfileSwitch = null,Object? customProxies = null,}) {
   return _then(_self.copyWith(
 dedicatedIngressEnabled: null == dedicatedIngressEnabled ? _self.dedicatedIngressEnabled : dedicatedIngressEnabled // ignore: cast_nullable_to_non_nullable
 as bool,dedicatedPort: null == dedicatedPort ? _self.dedicatedPort : dedicatedPort // ignore: cast_nullable_to_non_nullable
 as int,strictFailClosed: null == strictFailClosed ? _self.strictFailClosed : strictFailClosed // ignore: cast_nullable_to_non_nullable
-as bool,allowSameCountryFailover: null == allowSameCountryFailover ? _self.allowSameCountryFailover : allowSameCountryFailover // ignore: cast_nullable_to_non_nullable
+as bool,emergencyKillSwitch: null == emergencyKillSwitch ? _self.emergencyKillSwitch : emergencyKillSwitch // ignore: cast_nullable_to_non_nullable
+as bool,killSwitchReason: freezed == killSwitchReason ? _self.killSwitchReason : killSwitchReason // ignore: cast_nullable_to_non_nullable
+as String?,allowSameCountryFailover: null == allowSameCountryFailover ? _self.allowSameCountryFailover : allowSameCountryFailover // ignore: cast_nullable_to_non_nullable
 as bool,pinBrowserAuthDomains: null == pinBrowserAuthDomains ? _self.pinBrowserAuthDomains : pinBrowserAuthDomains // ignore: cast_nullable_to_non_nullable
 as bool,blockAgentTelemetryDomains: null == blockAgentTelemetryDomains ? _self.blockAgentTelemetryDomains : blockAgentTelemetryDomains // ignore: cast_nullable_to_non_nullable
 as bool,autoVerifyPurityOnSwitch: null == autoVerifyPurityOnSwitch ? _self.autoVerifyPurityOnSwitch : autoVerifyPurityOnSwitch // ignore: cast_nullable_to_non_nullable
 as bool,allowAnonymousPurityCheck: null == allowAnonymousPurityCheck ? _self.allowAnonymousPurityCheck : allowAnonymousPurityCheck // ignore: cast_nullable_to_non_nullable
-as bool,
+as bool,autoHandoverOnProfileSwitch: null == autoHandoverOnProfileSwitch ? _self.autoHandoverOnProfileSwitch : autoHandoverOnProfileSwitch // ignore: cast_nullable_to_non_nullable
+as bool,customProxies: null == customProxies ? _self.customProxies : customProxies // ignore: cast_nullable_to_non_nullable
+as List<AiCustomProxyEntry>,
   ));
 }
 
@@ -1074,10 +1368,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool emergencyKillSwitch,  String? killSwitchReason,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck,  bool autoHandoverOnProfileSwitch,  List<AiCustomProxyEntry> customProxies)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AiShieldConfig() when $default != null:
-return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck);case _:
+return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.emergencyKillSwitch,_that.killSwitchReason,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck,_that.autoHandoverOnProfileSwitch,_that.customProxies);case _:
   return orElse();
 
 }
@@ -1095,10 +1389,10 @@ return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFa
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool emergencyKillSwitch,  String? killSwitchReason,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck,  bool autoHandoverOnProfileSwitch,  List<AiCustomProxyEntry> customProxies)  $default,) {final _that = this;
 switch (_that) {
 case _AiShieldConfig():
-return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck);case _:
+return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.emergencyKillSwitch,_that.killSwitchReason,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck,_that.autoHandoverOnProfileSwitch,_that.customProxies);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -1115,10 +1409,10 @@ return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFa
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool emergencyKillSwitch,  String? killSwitchReason,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck,  bool autoHandoverOnProfileSwitch,  List<AiCustomProxyEntry> customProxies)?  $default,) {final _that = this;
 switch (_that) {
 case _AiShieldConfig() when $default != null:
-return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck);case _:
+return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.emergencyKillSwitch,_that.killSwitchReason,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck,_that.autoHandoverOnProfileSwitch,_that.customProxies);case _:
   return null;
 
 }
@@ -1127,20 +1421,30 @@ return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFa
 }
 
 /// @nodoc
-@JsonSerializable()
 
+@JsonSerializable(explicitToJson: true)
 class _AiShieldConfig implements AiShieldConfig {
-  const _AiShieldConfig({this.dedicatedIngressEnabled = true, this.dedicatedPort = 27890, this.strictFailClosed = true, this.allowSameCountryFailover = false, this.pinBrowserAuthDomains = true, this.blockAgentTelemetryDomains = true, this.autoVerifyPurityOnSwitch = true, this.allowAnonymousPurityCheck = true});
+  const _AiShieldConfig({this.dedicatedIngressEnabled = true, this.dedicatedPort = 27890, this.strictFailClosed = true, this.emergencyKillSwitch = false, this.killSwitchReason, this.allowSameCountryFailover = false, this.pinBrowserAuthDomains = true, this.blockAgentTelemetryDomains = true, this.autoVerifyPurityOnSwitch = true, this.allowAnonymousPurityCheck = true, this.autoHandoverOnProfileSwitch = true, final  List<AiCustomProxyEntry> customProxies = const <AiCustomProxyEntry>[]}): _customProxies = customProxies;
   factory _AiShieldConfig.fromJson(Map<String, dynamic> json) => _$AiShieldConfigFromJson(json);
 
 @override@JsonKey() final  bool dedicatedIngressEnabled;
 @override@JsonKey() final  int dedicatedPort;
 @override@JsonKey() final  bool strictFailClosed;
+@override@JsonKey() final  bool emergencyKillSwitch;
+@override final  String? killSwitchReason;
 @override@JsonKey() final  bool allowSameCountryFailover;
 @override@JsonKey() final  bool pinBrowserAuthDomains;
 @override@JsonKey() final  bool blockAgentTelemetryDomains;
 @override@JsonKey() final  bool autoVerifyPurityOnSwitch;
 @override@JsonKey() final  bool allowAnonymousPurityCheck;
+@override@JsonKey() final  bool autoHandoverOnProfileSwitch;
+ final  List<AiCustomProxyEntry> _customProxies;
+@override@JsonKey() List<AiCustomProxyEntry> get customProxies {
+  if (_customProxies is EqualUnmodifiableListView) return _customProxies;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_customProxies);
+}
+
 
 /// Create a copy of AiShieldConfig
 /// with the given fields replaced by the non-null parameter values.
@@ -1155,16 +1459,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AiShieldConfig&&(identical(other.dedicatedIngressEnabled, dedicatedIngressEnabled) || other.dedicatedIngressEnabled == dedicatedIngressEnabled)&&(identical(other.dedicatedPort, dedicatedPort) || other.dedicatedPort == dedicatedPort)&&(identical(other.strictFailClosed, strictFailClosed) || other.strictFailClosed == strictFailClosed)&&(identical(other.allowSameCountryFailover, allowSameCountryFailover) || other.allowSameCountryFailover == allowSameCountryFailover)&&(identical(other.pinBrowserAuthDomains, pinBrowserAuthDomains) || other.pinBrowserAuthDomains == pinBrowserAuthDomains)&&(identical(other.blockAgentTelemetryDomains, blockAgentTelemetryDomains) || other.blockAgentTelemetryDomains == blockAgentTelemetryDomains)&&(identical(other.autoVerifyPurityOnSwitch, autoVerifyPurityOnSwitch) || other.autoVerifyPurityOnSwitch == autoVerifyPurityOnSwitch)&&(identical(other.allowAnonymousPurityCheck, allowAnonymousPurityCheck) || other.allowAnonymousPurityCheck == allowAnonymousPurityCheck));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AiShieldConfig&&(identical(other.dedicatedIngressEnabled, dedicatedIngressEnabled) || other.dedicatedIngressEnabled == dedicatedIngressEnabled)&&(identical(other.dedicatedPort, dedicatedPort) || other.dedicatedPort == dedicatedPort)&&(identical(other.strictFailClosed, strictFailClosed) || other.strictFailClosed == strictFailClosed)&&(identical(other.emergencyKillSwitch, emergencyKillSwitch) || other.emergencyKillSwitch == emergencyKillSwitch)&&(identical(other.killSwitchReason, killSwitchReason) || other.killSwitchReason == killSwitchReason)&&(identical(other.allowSameCountryFailover, allowSameCountryFailover) || other.allowSameCountryFailover == allowSameCountryFailover)&&(identical(other.pinBrowserAuthDomains, pinBrowserAuthDomains) || other.pinBrowserAuthDomains == pinBrowserAuthDomains)&&(identical(other.blockAgentTelemetryDomains, blockAgentTelemetryDomains) || other.blockAgentTelemetryDomains == blockAgentTelemetryDomains)&&(identical(other.autoVerifyPurityOnSwitch, autoVerifyPurityOnSwitch) || other.autoVerifyPurityOnSwitch == autoVerifyPurityOnSwitch)&&(identical(other.allowAnonymousPurityCheck, allowAnonymousPurityCheck) || other.allowAnonymousPurityCheck == allowAnonymousPurityCheck)&&(identical(other.autoHandoverOnProfileSwitch, autoHandoverOnProfileSwitch) || other.autoHandoverOnProfileSwitch == autoHandoverOnProfileSwitch)&&const DeepCollectionEquality().equals(other._customProxies, _customProxies));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,dedicatedIngressEnabled,dedicatedPort,strictFailClosed,allowSameCountryFailover,pinBrowserAuthDomains,blockAgentTelemetryDomains,autoVerifyPurityOnSwitch,allowAnonymousPurityCheck);
+int get hashCode => Object.hash(runtimeType,dedicatedIngressEnabled,dedicatedPort,strictFailClosed,emergencyKillSwitch,killSwitchReason,allowSameCountryFailover,pinBrowserAuthDomains,blockAgentTelemetryDomains,autoVerifyPurityOnSwitch,allowAnonymousPurityCheck,autoHandoverOnProfileSwitch,const DeepCollectionEquality().hash(_customProxies));
 
 @override
 String toString() {
-  return 'AiShieldConfig(dedicatedIngressEnabled: $dedicatedIngressEnabled, dedicatedPort: $dedicatedPort, strictFailClosed: $strictFailClosed, allowSameCountryFailover: $allowSameCountryFailover, pinBrowserAuthDomains: $pinBrowserAuthDomains, blockAgentTelemetryDomains: $blockAgentTelemetryDomains, autoVerifyPurityOnSwitch: $autoVerifyPurityOnSwitch, allowAnonymousPurityCheck: $allowAnonymousPurityCheck)';
+  return 'AiShieldConfig(dedicatedIngressEnabled: $dedicatedIngressEnabled, dedicatedPort: $dedicatedPort, strictFailClosed: $strictFailClosed, emergencyKillSwitch: $emergencyKillSwitch, killSwitchReason: $killSwitchReason, allowSameCountryFailover: $allowSameCountryFailover, pinBrowserAuthDomains: $pinBrowserAuthDomains, blockAgentTelemetryDomains: $blockAgentTelemetryDomains, autoVerifyPurityOnSwitch: $autoVerifyPurityOnSwitch, allowAnonymousPurityCheck: $allowAnonymousPurityCheck, autoHandoverOnProfileSwitch: $autoHandoverOnProfileSwitch, customProxies: $customProxies)';
 }
 
 
@@ -1175,7 +1479,7 @@ abstract mixin class _$AiShieldConfigCopyWith<$Res> implements $AiShieldConfigCo
   factory _$AiShieldConfigCopyWith(_AiShieldConfig value, $Res Function(_AiShieldConfig) _then) = __$AiShieldConfigCopyWithImpl;
 @override @useResult
 $Res call({
- bool dedicatedIngressEnabled, int dedicatedPort, bool strictFailClosed, bool allowSameCountryFailover, bool pinBrowserAuthDomains, bool blockAgentTelemetryDomains, bool autoVerifyPurityOnSwitch, bool allowAnonymousPurityCheck
+ bool dedicatedIngressEnabled, int dedicatedPort, bool strictFailClosed, bool emergencyKillSwitch, String? killSwitchReason, bool allowSameCountryFailover, bool pinBrowserAuthDomains, bool blockAgentTelemetryDomains, bool autoVerifyPurityOnSwitch, bool allowAnonymousPurityCheck, bool autoHandoverOnProfileSwitch, List<AiCustomProxyEntry> customProxies
 });
 
 
@@ -1192,17 +1496,21 @@ class __$AiShieldConfigCopyWithImpl<$Res>
 
 /// Create a copy of AiShieldConfig
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? dedicatedIngressEnabled = null,Object? dedicatedPort = null,Object? strictFailClosed = null,Object? allowSameCountryFailover = null,Object? pinBrowserAuthDomains = null,Object? blockAgentTelemetryDomains = null,Object? autoVerifyPurityOnSwitch = null,Object? allowAnonymousPurityCheck = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? dedicatedIngressEnabled = null,Object? dedicatedPort = null,Object? strictFailClosed = null,Object? emergencyKillSwitch = null,Object? killSwitchReason = freezed,Object? allowSameCountryFailover = null,Object? pinBrowserAuthDomains = null,Object? blockAgentTelemetryDomains = null,Object? autoVerifyPurityOnSwitch = null,Object? allowAnonymousPurityCheck = null,Object? autoHandoverOnProfileSwitch = null,Object? customProxies = null,}) {
   return _then(_AiShieldConfig(
 dedicatedIngressEnabled: null == dedicatedIngressEnabled ? _self.dedicatedIngressEnabled : dedicatedIngressEnabled // ignore: cast_nullable_to_non_nullable
 as bool,dedicatedPort: null == dedicatedPort ? _self.dedicatedPort : dedicatedPort // ignore: cast_nullable_to_non_nullable
 as int,strictFailClosed: null == strictFailClosed ? _self.strictFailClosed : strictFailClosed // ignore: cast_nullable_to_non_nullable
-as bool,allowSameCountryFailover: null == allowSameCountryFailover ? _self.allowSameCountryFailover : allowSameCountryFailover // ignore: cast_nullable_to_non_nullable
+as bool,emergencyKillSwitch: null == emergencyKillSwitch ? _self.emergencyKillSwitch : emergencyKillSwitch // ignore: cast_nullable_to_non_nullable
+as bool,killSwitchReason: freezed == killSwitchReason ? _self.killSwitchReason : killSwitchReason // ignore: cast_nullable_to_non_nullable
+as String?,allowSameCountryFailover: null == allowSameCountryFailover ? _self.allowSameCountryFailover : allowSameCountryFailover // ignore: cast_nullable_to_non_nullable
 as bool,pinBrowserAuthDomains: null == pinBrowserAuthDomains ? _self.pinBrowserAuthDomains : pinBrowserAuthDomains // ignore: cast_nullable_to_non_nullable
 as bool,blockAgentTelemetryDomains: null == blockAgentTelemetryDomains ? _self.blockAgentTelemetryDomains : blockAgentTelemetryDomains // ignore: cast_nullable_to_non_nullable
 as bool,autoVerifyPurityOnSwitch: null == autoVerifyPurityOnSwitch ? _self.autoVerifyPurityOnSwitch : autoVerifyPurityOnSwitch // ignore: cast_nullable_to_non_nullable
 as bool,allowAnonymousPurityCheck: null == allowAnonymousPurityCheck ? _self.allowAnonymousPurityCheck : allowAnonymousPurityCheck // ignore: cast_nullable_to_non_nullable
-as bool,
+as bool,autoHandoverOnProfileSwitch: null == autoHandoverOnProfileSwitch ? _self.autoHandoverOnProfileSwitch : autoHandoverOnProfileSwitch // ignore: cast_nullable_to_non_nullable
+as bool,customProxies: null == customProxies ? _self._customProxies : customProxies // ignore: cast_nullable_to_non_nullable
+as List<AiCustomProxyEntry>,
   ));
 }
 
@@ -1213,7 +1521,7 @@ as bool,
 /// @nodoc
 mixin _$BeginnerHomeProps {
 
- List<BeginnerHomeModule> get modules; Map<String, BeginnerProfilePreset> get profiles; List<RecommendationItem> get recommendations; bool get onboardingDismissed; AiShieldConfig get aiShield;
+ List<BeginnerHomeModule> get modules; Map<String, BeginnerProfilePreset> get profiles; List<RecommendationItem> get recommendations; bool get onboardingDismissed; String get preferredMode; bool get tunBypassIntranet; AiShieldConfig get aiShield;
 /// Create a copy of BeginnerHomeProps
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1226,16 +1534,16 @@ $BeginnerHomePropsCopyWith<BeginnerHomeProps> get copyWith => _$BeginnerHomeProp
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is BeginnerHomeProps&&const DeepCollectionEquality().equals(other.modules, modules)&&const DeepCollectionEquality().equals(other.profiles, profiles)&&const DeepCollectionEquality().equals(other.recommendations, recommendations)&&(identical(other.onboardingDismissed, onboardingDismissed) || other.onboardingDismissed == onboardingDismissed)&&(identical(other.aiShield, aiShield) || other.aiShield == aiShield));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is BeginnerHomeProps&&const DeepCollectionEquality().equals(other.modules, modules)&&const DeepCollectionEquality().equals(other.profiles, profiles)&&const DeepCollectionEquality().equals(other.recommendations, recommendations)&&(identical(other.onboardingDismissed, onboardingDismissed) || other.onboardingDismissed == onboardingDismissed)&&(identical(other.preferredMode, preferredMode) || other.preferredMode == preferredMode)&&(identical(other.tunBypassIntranet, tunBypassIntranet) || other.tunBypassIntranet == tunBypassIntranet)&&(identical(other.aiShield, aiShield) || other.aiShield == aiShield));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(modules),const DeepCollectionEquality().hash(profiles),const DeepCollectionEquality().hash(recommendations),onboardingDismissed,aiShield);
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(modules),const DeepCollectionEquality().hash(profiles),const DeepCollectionEquality().hash(recommendations),onboardingDismissed,preferredMode,tunBypassIntranet,aiShield);
 
 @override
 String toString() {
-  return 'BeginnerHomeProps(modules: $modules, profiles: $profiles, recommendations: $recommendations, onboardingDismissed: $onboardingDismissed, aiShield: $aiShield)';
+  return 'BeginnerHomeProps(modules: $modules, profiles: $profiles, recommendations: $recommendations, onboardingDismissed: $onboardingDismissed, preferredMode: $preferredMode, tunBypassIntranet: $tunBypassIntranet, aiShield: $aiShield)';
 }
 
 
@@ -1246,7 +1554,7 @@ abstract mixin class $BeginnerHomePropsCopyWith<$Res>  {
   factory $BeginnerHomePropsCopyWith(BeginnerHomeProps value, $Res Function(BeginnerHomeProps) _then) = _$BeginnerHomePropsCopyWithImpl;
 @useResult
 $Res call({
- List<BeginnerHomeModule> modules, Map<String, BeginnerProfilePreset> profiles, List<RecommendationItem> recommendations, bool onboardingDismissed, AiShieldConfig aiShield
+ List<BeginnerHomeModule> modules, Map<String, BeginnerProfilePreset> profiles, List<RecommendationItem> recommendations, bool onboardingDismissed, String preferredMode, bool tunBypassIntranet, AiShieldConfig aiShield
 });
 
 
@@ -1263,12 +1571,14 @@ class _$BeginnerHomePropsCopyWithImpl<$Res>
 
 /// Create a copy of BeginnerHomeProps
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? modules = null,Object? profiles = null,Object? recommendations = null,Object? onboardingDismissed = null,Object? aiShield = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? modules = null,Object? profiles = null,Object? recommendations = null,Object? onboardingDismissed = null,Object? preferredMode = null,Object? tunBypassIntranet = null,Object? aiShield = null,}) {
   return _then(_self.copyWith(
 modules: null == modules ? _self.modules : modules // ignore: cast_nullable_to_non_nullable
 as List<BeginnerHomeModule>,profiles: null == profiles ? _self.profiles : profiles // ignore: cast_nullable_to_non_nullable
 as Map<String, BeginnerProfilePreset>,recommendations: null == recommendations ? _self.recommendations : recommendations // ignore: cast_nullable_to_non_nullable
 as List<RecommendationItem>,onboardingDismissed: null == onboardingDismissed ? _self.onboardingDismissed : onboardingDismissed // ignore: cast_nullable_to_non_nullable
+as bool,preferredMode: null == preferredMode ? _self.preferredMode : preferredMode // ignore: cast_nullable_to_non_nullable
+as String,tunBypassIntranet: null == tunBypassIntranet ? _self.tunBypassIntranet : tunBypassIntranet // ignore: cast_nullable_to_non_nullable
 as bool,aiShield: null == aiShield ? _self.aiShield : aiShield // ignore: cast_nullable_to_non_nullable
 as AiShieldConfig,
   ));
@@ -1364,10 +1674,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<BeginnerHomeModule> modules,  Map<String, BeginnerProfilePreset> profiles,  List<RecommendationItem> recommendations,  bool onboardingDismissed,  AiShieldConfig aiShield)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<BeginnerHomeModule> modules,  Map<String, BeginnerProfilePreset> profiles,  List<RecommendationItem> recommendations,  bool onboardingDismissed,  String preferredMode,  bool tunBypassIntranet,  AiShieldConfig aiShield)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _BeginnerHomeProps() when $default != null:
-return $default(_that.modules,_that.profiles,_that.recommendations,_that.onboardingDismissed,_that.aiShield);case _:
+return $default(_that.modules,_that.profiles,_that.recommendations,_that.onboardingDismissed,_that.preferredMode,_that.tunBypassIntranet,_that.aiShield);case _:
   return orElse();
 
 }
@@ -1385,10 +1695,10 @@ return $default(_that.modules,_that.profiles,_that.recommendations,_that.onboard
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<BeginnerHomeModule> modules,  Map<String, BeginnerProfilePreset> profiles,  List<RecommendationItem> recommendations,  bool onboardingDismissed,  AiShieldConfig aiShield)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<BeginnerHomeModule> modules,  Map<String, BeginnerProfilePreset> profiles,  List<RecommendationItem> recommendations,  bool onboardingDismissed,  String preferredMode,  bool tunBypassIntranet,  AiShieldConfig aiShield)  $default,) {final _that = this;
 switch (_that) {
 case _BeginnerHomeProps():
-return $default(_that.modules,_that.profiles,_that.recommendations,_that.onboardingDismissed,_that.aiShield);case _:
+return $default(_that.modules,_that.profiles,_that.recommendations,_that.onboardingDismissed,_that.preferredMode,_that.tunBypassIntranet,_that.aiShield);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -1405,10 +1715,10 @@ return $default(_that.modules,_that.profiles,_that.recommendations,_that.onboard
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<BeginnerHomeModule> modules,  Map<String, BeginnerProfilePreset> profiles,  List<RecommendationItem> recommendations,  bool onboardingDismissed,  AiShieldConfig aiShield)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<BeginnerHomeModule> modules,  Map<String, BeginnerProfilePreset> profiles,  List<RecommendationItem> recommendations,  bool onboardingDismissed,  String preferredMode,  bool tunBypassIntranet,  AiShieldConfig aiShield)?  $default,) {final _that = this;
 switch (_that) {
 case _BeginnerHomeProps() when $default != null:
-return $default(_that.modules,_that.profiles,_that.recommendations,_that.onboardingDismissed,_that.aiShield);case _:
+return $default(_that.modules,_that.profiles,_that.recommendations,_that.onboardingDismissed,_that.preferredMode,_that.tunBypassIntranet,_that.aiShield);case _:
   return null;
 
 }
@@ -1420,7 +1730,7 @@ return $default(_that.modules,_that.profiles,_that.recommendations,_that.onboard
 
 @JsonSerializable(explicitToJson: true)
 class _BeginnerHomeProps implements BeginnerHomeProps {
-  const _BeginnerHomeProps({final  List<BeginnerHomeModule> modules = defaultBeginnerHomeModules, final  Map<String, BeginnerProfilePreset> profiles = const {}, final  List<RecommendationItem> recommendations = defaultRecommendationItems, this.onboardingDismissed = false, this.aiShield = const AiShieldConfig()}): _modules = modules,_profiles = profiles,_recommendations = recommendations;
+  const _BeginnerHomeProps({final  List<BeginnerHomeModule> modules = defaultBeginnerHomeModules, final  Map<String, BeginnerProfilePreset> profiles = const {}, final  List<RecommendationItem> recommendations = defaultRecommendationItems, this.onboardingDismissed = false, this.preferredMode = 'daily', this.tunBypassIntranet = true, this.aiShield = const AiShieldConfig()}): _modules = modules,_profiles = profiles,_recommendations = recommendations;
   factory _BeginnerHomeProps.fromJson(Map<String, dynamic> json) => _$BeginnerHomePropsFromJson(json);
 
  final  List<BeginnerHomeModule> _modules;
@@ -1445,6 +1755,8 @@ class _BeginnerHomeProps implements BeginnerHomeProps {
 }
 
 @override@JsonKey() final  bool onboardingDismissed;
+@override@JsonKey() final  String preferredMode;
+@override@JsonKey() final  bool tunBypassIntranet;
 @override@JsonKey() final  AiShieldConfig aiShield;
 
 /// Create a copy of BeginnerHomeProps
@@ -1460,16 +1772,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _BeginnerHomeProps&&const DeepCollectionEquality().equals(other._modules, _modules)&&const DeepCollectionEquality().equals(other._profiles, _profiles)&&const DeepCollectionEquality().equals(other._recommendations, _recommendations)&&(identical(other.onboardingDismissed, onboardingDismissed) || other.onboardingDismissed == onboardingDismissed)&&(identical(other.aiShield, aiShield) || other.aiShield == aiShield));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _BeginnerHomeProps&&const DeepCollectionEquality().equals(other._modules, _modules)&&const DeepCollectionEquality().equals(other._profiles, _profiles)&&const DeepCollectionEquality().equals(other._recommendations, _recommendations)&&(identical(other.onboardingDismissed, onboardingDismissed) || other.onboardingDismissed == onboardingDismissed)&&(identical(other.preferredMode, preferredMode) || other.preferredMode == preferredMode)&&(identical(other.tunBypassIntranet, tunBypassIntranet) || other.tunBypassIntranet == tunBypassIntranet)&&(identical(other.aiShield, aiShield) || other.aiShield == aiShield));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_modules),const DeepCollectionEquality().hash(_profiles),const DeepCollectionEquality().hash(_recommendations),onboardingDismissed,aiShield);
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_modules),const DeepCollectionEquality().hash(_profiles),const DeepCollectionEquality().hash(_recommendations),onboardingDismissed,preferredMode,tunBypassIntranet,aiShield);
 
 @override
 String toString() {
-  return 'BeginnerHomeProps(modules: $modules, profiles: $profiles, recommendations: $recommendations, onboardingDismissed: $onboardingDismissed, aiShield: $aiShield)';
+  return 'BeginnerHomeProps(modules: $modules, profiles: $profiles, recommendations: $recommendations, onboardingDismissed: $onboardingDismissed, preferredMode: $preferredMode, tunBypassIntranet: $tunBypassIntranet, aiShield: $aiShield)';
 }
 
 
@@ -1480,7 +1792,7 @@ abstract mixin class _$BeginnerHomePropsCopyWith<$Res> implements $BeginnerHomeP
   factory _$BeginnerHomePropsCopyWith(_BeginnerHomeProps value, $Res Function(_BeginnerHomeProps) _then) = __$BeginnerHomePropsCopyWithImpl;
 @override @useResult
 $Res call({
- List<BeginnerHomeModule> modules, Map<String, BeginnerProfilePreset> profiles, List<RecommendationItem> recommendations, bool onboardingDismissed, AiShieldConfig aiShield
+ List<BeginnerHomeModule> modules, Map<String, BeginnerProfilePreset> profiles, List<RecommendationItem> recommendations, bool onboardingDismissed, String preferredMode, bool tunBypassIntranet, AiShieldConfig aiShield
 });
 
 
@@ -1497,12 +1809,14 @@ class __$BeginnerHomePropsCopyWithImpl<$Res>
 
 /// Create a copy of BeginnerHomeProps
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? modules = null,Object? profiles = null,Object? recommendations = null,Object? onboardingDismissed = null,Object? aiShield = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? modules = null,Object? profiles = null,Object? recommendations = null,Object? onboardingDismissed = null,Object? preferredMode = null,Object? tunBypassIntranet = null,Object? aiShield = null,}) {
   return _then(_BeginnerHomeProps(
 modules: null == modules ? _self._modules : modules // ignore: cast_nullable_to_non_nullable
 as List<BeginnerHomeModule>,profiles: null == profiles ? _self._profiles : profiles // ignore: cast_nullable_to_non_nullable
 as Map<String, BeginnerProfilePreset>,recommendations: null == recommendations ? _self._recommendations : recommendations // ignore: cast_nullable_to_non_nullable
 as List<RecommendationItem>,onboardingDismissed: null == onboardingDismissed ? _self.onboardingDismissed : onboardingDismissed // ignore: cast_nullable_to_non_nullable
+as bool,preferredMode: null == preferredMode ? _self.preferredMode : preferredMode // ignore: cast_nullable_to_non_nullable
+as String,tunBypassIntranet: null == tunBypassIntranet ? _self.tunBypassIntranet : tunBypassIntranet // ignore: cast_nullable_to_non_nullable
 as bool,aiShield: null == aiShield ? _self.aiShield : aiShield // ignore: cast_nullable_to_non_nullable
 as AiShieldConfig,
   ));
@@ -4391,8 +4705,8 @@ return $default(_that.currentProfileId,_that.overrideDns,_that.hotKeyActions,_th
 }
 
 /// @nodoc
-@JsonSerializable()
 
+@JsonSerializable(explicitToJson: true)
 class _Config implements Config {
   const _Config({this.currentProfileId, this.overrideDns = false, final  List<HotKeyAction> hotKeyActions = const [], @JsonKey(fromJson: AppSettingProps.safeFromJson) this.appSettingProps = defaultAppSettingProps, this.davProps, this.networkProps = defaultNetworkProps, this.vpnProps = defaultVpnProps, @JsonKey(fromJson: ThemeProps.safeFromJson) required this.themeProps, this.proxiesStyleProps = defaultProxiesStyleProps, this.windowProps = defaultWindowProps, this.patchClashConfig = defaultClashConfig, @JsonKey(fromJson: BeginnerHomeProps.safeFromJson) this.beginnerHomeProps = defaultBeginnerHomeProps, final  List<String> excludeSSIDs = const []}): _hotKeyActions = hotKeyActions,_excludeSSIDs = excludeSSIDs;
   factory _Config.fromJson(Map<String, dynamic> json) => _$ConfigFromJson(json);

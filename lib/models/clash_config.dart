@@ -14,6 +14,46 @@ const defaultGeoXUrl = GeoXUrl();
 const defaultMixedPort = 7890;
 const defaultKeepAliveInterval = 30;
 
+const defaultDesktopRouteExcludeAddress = [
+  '10.0.0.0/8',
+  '100.64.0.0/10',
+  '127.0.0.0/8',
+  '169.254.0.0/16',
+  '172.16.0.0/12',
+  '192.168.0.0/16',
+  '224.0.0.0/4',
+  '::1/128',
+  'fc00::/7',
+  'fe80::/10',
+];
+
+const defaultFakeIpFilter = [
+  '*.lan',
+  '+.lan',
+  '*.local',
+  '+.local',
+  '*.localhost',
+  '*.internal',
+  '*.orb.local',
+  '+.orb.local',
+  '*.docker.internal',
+  '+.ts.net',
+  'dns.msftncsi.com',
+  'www.msftncsi.com',
+  'www.msftconnecttest.com',
+  '+.msftconnecttest.com',
+  '+.msftncsi.com',
+  'captive.apple.com',
+  'connectivitycheck.gstatic.com',
+  'localhost.ptlogin2.qq.com',
+  'time.*.com',
+  'time.*.gov',
+  'ntp.*.com',
+  '+.pool.ntp.org',
+  'stun.*.*',
+  'stun.*.*.*',
+];
+
 const defaultBypassPrivateRouteAddress = [
   '1.0.0.0/8',
   '2.0.0.0/7',
@@ -209,9 +249,13 @@ abstract class Tun with _$Tun {
     @Default(false) bool enable,
     @Default(appName) String device,
     @JsonKey(name: 'auto-route') @Default(false) bool autoRoute,
+    @JsonKey(name: 'strict-route') @Default(true) bool strictRoute,
     @Default(TunStack.mixed) TunStack stack,
     @JsonKey(name: 'dns-hijack') @Default(['any:53']) List<String> dnsHijack,
     @JsonKey(name: 'route-address') @Default([]) List<String> routeAddress,
+    @JsonKey(name: 'route-exclude-address')
+    @Default([])
+    List<String> routeExcludeAddress,
   }) = _Tun;
 
   factory Tun.fromJson(Map<String, Object?> json) => _$TunFromJson(json);
@@ -229,12 +273,24 @@ abstract class Tun with _$Tun {
 }
 
 extension TunExt on Tun {
-  Tun getRealTun(RouteMode routeMode) {
+  Tun getRealTun(RouteMode routeMode, {bool bypassDesktopIntranet = false}) {
     final mRouteAddress = routeMode == RouteMode.bypassPrivate
         ? defaultBypassPrivateRouteAddress
         : routeAddress;
+    final shouldExcludeDesktopIntranet =
+        routeMode == RouteMode.bypassPrivate || bypassDesktopIntranet;
     return switch (system.isDesktop) {
-      true => copyWith(autoRoute: true, routeAddress: []),
+      true => copyWith(
+        autoRoute: true,
+        strictRoute: true,
+        routeAddress: const [],
+        routeExcludeAddress: shouldExcludeDesktopIntranet
+            ? <String>{
+                ...defaultDesktopRouteExcludeAddress,
+                ...routeExcludeAddress,
+              }.toList()
+            : routeExcludeAddress,
+      ),
       false => copyWith(
         autoRoute: mRouteAddress.isEmpty ? true : false,
         routeAddress: mRouteAddress,
@@ -262,13 +318,13 @@ abstract class FallbackFilter with _$FallbackFilter {
 abstract class Dns with _$Dns {
   const factory Dns({
     @Default(true) bool enable,
-    @Default('0.0.0.0:1053') String listen,
+    @Default('') String listen,
     @Default(false) @JsonKey(name: 'prefer-h3') bool preferH3,
     @Default(true) @JsonKey(name: 'use-hosts') bool useHosts,
     @Default(true) @JsonKey(name: 'use-system-hosts') bool useSystemHosts,
     @Default(false) @JsonKey(name: 'respect-rules') bool respectRules,
     @Default(false) bool ipv6,
-    @Default(['223.5.5.5'])
+    @Default(['223.5.5.5', '119.29.29.29'])
     @JsonKey(name: 'default-nameserver')
     List<String> defaultNameserver,
     @Default(DnsMode.fakeIp)
@@ -277,20 +333,19 @@ abstract class Dns with _$Dns {
     @Default('198.18.0.1/16')
     @JsonKey(name: 'fake-ip-range')
     String fakeIpRange,
-    @Default(['*.lan', 'localhost.ptlogin2.qq.com'])
+    @Default(defaultFakeIpFilter)
     @JsonKey(name: 'fake-ip-filter')
     List<String> fakeIpFilter,
     @Default({
       'www.baidu.com': '114.114.114.114',
-      '+.internal.crop.com': '10.0.0.1',
       'geosite:cn': 'https://doh.pub/dns-query',
     })
     @JsonKey(name: 'nameserver-policy')
     Map<String, String> nameserverPolicy,
     @Default(['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query'])
     List<String> nameserver,
-    @Default(['tls://8.8.4.4', 'tls://1.1.1.1']) List<String> fallback,
-    @Default(['https://doh.pub/dns-query'])
+    @Default([]) List<String> fallback,
+    @Default(['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query'])
     @JsonKey(name: 'proxy-server-nameserver')
     List<String> proxyServerNameserver,
     @Default(FallbackFilter())

@@ -137,9 +137,15 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     ntpCopy['write-to-system'] = false;
     rawConfig['ntp'] = ntpCopy;
   }
+  final hasActiveAiLane = data.lanes.any(
+    (lane) => lane.scene == LaneScene.ai && lane.enable,
+  );
+  final captureIpv6InTun =
+      realPatchConfig.tun.enable && hasActiveAiLane && !realPatchConfig.ipv6;
+
   rawConfig['tcp-concurrent'] = realPatchConfig.tcpConcurrent;
   rawConfig['unified-delay'] = realPatchConfig.unifiedDelay;
-  rawConfig['ipv6'] = realPatchConfig.ipv6;
+  rawConfig['ipv6'] = realPatchConfig.ipv6 || captureIpv6InTun;
   rawConfig['log-level'] = realPatchConfig.logLevel.name;
   rawConfig['port'] = 0;
   rawConfig['socks-port'] = 0;
@@ -157,38 +163,65 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   rawConfig['mode'] = realPatchConfig.mode != Mode.rule
       ? Mode.rule.name
       : realPatchConfig.mode.name;
-  if (rawConfig['tun'] == null || rawConfig['tun'] is! Map) {
-    rawConfig['tun'] = <String, dynamic>{};
-  } else {
-    rawConfig['tun'] = Map<String, dynamic>.from(rawConfig['tun'] as Map);
-  }
-  rawConfig['tun']['enable'] = realPatchConfig.tun.enable;
-  rawConfig['tun']['device'] = realPatchConfig.tun.device;
-  rawConfig['tun']['dns-hijack'] = realPatchConfig.tun.dnsHijack;
-  rawConfig['tun']['stack'] = realPatchConfig.tun.stack.name;
-  rawConfig['tun']['route-address'] = realPatchConfig.tun.routeAddress;
-  rawConfig['tun']['auto-route'] = realPatchConfig.tun.autoRoute;
-  // 显式写死自动探测出口网卡：桌面 auto-route 完全依赖核心选出口接口，
-  // 不显式设置时只能靠 mihomo 默认值兜底，且实时改配置(socket patch)路径不带此字段，
-  // 网络切换(Wi-Fi/有线/休眠唤醒/换网段)后可能选不到正确出口导致间歇性断流。
-  rawConfig['tun']['auto-detect-interface'] = true;
-  // macOS 下使用 sing-tun 原生 SCDynamicStore DNS 模式（进程退出时由 configd 自动回收），
-  // 替代旧版脆弱且易残留的 networksetup 改写逻辑。
-  if (data.defaultTunDnsMode case final mode?) {
-    if (mode == 'disabled' ||
-        rawConfig['tun']['dns-mode'] == null ||
-        rawConfig['tun']['dns-mode'] == '') {
-      rawConfig['tun']['dns-mode'] = mode;
-    }
-  }
+  // 采用干净白名单构造 tun 字典，杜绝订阅残留脏字段（如非法 dns-mode / auto-redirect / inet4-route-address）
+  // 导致 sing-tun 启动报错；若订阅显式指定了合法 sing-tun dns-mode（disabled/native/hijack）且系统未强制关闭，予以兼容保留。
+  final rawProfileDnsMode = rawConfig['tun'] is Map
+      ? (rawConfig['tun'] as Map)['dns-mode']?.toString().trim()
+      : null;
+  const validSingTunDnsModes = {'disabled', 'native', 'hijack'};
+  final String? resolvedTunDnsMode = switch (data.defaultTunDnsMode) {
+    'disabled' => 'disabled',
+    final String fallbackMode =>
+      (rawProfileDnsMode != null &&
+              validSingTunDnsModes.contains(rawProfileDnsMode))
+          ? rawProfileDnsMode
+          : fallbackMode,
+    null =>
+      (rawProfileDnsMode != null &&
+              validSingTunDnsModes.contains(rawProfileDnsMode))
+          ? rawProfileDnsMode
+          : null,
+  };
+  rawConfig['tun'] = <String, dynamic>{
+    'enable': realPatchConfig.tun.enable,
+    'device': realPatchConfig.tun.device,
+    'dns-hijack': realPatchConfig.tun.dnsHijack,
+    'stack': realPatchConfig.tun.stack.name,
+    'mtu': 1500,
+    'route-address': realPatchConfig.tun.routeAddress,
+    if (captureIpv6InTun) 'inet6-address': const ['fdfe:dcba:9876::1/126'],
+    if (realPatchConfig.tun.routeExcludeAddress.isNotEmpty)
+      'route-exclude-address': realPatchConfig.tun.routeExcludeAddress,
+    'auto-route': realPatchConfig.tun.autoRoute,
+    'strict-route': realPatchConfig.tun.strictRoute,
+    // 显式写死自动探测出口网卡：桌面 auto-route 完全依赖核心选出口接口，
+    // 网络切换(Wi-Fi/有线/休眠唤醒/换网段)后精准重绑物理出口。
+    'auto-detect-interface': true,
+    // macOS 下使用 sing-tun 原生 SCDynamicStore DNS 模式（进程退出时由 configd 自动回收）。
+    'dns-mode': ?resolvedTunDnsMode,
+  };
   rawConfig['geodata-loader'] = realPatchConfig.geodataLoader.name;
-  if (rawConfig['sniffer']?['sniff'] != null) {
-    for (final value in (rawConfig['sniffer']?['sniff'] as Map).values) {
-      if (value['ports'] != null && value['ports'] is List) {
-        value['ports'] =
-            value['ports']?.map((item) => item.toString()).toList() ?? [];
+  if (rawConfig['sniffer'] is Map &&
+      (rawConfig['sniffer'] as Map)['sniff'] is Map) {
+    final snifferClone = Map<String, dynamic>.from(
+      rawConfig['sniffer'] as Map,
+    );
+    final sniffClone = <String, dynamic>{};
+    for (final entry in ((snifferClone['sniff']) as Map).entries) {
+      if (entry.value is Map) {
+        final itemMap = Map<String, dynamic>.from(entry.value as Map);
+        if (itemMap['ports'] is List) {
+          itemMap['ports'] = (itemMap['ports'] as List)
+              .map((item) => item.toString())
+              .toList();
+        }
+        sniffClone[entry.key.toString()] = itemMap;
+      } else {
+        sniffClone[entry.key.toString()] = entry.value;
       }
     }
+    snifferClone['sniff'] = sniffClone;
+    rawConfig['sniffer'] = snifferClone;
   }
   if (rawConfig['profile'] == null) {
     rawConfig['profile'] = {};
@@ -232,8 +265,10 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   for (final host in realPatchConfig.hosts.entries) {
     rawConfig['hosts'][host.key] = host.value.splitByMultipleSeparators;
   }
-  if (rawConfig['dns'] == null) {
-    rawConfig['dns'] = {};
+  if (rawConfig['dns'] == null || rawConfig['dns'] is! Map) {
+    rawConfig['dns'] = <String, dynamic>{};
+  } else {
+    rawConfig['dns'] = Map<String, dynamic>.from(rawConfig['dns'] as Map);
   }
   final isEnableDns = rawConfig['dns']['enable'] == true;
   const systemDns = 'system://';
@@ -250,6 +285,67 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
       rawConfig['dns']['nameserver-policy'][entry.key] =
           entry.value.splitByMultipleSeparators;
     }
+  } else if (realPatchConfig.tun.enable) {
+    // 深度代理(TUN)防污染兜底：即使未开启 overrideDns，若机场订阅漏写 enhanced-mode 或配成 redir-host，
+    // 仍强制升级为 fake-ip 并补齐基础解析器与白名单，防止全机 DNS 抢答污染与 4096 映射表溢出断流。
+    final dnsMap = Map<String, dynamic>.from(rawConfig['dns'] as Map);
+    dnsMap['enable'] = true;
+    final rawEnhanced = dnsMap['enhanced-mode']?.toString().trim().toLowerCase();
+    if (rawEnhanced != 'fake-ip') {
+      dnsMap['enhanced-mode'] = 'fake-ip';
+    }
+    if ((dnsMap['fake-ip-range']?.toString().trim() ?? '').isEmpty) {
+      dnsMap['fake-ip-range'] = '198.18.0.1/16';
+    }
+    final existingDefaultNs = dnsMap['default-nameserver'];
+    if (existingDefaultNs is! List || existingDefaultNs.isEmpty) {
+      dnsMap['default-nameserver'] = const ['223.5.5.5', '119.29.29.29'];
+    }
+    final existingNs = dnsMap['nameserver'];
+    if (existingNs is! List || existingNs.isEmpty) {
+      dnsMap['nameserver'] = const [
+        'https://doh.pub/dns-query',
+        'https://dns.alidns.com/dns-query',
+      ];
+    }
+    final existingProxyServerNs = dnsMap['proxy-server-nameserver'];
+    if (existingProxyServerNs is! List || existingProxyServerNs.isEmpty) {
+      dnsMap['proxy-server-nameserver'] = const [
+        'https://doh.pub/dns-query',
+        'https://dns.alidns.com/dns-query',
+      ];
+    }
+    final existingFilter = dnsMap['fake-ip-filter'] is List
+        ? List<String>.from(
+            (dnsMap['fake-ip-filter'] as List).map((e) => e.toString()),
+          )
+        : <String>[];
+    dnsMap['fake-ip-filter'] = <String>{
+      ...defaultFakeIpFilter,
+      ...existingFilter,
+    }.toList();
+    rawConfig['dns'] = dnsMap;
+  }
+  // 保障即使旧版持久化配置只存了 2 条 fake-ip-filter，在开启 Fake-IP 时仍合并关键内网/NCSI/OrbStack/Tailscale 豁免。
+  if (rawConfig['dns'] is Map &&
+      rawConfig['dns']['enhanced-mode']?.toString().toLowerCase() ==
+          'fake-ip') {
+    final dnsMap = Map<String, dynamic>.from(rawConfig['dns'] as Map);
+    final curFilter = dnsMap['fake-ip-filter'] is List
+        ? List<String>.from(
+            (dnsMap['fake-ip-filter'] as List).map((e) => e.toString()),
+          )
+        : <String>[];
+    dnsMap['fake-ip-filter'] = <String>{
+      ...defaultFakeIpFilter,
+      ...curFilter,
+    }.toList();
+    rawConfig['dns'] = dnsMap;
+  }
+  if (captureIpv6InTun && rawConfig['dns'] is Map) {
+    final dnsCopy = Map<String, dynamic>.from(rawConfig['dns'] as Map);
+    dnsCopy['ipv6'] = false;
+    rawConfig['dns'] = dnsCopy;
   }
   if (appendSystemDns) {
     final List<String> nameserver = List<String>.from(
@@ -352,6 +448,8 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
           validProxyNames: validProxyNames,
           verifiedBackupProxies: data.aiShieldVerifiedBackupProxies,
           providerPathBuilder: getProvidersFilePathInner,
+          preferredRelayProxy: data.preferredRelayProxy,
+          blockTunIpv6Leak: captureIpv6InTun,
         );
         laneRoutes[LaneScene.ai] = compiled.groupName;
         aiTopRules.addAll(compiled.topRules);
@@ -387,7 +485,7 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
           ];
         } else if (providerNames.isNotEmpty) {
           // Provider members are loaded by mihomo, not present in raw proxies.
-          final escapedName = RegExp.escape(proxyName).replaceAll('`', r'\`');
+          final escapedName = RegExp.escape(proxyName).replaceAll('`', r'\x60');
           laneGroup['use'] = providerNames;
           laneGroup['filter'] = '^$escapedName\$';
         } else {
@@ -431,24 +529,22 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     // 专线规则必须在通用规则（GEOIP,CN / MATCH）之前，且 AI 安全防线规则居最顶层。
     rules = [...aiTopRules, ...laneRules, ...rules];
   }
-  // TUN 深度代理下无论是否开启场景专线，均保障开启 SNI 域名嗅探（缺则补，不覆盖订阅显式配置），
-  // 确保原生桌面应用 / CLI 缓存 IP 流量经 utun 进入内核时仍能精准命中 AI 护航与国内外域名分流规则。
-  if (realPatchConfig.tun.enable && rawConfig['sniffer']?['enable'] != true) {
-    rawConfig['sniffer'] = {
-      'enable': true,
-      'parse-pure-ip': true,
-      'sniff': {
-        'TLS': {
-          'ports': ['443', '8443'],
-        },
-        'QUIC': {
-          'ports': ['443'],
-        },
-        'HTTP': {
-          'ports': ['80', '8080'],
-        },
-      },
-    };
+  // TUN 深度代理下无论订阅是否已定义 sniffer，均合并补齐 parse-pure-ip 与 TLS/QUIC/HTTP 嗅探，
+  // 杜绝订阅自带残缺 sniffer（如漏写 QUIC 443 或关闭 parse-pure-ip）导致浏览器内置 DoH + QUIC 流量漏过 AI 护航规则。
+  if (realPatchConfig.tun.enable) {
+    final existingSniffer = rawConfig['sniffer'] is Map
+        ? Map<String, dynamic>.from(rawConfig['sniffer'] as Map)
+        : <String, dynamic>{};
+    final existingSniff = existingSniffer['sniff'] is Map
+        ? Map<String, dynamic>.from(existingSniffer['sniff'] as Map)
+        : <String, dynamic>{};
+    existingSniff.putIfAbsent('TLS', () => {'ports': ['443', '8443']});
+    existingSniff.putIfAbsent('QUIC', () => {'ports': ['443']});
+    existingSniff.putIfAbsent('HTTP', () => {'ports': ['80', '8080']});
+    existingSniffer['enable'] = true;
+    existingSniffer['parse-pure-ip'] = true;
+    existingSniffer['sniff'] = existingSniff;
+    rawConfig['sniffer'] = existingSniffer;
   }
   rawConfig['rules'] = rules;
   final yaml = await _encodeYaml(Map<String, dynamic>.from(rawConfig));

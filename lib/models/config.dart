@@ -76,22 +76,57 @@ const defaultAiShieldConfig = AiShieldConfig();
 const defaultBeginnerHomeProps = BeginnerHomeProps();
 const defaultRecommendationItems = [
   RecommendationItem(
-    name: '三文鱼',
-    url: 'https://dla.swywl.com/',
-    remark: '便宜实惠',
-  ),
-  RecommendationItem(name: 'TAG稳定', url: 'https://tagss.pro/', remark: '贵，节点多'),
-  RecommendationItem(
-    name: 'WgetCloud 全球加速',
-    url: 'https://wgetcloud.org/',
-    remark: '高端专线机场,稳定翻墙之选。',
+    name: 'ssrdog',
+    url: 'https://dog.ssrdog.com/',
+    remark: '速度极快的多节点机场',
   ),
   RecommendationItem(
-    name: 'E-IX 机场',
-    url: 'https://ap.cdn.e-ix.com',
-    remark: 'BGP 入口高端专线。',
+    name: '影子',
+    url: 'https://www.yingzi03.com/',
+    remark: '有部分优化 IP，相对纯净',
+  ),
+  RecommendationItem(
+    name: 'pp',
+    url: 'https://www.peakpassvpn.com/',
+    remark: '三网优化服务器，定制 1v1 家宽 IP，比较稳定（较贵）',
   ),
 ];
+
+const Set<String> _retiredDefaultRecommendationHosts = {
+  'dla.swywl.com',
+  'tagss.pro',
+  'wgetcloud.org',
+  'ap.cdn.e-ix.com',
+};
+
+List<RecommendationItem> migrateRecommendationItems(
+  List<RecommendationItem> items,
+) {
+  bool hadRetired = false;
+  final customKept = <RecommendationItem>[];
+  for (final item in items) {
+    final raw = item.url.trim();
+    final uri = Uri.tryParse(
+      raw.contains('://') ? raw : 'https://$raw',
+    );
+    final host = uri?.host.toLowerCase() ?? '';
+    if (_retiredDefaultRecommendationHosts.contains(host)) {
+      hadRetired = true;
+      continue;
+    }
+    customKept.add(item);
+  }
+  if (!hadRetired) return items;
+  if (customKept.isEmpty) return defaultRecommendationItems;
+  final seenUrls = <String>{
+    for (final d in defaultRecommendationItems) d.url.trim().toLowerCase(),
+  };
+  return <RecommendationItem>[
+    ...defaultRecommendationItems,
+    for (final c in customKept)
+      if (seenUrls.add(c.url.trim().toLowerCase())) c,
+  ];
+}
 
 const List<DashboardWidget> defaultDashboardWidgets = [
   DashboardWidget.networkSpeed,
@@ -270,8 +305,47 @@ LaneSceneInfo laneSceneInfoOf(LaneScene scene) => switch (scene) {
   LaneScene.direct => _directLaneSceneInfo,
 };
 
+const Set<String> _kDisallowedPersistedProxyTypes = {
+  'direct',
+  'reject',
+  'reject-drop',
+  'compatible',
+  'pass',
+  'pass-rule',
+  'rematch',
+  'dns',
+};
+
+const Set<String> _kReservedPersistedProxyNames = {
+  'DIRECT',
+  'REJECT',
+  'REJECT-DROP',
+  'COMPATIBLE',
+  'PASS',
+  'PASS-RULE',
+  'GLOBAL',
+};
+
+const Set<String> _kUnsupportedPersistedAiCountries = {
+  'CN',
+  'HK',
+  'MO',
+  'RU',
+  'BY',
+  'KP',
+  'IR',
+  'SY',
+  'CU',
+  'VE',
+  'AF',
+  'CF',
+  'SD',
+  'SS',
+};
+
 @freezed
 abstract class BeginnerProfilePreset with _$BeginnerProfilePreset {
+  @JsonSerializable(explicitToJson: true)
   const factory BeginnerProfilePreset({
     BeginnerProxyTarget? daily,
     BeginnerProxyTarget? deep,
@@ -283,16 +357,102 @@ abstract class BeginnerProfilePreset with _$BeginnerProfilePreset {
 }
 
 @freezed
+abstract class AiCustomProxyEntry with _$AiCustomProxyEntry {
+  @JsonSerializable(explicitToJson: true)
+  const factory AiCustomProxyEntry({
+    required String id,
+    required String name,
+    required String protocol,
+    @Default('US') String countryCode,
+    @Default(false) bool relayViaDailyProxy,
+    @Default(<String, dynamic>{}) Map<String, dynamic> proxyConfig,
+    @Default('') String endpointHint,
+    @Default(0) int createdAtMs,
+  }) = _AiCustomProxyEntry;
+
+  factory AiCustomProxyEntry.fromJson(Map<String, Object?> json) =>
+      _$AiCustomProxyEntryFromJson(json);
+
+  factory AiCustomProxyEntry.safeFromJson(Map<String, Object?>? json) {
+    if (json == null) {
+      throw const FormatException('Null AiCustomProxyEntry');
+    }
+    final id = json['id']?.toString().trim() ?? '';
+    final name = json['name']?.toString().trim() ?? '';
+    final protocol = json['protocol']?.toString().trim().toLowerCase() ?? '';
+    final rawProxy = json['proxyConfig'];
+    if (id.isEmpty ||
+        name.isEmpty ||
+        protocol.isEmpty ||
+        _kReservedPersistedProxyNames.contains(name.toUpperCase()) ||
+        _kDisallowedPersistedProxyTypes.contains(protocol) ||
+        rawProxy is! Map) {
+      throw const FormatException('Invalid AiCustomProxyEntry');
+    }
+    final normalizedProxy = <String, dynamic>{
+      for (final e in rawProxy.entries) e.key.toString(): e.value,
+    }
+      ..remove('interface-name')
+      ..remove('routing-mark');
+    final proxyType =
+        normalizedProxy['type']?.toString().trim().toLowerCase() ?? protocol;
+    if (proxyType.isEmpty || _kDisallowedPersistedProxyTypes.contains(proxyType)) {
+      throw const FormatException('Disallowed AiCustomProxyEntry type');
+    }
+    final server = (normalizedProxy['server']?.toString() ?? '')
+        .trim()
+        .replaceAll(RegExp(r'^\[+|\]+$'), '')
+        .trim();
+    final port = int.tryParse('${normalizedProxy['port'] ?? ''}');
+    if (server.isEmpty || port == null || port < 1 || port > 65535) {
+      throw const FormatException('Invalid AiCustomProxyEntry endpoint');
+    }
+    normalizedProxy['server'] = server;
+    normalizedProxy['port'] = port;
+    normalizedProxy['name'] = name;
+    final rawCountry = json['countryCode']?.toString().trim().toUpperCase();
+    final countryCode = rawCountry != null && rawCountry.length == 2
+        ? rawCountry
+        : 'US';
+    if (_kUnsupportedPersistedAiCountries.contains(countryCode)) {
+      throw const FormatException('Restricted country in AiCustomProxyEntry');
+    }
+    final rawCreated = json['createdAtMs'];
+    final createdAtMs = switch (rawCreated) {
+      final int v => v,
+      final num v => v.toInt(),
+      final String v => int.tryParse(v) ?? 0,
+      _ => 0,
+    };
+    return AiCustomProxyEntry(
+      id: id,
+      name: name,
+      protocol: protocol,
+      countryCode: countryCode,
+      relayViaDailyProxy: json['relayViaDailyProxy'] == true,
+      proxyConfig: normalizedProxy,
+      endpointHint: json['endpointHint']?.toString() ?? '',
+      createdAtMs: createdAtMs,
+    );
+  }
+}
+
+@freezed
 abstract class AiShieldConfig with _$AiShieldConfig {
+  @JsonSerializable(explicitToJson: true)
   const factory AiShieldConfig({
     @Default(true) bool dedicatedIngressEnabled,
     @Default(27890) int dedicatedPort,
     @Default(true) bool strictFailClosed,
+    @Default(false) bool emergencyKillSwitch,
+    String? killSwitchReason,
     @Default(false) bool allowSameCountryFailover,
     @Default(true) bool pinBrowserAuthDomains,
     @Default(true) bool blockAgentTelemetryDomains,
     @Default(true) bool autoVerifyPurityOnSwitch,
     @Default(true) bool allowAnonymousPurityCheck,
+    @Default(true) bool autoHandoverOnProfileSwitch,
+    @Default(<AiCustomProxyEntry>[]) List<AiCustomProxyEntry> customProxies,
   }) = _AiShieldConfig;
 
   factory AiShieldConfig.fromJson(Map<String, Object?> json) =>
@@ -319,15 +479,47 @@ abstract class AiShieldConfig with _$AiShieldConfig {
         ? parsedPort
         : 27890;
 
+    final customProxies = <AiCustomProxyEntry>[];
+    final seenIds = <String>{};
+    final seenNames = <String>{};
+    final rawCustom = json['customProxies'];
+    if (rawCustom is List) {
+      for (final item in rawCustom) {
+        if (item is! Map) continue;
+        try {
+          final parsed = AiCustomProxyEntry.safeFromJson(
+            Map<String, Object?>.from(item),
+          );
+          if (seenIds.add(parsed.id) && seenNames.add(parsed.name)) {
+            customProxies.add(parsed);
+          }
+        } catch (_) {
+          // Malformed custom proxy entries are isolated without losing other settings.
+        }
+      }
+    }
+
+    final rawKillReason = json['killSwitchReason'];
+    final killReason = rawKillReason is String && rawKillReason.trim().isNotEmpty
+        ? rawKillReason.trim()
+        : null;
+
     return AiShieldConfig(
       dedicatedIngressEnabled: readBool('dedicatedIngressEnabled', true),
       dedicatedPort: validPort,
       strictFailClosed: readBool('strictFailClosed', true),
+      emergencyKillSwitch: readBool('emergencyKillSwitch', false),
+      killSwitchReason: killReason,
       allowSameCountryFailover: readBool('allowSameCountryFailover', false),
       pinBrowserAuthDomains: readBool('pinBrowserAuthDomains', true),
       blockAgentTelemetryDomains: readBool('blockAgentTelemetryDomains', true),
       autoVerifyPurityOnSwitch: readBool('autoVerifyPurityOnSwitch', true),
       allowAnonymousPurityCheck: readBool('allowAnonymousPurityCheck', true),
+      autoHandoverOnProfileSwitch: readBool(
+        'autoHandoverOnProfileSwitch',
+        true,
+      ),
+      customProxies: customProxies,
     );
   }
 }
@@ -341,6 +533,8 @@ abstract class BeginnerHomeProps with _$BeginnerHomeProps {
     @Default(defaultRecommendationItems)
     List<RecommendationItem> recommendations,
     @Default(false) bool onboardingDismissed,
+    @Default('daily') String preferredMode,
+    @Default(true) bool tunBypassIntranet,
     @Default(AiShieldConfig()) AiShieldConfig aiShield,
   }) = _BeginnerHomeProps;
 
@@ -354,27 +548,40 @@ abstract class BeginnerHomeProps with _$BeginnerHomeProps {
     final profiles = <String, BeginnerProfilePreset>{};
     final rawProfiles = json['profiles'];
     if (rawProfiles is Map) {
+      BeginnerProxyTarget? parseTargetOrNull(Object? raw) {
+        if (raw is! Map) return null;
+        try {
+          return BeginnerProxyTarget.fromJson(Map<String, dynamic>.from(raw));
+        } catch (_) {
+          return null;
+        }
+      }
+
       for (final entry in rawProfiles.entries) {
         if (entry.value is! Map) continue;
         try {
           final preset = Map<String, dynamic>.from(entry.value as Map);
-          final lanes = <Map<String, dynamic>>[];
+          final parsedLanes = <ProxyLane>[];
           if (preset['lanes'] is List) {
             for (final rawLane in preset['lanes'] as List) {
               if (rawLane is! Map) continue;
+              final laneMap = Map<String, dynamic>.from(rawLane);
               try {
-                final lane = ProxyLane.fromJson(
-                  Map<String, dynamic>.from(rawLane),
-                );
-                lanes.add(lane.toJson());
+                parsedLanes.add(ProxyLane.fromJson(laneMap));
               } catch (_) {
-                // Retired/unknown scenes must not erase unrelated saved settings.
+                // Fail-Closed 保底：若已启用的 AI 护航仅 target 损坏，保留 enable:true 触发编译期 REJECT 保护。
+                if (laneMap['scene'] == 'ai' && laneMap['enable'] == true) {
+                  parsedLanes.add(
+                    const ProxyLane(scene: LaneScene.ai, enable: true),
+                  );
+                }
               }
             }
           }
-          preset['lanes'] = lanes;
-          profiles[entry.key.toString()] = BeginnerProfilePreset.fromJson(
-            preset,
+          profiles[entry.key.toString()] = BeginnerProfilePreset(
+            daily: parseTargetOrNull(preset['daily']),
+            deep: parseTargetOrNull(preset['deep']),
+            lanes: parsedLanes,
           );
         } catch (_) {
           // A malformed profile is isolated from the other profiles.
@@ -408,13 +615,20 @@ abstract class BeginnerHomeProps with _$BeginnerHomeProps {
     final aiShield = AiShieldConfig.safeFromJson(
       rawAiShield is Map ? Map<String, Object?>.from(rawAiShield) : null,
     );
+    final rawPreferredMode = json['preferredMode']?.toString().trim();
+    final preferredMode = rawPreferredMode == 'deep' ? 'deep' : 'daily';
+    final tunBypassIntranet = json['tunBypassIntranet'] is bool
+        ? json['tunBypassIntranet'] as bool
+        : true;
     return BeginnerHomeProps(
       profiles: profiles,
       modules: rawModules is List ? modules : defaultBeginnerHomeModules,
       recommendations: rawRecommendations is List
-          ? recommendations
+          ? migrateRecommendationItems(recommendations)
           : defaultRecommendationItems,
       onboardingDismissed: json['onboardingDismissed'] == true,
+      preferredMode: preferredMode,
+      tunBypassIntranet: tunBypassIntranet,
       aiShield: aiShield,
     );
   }
@@ -603,6 +817,7 @@ abstract class ThemeProps with _$ThemeProps {
 
 @freezed
 abstract class Config with _$Config {
+  @JsonSerializable(explicitToJson: true)
   const factory Config({
     int? currentProfileId,
     @Default(false) bool overrideDns,

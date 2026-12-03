@@ -1,10 +1,13 @@
 import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
+import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_sidecar_stub.dart';
 import 'package:fl_clash/custom/morewater_theme.dart';
+import 'package:fl_clash/custom/service_diagnostics.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -62,6 +65,23 @@ class _AiLogsBackupsTabState extends ConsumerState<AiLogsBackupsTab> {
                   ),
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(
+                      foregroundColor: theme.glow,
+                      side: BorderSide(
+                        color: theme.glow.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    onPressed: () => showServiceDiagnosticsSheet(context),
+                    child: const Text(
+                      '全链路体检与自愈',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
                       foregroundColor: theme.ink,
                       side: BorderSide(color: theme.line),
                     ),
@@ -117,7 +137,40 @@ class _AiLogsBackupsTabState extends ConsumerState<AiLogsBackupsTab> {
     AiLogsAndBackupsSnapshot? snap,
     AiShieldController ctrl,
   ) {
-    final allLogs = snap?.logs ?? const <AiDiagnosticLogEntry>[];
+    // 合并本机内存脱敏事件环（serviceLogBuffer）中与 AI 护航 / 深度 TUN / 内核相关的实时诊断记录，
+    // 确保即使未安装外部守护扩展，用户也能直接看到完整链路日志与人话诊断。
+    final inMemoryAiLogs = serviceLogBuffer.entries.reversed
+        .where(
+          (e) =>
+              e.source == ServiceLogSource.aiShield ||
+              e.source == ServiceLogSource.tun ||
+              e.source == ServiceLogSource.privilege ||
+              e.isProblem,
+        )
+        .take(60)
+        .map(
+          (e) => AiDiagnosticLogEntry(
+            id: 'mem-${e.timestamp.microsecondsSinceEpoch}-${e.message.hashCode}',
+            timestamp: e.timestamp,
+            level: e.level == LogLevel.error
+                ? 'error'
+                : (e.level == LogLevel.warning ? 'warn' : 'info'),
+            levelLabel: e.level == LogLevel.error
+                ? '错误'
+                : (e.level == LogLevel.warning ? '警告' : '信息'),
+            category: e.source.name,
+            categoryLabel: e.source.label,
+            title: e.plainDiagnosis ?? ServiceLogBuffer.redactSensitiveText(e.message),
+            detail: e.plainDiagnosis != null
+                ? ServiceLogBuffer.redactSensitiveText(e.message)
+                : '',
+          ),
+        )
+        .toList();
+    final allLogs = <AiDiagnosticLogEntry>[
+      ...(snap?.logs ?? const <AiDiagnosticLogEntry>[]),
+      ...inMemoryAiLogs,
+    ];
     final filtered = allLogs.where((e) {
       if (_levelFilter != 'all' && e.level != _levelFilter) return false;
       if (_query.trim().isNotEmpty) {

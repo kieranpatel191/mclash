@@ -23,6 +23,7 @@ import (
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
+	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/log"
 	rp "github.com/metacubex/mihomo/rules/provider"
 	"github.com/metacubex/mihomo/tunnel"
@@ -130,7 +131,19 @@ func updateListeners() {
 }
 
 func stopListeners() {
-	listener.StopListener()
+	listener.PatchInboundListeners(nil, tunnel.Tunnel, true)
+	listener.PatchTunnel(nil, tunnel.Tunnel)
+	listener.ReCreateHTTP(0, tunnel.Tunnel)
+	listener.ReCreateSocks(0, tunnel.Tunnel)
+	listener.ReCreateRedir(0, tunnel.Tunnel)
+	listener.ReCreateTProxy(0, tunnel.Tunnel)
+	listener.ReCreateMixed(0, tunnel.Tunnel)
+	listener.ReCreateShadowSocks("", tunnel.Tunnel)
+	listener.ReCreateVmess("", tunnel.Tunnel)
+	listener.ReCreateTuic(LC.TuicServer{Enable: false}, tunnel.Tunnel)
+	if !features.Android {
+		listener.ReCreateTun(LC.Tun{Enable: false}, tunnel.Tunnel)
+	}
 }
 
 func patchSelectGroup(proxies map[string]constant.Proxy, mapping map[string]string) {
@@ -238,6 +251,12 @@ func updateConfig(params *UpdateParams) error {
 		general.Tun.Stack = *params.Tun.Stack
 		if params.Tun.DNSMode != nil {
 			general.Tun.DNSMode = *params.Tun.DNSMode
+		}
+		if params.Tun.StrictRoute != nil {
+			general.Tun.StrictRoute = *params.Tun.StrictRoute
+		}
+		if params.Tun.RouteExcludeAddress != nil {
+			general.Tun.RouteExcludeAddress = *params.Tun.RouteExcludeAddress
 		}
 	}
 

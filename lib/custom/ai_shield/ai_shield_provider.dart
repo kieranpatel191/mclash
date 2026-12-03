@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert' show utf8;
 import 'dart:io' show Platform, Process;
 
+import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/custom/custom.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -146,6 +149,32 @@ final aiShieldRuntimeProvider =
     );
 
 class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
+  int _explicitProfileSwitchDepth = 0;
+  int? _setupHandledForProfileId;
+
+  bool get isInExplicitProfileSwitch => _explicitProfileSwitchDepth > 0;
+
+  void beginExplicitProfileSwitch() {
+    _explicitProfileSwitchDepth++;
+  }
+
+  void endExplicitProfileSwitch({int? handledProfileId}) {
+    if (_explicitProfileSwitchDepth > 0) {
+      _explicitProfileSwitchDepth--;
+    }
+    if (handledProfileId != null) {
+      _setupHandledForProfileId = handledProfileId;
+    }
+  }
+
+  bool consumeSetupHandledForProfile(int? profileId) {
+    if (profileId != null && _setupHandledForProfileId == profileId) {
+      _setupHandledForProfileId = null;
+      return true;
+    }
+    return false;
+  }
+
   @override
   AiShieldRuntimeState build() {
     ref.listen(isStartProvider, (prev, next) {
@@ -195,6 +224,64 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
         }
       }
     });
+
+    // 跨订阅被动切换交接监听：仅当用户在「订阅」页被动点击切换配置（非显式跨配置事务且目标尚未开启 AI 专线）时触发，
+    // 严格避开 SmartProxy 容灾、BeginnerHome 跨厂商切换与主动导入事务，彻底消除并发 _setupGeneration 竞态！
+    ref.listen<int?>(currentProfileIdProvider, (prev, next) {
+      if (prev == null || next == null || prev == next) return;
+      if (isInExplicitProfileSwitch ||
+          beginnerHomeOperationNotifier.value != null) {
+        return;
+      }
+      final homeProps = ref.read(beginnerHomeProvider);
+      if (!homeProps.aiShield.autoHandoverOnProfileSwitch) return;
+      ProxyLane? prevLane;
+      for (final l
+          in homeProps.profiles['$prev']?.lanes ?? const <ProxyLane>[]) {
+        if (l.scene == LaneScene.ai) {
+          prevLane = l;
+          break;
+        }
+      }
+      if (prevLane == null || !prevLane.enable) return;
+
+      final nextHasEnabledAi =
+          homeProps.profiles['$next']?.lanes.any(
+            (l) => l.scene == LaneScene.ai && l.enable,
+          ) ==
+          true;
+      if (nextHasEnabledAi) {
+        // 目标配置已显式持有 AI 护航状态（如 SmartProxy 容灾或主动跨配置写入），不插手进行中的事务。
+        return;
+      }
+
+      final capturedPrev = prevLane;
+      Future.microtask(() {
+        if (ref.read(currentProfileIdProvider) != next ||
+            isInExplicitProfileSwitch) {
+          return;
+        }
+        ref.read(beginnerHomeProvider.notifier).update((s) {
+          final map = Map<String, BeginnerProfilePreset>.from(s.profiles);
+          final preset = map['$next'] ?? const BeginnerProfilePreset();
+          final lanes = List<ProxyLane>.from(preset.lanes)
+            ..removeWhere((l) => l.scene == LaneScene.ai)
+            ..add(capturedPrev);
+          map['$next'] = preset.copyWith(lanes: lanes);
+          return s.copyWith(profiles: map);
+        });
+        unawaited(
+          ref
+              .read(aiShieldControllerProvider)
+              .resolveHandoverForProfile(
+                next,
+                prevLane: capturedPrev,
+                silentIfValid: false,
+              ),
+        );
+      });
+    });
+
     return const AiShieldRuntimeState();
   }
 
@@ -284,6 +371,15 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
       next.removeRange(120, next.length);
     }
     state = state.copyWith(statusEvents: next);
+    final logLevel = severity == 'bad'
+        ? LogLevel.error
+        : (severity == 'warn' ? LogLevel.warning : LogLevel.info);
+    serviceLogBuffer.record(
+      '[ai-shield] $title — $detail',
+      level: logLevel,
+      source: ServiceLogSource.aiShield,
+      timestamp: now,
+    );
   }
 
   void recordActivePort(int? port) {
@@ -307,7 +403,10 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
   void recordAuditReport(AiShieldAuditReport report) {
     final nextCache = Map<String, AiPuritySummary>.from(state.purityByProxy);
     final proxy = report.proxyName;
-    if (proxy != null && proxy.isNotEmpty && proxy != 'REJECT') {
+    if (report.channelStatus != AiShieldChannelStatus.circuitBroken &&
+        proxy != null &&
+        proxy.isNotEmpty &&
+        proxy != 'REJECT') {
       nextCache[proxy] = report.purity;
     }
     state = state.copyWith(
@@ -378,6 +477,30 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
   final verifiedTierBPlus = <String>[];
   final pendingUntested = <String>[];
 
+  // 同国家其他已通过连通与纯净度校验的独立家宽/单节点优先纳入热备池（严禁混入未测或受限污染项）。
+  for (final custom in shield.customProxies) {
+    final name = custom.name.trim();
+    if (name.isEmpty ||
+        name == pinnedName ||
+        runtime.quarantinedProxies.contains(name)) {
+      continue;
+    }
+    if (custom.countryCode.trim().toUpperCase() != countryCode) continue;
+    final delay = ref.watch(delayProvider(proxyName: name, testUrl: null));
+    if (delay == null || delay <= 0) continue;
+    final cachedPurity = runtime.purityByProxy[name];
+    if (cachedPurity != null) {
+      if (cachedPurity.supportedRegion != true ||
+          !cachedPurity.tier.isFailoverQualified ||
+          cachedPurity.torOrAbuseFlag == true) {
+        continue;
+      }
+    }
+    if (!verifiedTierBPlus.contains(name)) {
+      verifiedTierBPlus.add(name);
+    }
+  }
+
   for (final c in candidates) {
     final name = c.proxyName;
     if (name == pinnedName || runtime.quarantinedProxies.contains(name)) {
@@ -424,8 +547,19 @@ class AiShieldLiveSummary {
   final String? exitCountry;
   final int? exitDelay;
   final AiPuritySummary? purity;
+  final AiCustomProxyEntry? activeCustomProxy;
+  final bool relayChainDead;
   final int? consistentCount;
   final int totalDomains;
+  final bool strictFailClosed;
+  final bool emergencyKillSwitch;
+  final String? killSwitchReason;
+
+  bool get isCustomProxy => activeCustomProxy != null;
+
+  bool get isManualKillSwitch =>
+      emergencyKillSwitch &&
+      (killSwitchReason == null || killSwitchReason!.startsWith('手动'));
 
   const AiShieldLiveSummary({
     required this.enabled,
@@ -440,14 +574,77 @@ class AiShieldLiveSummary {
     this.exitCountry,
     this.exitDelay,
     this.purity,
+    this.activeCustomProxy,
+    this.relayChainDead = false,
     this.consistentCount,
     this.totalDomains = 6,
+    this.strictFailClosed = true,
+    this.emergencyKillSwitch = false,
+    this.killSwitchReason,
   });
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is AiShieldLiveSummary &&
+        other.enabled == enabled &&
+        other.isRunning == isRunning &&
+        other.isBusy == isBusy &&
+        other.isAuditing == isAuditing &&
+        other.dedicatedPort == dedicatedPort &&
+        other.dedicatedIngressEnabled == dedicatedIngressEnabled &&
+        other.status == status &&
+        other.pinnedNode == pinnedNode &&
+        other.activeExitNode == activeExitNode &&
+        other.exitCountry == exitCountry &&
+        other.exitDelay == exitDelay &&
+        other.purity == purity &&
+        other.activeCustomProxy == activeCustomProxy &&
+        other.relayChainDead == relayChainDead &&
+        other.consistentCount == consistentCount &&
+        other.totalDomains == totalDomains &&
+        other.strictFailClosed == strictFailClosed &&
+        other.emergencyKillSwitch == emergencyKillSwitch &&
+        other.killSwitchReason == killSwitchReason;
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    enabled,
+    isRunning,
+    isBusy,
+    isAuditing,
+    dedicatedPort,
+    dedicatedIngressEnabled,
+    status,
+    pinnedNode,
+    activeExitNode,
+    exitCountry,
+    exitDelay,
+    purity,
+    activeCustomProxy,
+    relayChainDead,
+    consistentCount,
+    totalDomains,
+    strictFailClosed,
+    emergencyKillSwitch,
+    killSwitchReason,
+  ]);
 }
 
 final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
   final cfg = ref.watch(aiShieldConfigProvider);
-  final runtime = ref.watch(aiShieldRuntimeProvider);
+  final runtime = ref.watch(
+    aiShieldRuntimeProvider.select(
+      (s) => (
+        isBusy: s.isBusy,
+        isAuditing: s.isAuditing,
+        hasConflict: s.lastConflict?.hasConflict == true,
+        latestReport: s.latestReport,
+        purityByProxy: s.purityByProxy,
+      ),
+    ),
+  );
   final isStart = ref.watch(isStartProvider);
   final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
   final profileId = ref.watch(currentProfileIdProvider)?.toString();
@@ -470,6 +667,13 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
   final resolvedExit = aiGroup != null
       ? resolveLaneExit(routeGroup, groups)
       : null;
+  int? readNodeDelay(String proxyName) {
+    return ref.watch(
+          delayProvider(proxyName: proxyName, testUrl: kAiShieldHealthUrl),
+        ) ??
+        ref.watch(delayProvider(proxyName: proxyName, testUrl: null));
+  }
+
   bool allRealCandidatesDead = false;
   if (enabled && isStart && aiGroup != null) {
     final realMembers = aiGroup.all
@@ -477,29 +681,80 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
         .toList();
     if (realMembers.isNotEmpty) {
       allRealCandidatesDead = realMembers.every((p) {
-        final d = ref.watch(delayProvider(proxyName: p.name, testUrl: null));
+        final d = readNodeDelay(p.name);
         return d != null && d <= 0;
       });
     }
   }
-  final activeExit = enabled && isStart
-      ? (allRealCandidatesDead ? 'REJECT' : resolvedExit)
-      : null;
-  final country =
+  final willHardRejectOnDead =
+      cfg.strictFailClosed ||
+      cfg.emergencyKillSwitch ||
+      resolvedExit == 'REJECT';
+  final activeExit = cfg.emergencyKillSwitch
+      ? 'REJECT'
+      : (enabled && isStart
+            ? (allRealCandidatesDead && willHardRejectOnDead
+                  ? 'REJECT'
+                  : resolvedExit)
+            : null);
+  AiCustomProxyEntry? matchedCustom;
+  final lookupName =
       activeExit != null && activeExit != 'REJECT' && activeExit != 'DIRECT'
-      ? (inferSmartProxyCountryCode(activeExit) ?? lane?.target?.countryCode)
-      : lane?.target?.countryCode;
+      ? activeExit
+      : pinnedNode;
+  if (lookupName != null && lookupName.isNotEmpty) {
+    for (final item in cfg.customProxies) {
+      if (item.name == lookupName) {
+        matchedCustom = item;
+        break;
+      }
+    }
+  }
+  final country =
+      matchedCustom?.countryCode ??
+      (activeExit != null && activeExit != 'REJECT' && activeExit != 'DIRECT'
+          ? (inferSmartProxyCountryCode(activeExit) ??
+                lane?.target?.countryCode)
+          : lane?.target?.countryCode);
   final delayTarget = activeExit != null && activeExit != 'REJECT'
       ? activeExit
       : pinnedNode;
-  final delay = delayTarget == null
-      ? null
-      : ref.watch(delayProvider(proxyName: delayTarget, testUrl: null));
+  final delay = delayTarget == null ? null : readNodeDelay(delayTarget);
+
+  // 若当前激活节点开启了前置梯子中转 (`Mclash-AI-Relay`)，同时核验前置中转组（兼容碰撞后缀）是否全部离线或落入 REJECT！
+  bool relayChainDead = false;
+  if (enabled && isStart && matchedCustom?.relayViaDailyProxy == true) {
+    Group? relayGroup;
+    for (final g in groups) {
+      if (g.name == kAiShieldRelayBaseGroupName ||
+          g.name.startsWith('$kAiShieldRelayBaseGroupName (')) {
+        relayGroup = g;
+        break;
+      }
+    }
+    if (relayGroup != null) {
+      final relayExit = resolveLaneExit(relayGroup.name, groups);
+      final relayMembers = relayGroup.all
+          .where((p) => p.name != 'REJECT' && p.name != 'DIRECT')
+          .toList();
+      final allRelayDead =
+          relayMembers.isNotEmpty &&
+          relayMembers.every((p) {
+            final d = readNodeDelay(p.name);
+            return d != null && d <= 0;
+          });
+      if (relayExit == 'REJECT' || allRelayDead) {
+        relayChainDead = true;
+      }
+    }
+  }
 
   final AiShieldChannelStatus status;
-  if (!enabled) {
+  if (cfg.emergencyKillSwitch) {
+    status = AiShieldChannelStatus.circuitBroken;
+  } else if (!enabled) {
     status = AiShieldChannelStatus.disabled;
-  } else if (runtime.lastConflict?.hasConflict == true) {
+  } else if (runtime.hasConflict) {
     status = AiShieldChannelStatus.portConflict;
   } else if (!isStart || runtime.isBusy) {
     status = AiShieldChannelStatus.starting;
@@ -507,7 +762,9 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
       activeExit == null ||
       activeExit.isEmpty ||
       activeExit == 'REJECT' ||
-      activeExit == 'DIRECT') {
+      activeExit == 'DIRECT' ||
+      relayChainDead ||
+      (delay != null && delay <= 0 && allRealCandidatesDead)) {
     status = AiShieldChannelStatus.circuitBroken;
   } else if (mode != Mode.rule) {
     status = AiShieldChannelStatus.nonRuleHardLocked;
@@ -534,10 +791,76 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
     exitCountry: country,
     exitDelay: delay,
     purity: cachedPurity,
+    activeCustomProxy: matchedCustom,
+    relayChainDead: relayChainDead,
     consistentCount: report?.consistentDomainCount,
     totalDomains: report?.domainChecks.length ?? kAiShieldAuditedDomains.length,
+    strictFailClosed: cfg.strictFailClosed,
+    emergencyKillSwitch: cfg.emergencyKillSwitch,
+    killSwitchReason: cfg.killSwitchReason,
   );
 });
+
+/// 判定是否命中需要立即自动拉闸断网的真实 IP / DNS 泄露条件（零误报原则）。
+String? detectAutoLeakCutoffReason({
+  required AiShieldAuditReport? report,
+  AiSandboxAuditSnapshot? sandboxAudit,
+  bool tunDirectLeak = false,
+}) {
+  if (tunDirectLeak) {
+    return '检测到深度代理切入直连模式，引发真实 IP 与本机 DNS 旁路泄露';
+  }
+  if (sandboxAudit != null &&
+      sandboxAudit.sandboxEnabled &&
+      sandboxAudit.sandboxInstalled) {
+    for (final item in sandboxAudit.checks) {
+      if (item.state != 'fail') continue;
+      final idLow = item.id.toLowerCase();
+      if (idLow.contains('dns') || item.title.contains('DNS')) {
+        return '检测到本机 DNS 直连旁路泄露（${item.title}未通过）';
+      }
+      if (idLow.contains('direct') || item.title.contains('直连')) {
+        return '检测到受护环境外网直连穿透风险（${item.title}未通过）';
+      }
+    }
+  }
+  if (report == null ||
+      report.channelStatus == AiShieldChannelStatus.circuitBroken) {
+    return null;
+  }
+  if (report.purity.supportedRegion == false ||
+      report.domainChecks.any((c) => c.supportedRegion == false)) {
+    final leakedCountry =
+        report.domainChecks
+            .firstWhere(
+              (c) => c.supportedRegion == false && (c.country ?? '').isNotEmpty,
+              orElse: () => const AiDomainCheck(
+                domain: '',
+                purpose: '',
+                detail: '',
+              ),
+            )
+            .country ??
+        report.purity.countryCode ??
+        '受限区';
+    return '实测出口 IP 落地受限地区（$leakedCountry），存在高危封号与归属暴露风险';
+  }
+  if (report.purity.torOrAbuseFlag == true) {
+    return '实测出口 IP 命中 Tor / 高危黑名单污染段';
+  }
+  final countries = report.domainChecks
+      .map((c) => c.country?.trim().toUpperCase())
+      .whereType<String>()
+      .where((c) => c.isNotEmpty)
+      .toSet();
+  if (countries.length > 1) {
+    return '检测到核心 AI 域名出现跨国出口 IP 分裂泄露（${countries.join("/")}）';
+  }
+  if (report.domainChecks.any((c) => c.detail.contains('双栈出口漂移'))) {
+    return '检测到 IPv4 / IPv6 双栈出口 IP 漂移泄露';
+  }
+  return null;
+}
 
 /// 驾驶舱单一事实源：聚合通道运行态、主机状态机、100 权重归因、根因折叠诊断与新手引导进度。
 class AiCockpitComputedState {
@@ -640,18 +963,24 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
       id: 'pinnedGroup',
       layer: 'channel',
       title: '固定海外出口与熔断',
-      phaseLabel: circuitBroken
-          ? '已熔断拦截'
-          : (protecting
-                ? '${summary.exitCountry ?? 'US'} 锁定'
-                : (summary.pinnedNode != null ? '已选待启' : '待选节点')),
-      severity: circuitBroken ? 'bad' : (protecting ? 'ok' : 'warn'),
-      summary: circuitBroken
-          ? '绑定节点不可达，已触发 Fail-Closed 静默拦截，零本地直连泄漏'
-          : (protecting
-                ? '已锁定「${summary.activeExitNode ?? summary.pinnedNode ?? ''}」，异常即熔断'
-                : '节点失效时严格回落 REJECT，绝不退回 DIRECT'),
-      technicalHint: '专属策略组末位固定为 REJECT，无任何 DIRECT 兜底',
+      phaseLabel: summary.emergencyKillSwitch
+          ? '已紧急断网'
+          : (circuitBroken
+                ? '已熔断拦截'
+                : (protecting
+                      ? '${summary.exitCountry ?? 'US'} 锁定'
+                      : (summary.pinnedNode != null ? '已选待启' : '待选节点'))),
+      severity: (summary.emergencyKillSwitch || circuitBroken)
+          ? 'bad'
+          : (protecting ? 'ok' : 'warn'),
+      summary: summary.emergencyKillSwitch
+          ? '${summary.killSwitchReason ?? "已开启紧急断网锁死"}（AI 流量与 DNS 100% 阻断）'
+          : (circuitBroken
+                ? '绑定节点不可达，已触发 Fail-Closed 静默拦截，零本地直连泄漏'
+                : (protecting
+                      ? '已锁定「${summary.activeExitNode ?? summary.pinnedNode ?? ''}」，异常即熔断'
+                      : '节点失效时严格回落 REJECT，绝不退回 DIRECT')),
+      technicalHint: '专属策略组末位固定为 REJECT + 断网态 DNS rcode://refused',
     ),
     AiDomainStateItem(
       id: 'udp443Rule',
@@ -886,38 +1215,101 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
     if ((host?.shellClobberCount ?? 0) == 0) 'Shell 代理零冲突',
   ];
 
+  final purityUnsupportedRegion =
+      report != null &&
+      report.channelStatus != AiShieldChannelStatus.circuitBroken &&
+      (report.purity.supportedRegion == false ||
+          report.domainChecks.any((c) => c.supportedRegion == false));
+  final purityHighRiskAbuse =
+      report != null &&
+      report.channelStatus != AiShieldChannelStatus.circuitBroken &&
+      report.purity.torOrAbuseFlag == true;
+  final modeDisplayName = switch (mode) {
+    Mode.global => '全局模式',
+    Mode.direct => '直连模式',
+    Mode.rule => '规则分流',
+  };
+
   final causes = <AiRootCauseItem>[];
-  if (!summary.enabled || !portOpen) {
-    if (circuitBroken) {
+  if (summary.emergencyKillSwitch) {
+    if (summary.isManualKillSwitch) {
       causes.add(
         const AiRootCauseItem(
-          id: 'circuit_broken',
-          title: '当前绑定节点不可达，已自动触发断线熔断保护',
-          detail: 'AI 护航已严格阻断流量回落本地直连（0 泄漏）。请切换一个延迟正常的海外高净度节点即可立即恢复。',
+          id: 'manual_kill_switch',
+          title: '已开启紧急断网保护 · AI 联网已安全暂停',
+          detail:
+              '已临时阻断全部 AI 软件联网与域名解析（0 直连泄漏），微信与日常网页照常上网。点击右侧按钮可 1 秒恢复。',
           severity: 'bad',
-          actionKey: 'open_defense_tab',
-          actionLabel: '去切换高净度节点',
+          actionKey: 'disengage_kill_switch',
+          actionLabel: '解除断网 · 恢复护航',
         ),
       );
     } else {
       causes.add(
         AiRootCauseItem(
-          id: 'shield_disabled',
-          title: 'AI 专属安全通道尚未开启',
+          id: 'auto_leak_kill_switch',
+          title: '已触发自动断网保护 · ${summary.killSwitchReason ?? "检测到 IP / DNS 泄露风险"}',
           detail:
-              '当前各项待激活提示均由此引起；点击「一键开启护航」将自动建立 :${summary.dedicatedPort} 禁 UDP 专口、固定海外出口与断线熔断。',
-          severity: 'warn',
-          actionKey: 'enable_shield',
-          actionLabel: '一键开启 AI 护航',
+              '为防止真实 IP 或本地 DNS 暴露导致封号，系统已自动拉闸锁死全部 AI 流量与 DNS 并切断活跃连接；请更换安全代理后恢复。',
+          severity: 'bad',
+          actionKey: 'replace_ai_proxy',
+          actionLabel: '更换安全代理并恢复',
         ),
       );
     }
+  } else if (circuitBroken) {
+    final customProxy = summary.activeCustomProxy;
+    final directHomeBroadband =
+        customProxy != null &&
+        !customProxy.relayViaDailyProxy &&
+        (customProxy.protocol == 'socks5' || customProxy.protocol == 'http');
+    final relayedCustom = customProxy != null && customProxy.relayViaDailyProxy;
+    causes.add(
+      AiRootCauseItem(
+        id: 'circuit_broken',
+        title: '当前 AI 代理已失效或不可达，已自动触发断线熔断保护',
+        detail: directHomeBroadband
+            ? '已阻断流量回落本地真实网络（0 泄漏）。检测到当前为直连家宽，可点右侧开启「日常梯子中转」或直接更换新代理恢复。'
+            : (relayedCustom
+                  ? '已阻断流量回落本地真实网络（0 泄漏）。请检查前置日常梯子是否连通，或点右侧改用直连 / 更换新代理恢复。'
+                  : '已严格阻断流量回落本地真实网络（0 泄漏）。点击右侧可直接粘贴新家宽/单节点、跨订阅挑节点或导入新订阅一键顶替。'),
+        severity: 'bad',
+        actionKey: 'replace_ai_proxy',
+        actionLabel: '一键更换可用代理',
+      ),
+    );
+  } else if (!summary.enabled || !portOpen) {
+    causes.add(
+      AiRootCauseItem(
+        id: 'shield_disabled',
+        title: 'AI 专属安全通道尚未开启',
+        detail:
+            '当前各项待激活提示均由此引起；点击「一键开启护航」将自动建立 :${summary.dedicatedPort} 禁 UDP 专口、固定海外出口与断线熔断。',
+        severity: 'warn',
+        actionKey: 'enable_shield',
+        actionLabel: '一键开启 AI 护航',
+      ),
+    );
   } else {
+    if (purityUnsupportedRegion || purityHighRiskAbuse) {
+      causes.add(
+        AiRootCauseItem(
+          id: 'unsafe_exit_region',
+          title: purityUnsupportedRegion
+              ? '高危告警：实测出口落地受限地区（如 HK / CN / RU），存在封号风险'
+              : '高危告警：实测出口命中 Tor / 滥用黑名单风险段',
+          detail: '该节点实际出网地区或信誉不符合 AI 平台风控要求，请立即更换美/日/新/英等纯净合规代理。',
+          severity: 'bad',
+          actionKey: 'replace_ai_proxy',
+          actionLabel: '立即更换合规代理',
+        ),
+      );
+    }
     if (tunBypassingAiRules) {
       causes.add(
         AiRootCauseItem(
           id: 'tun_non_rule_mode',
-          title: '深度代理(TUN)当前处于「${mode.name}」模式，透明流量未走 AI 分流规则',
+          title: '深度代理(TUN)当前处于「$modeDisplayName」，透明流量未走 AI 分流规则',
           detail:
               '当前专口 :${summary.dedicatedPort} 仍锁定防封节点，但未配置专口的桌面/命令行应用经 TUN 会直接走全局或直连出口；建议切回规则分流模式。',
           severity: 'warn',
@@ -932,9 +1324,9 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
           id: 'domain_split',
           title:
               '检测到节点后台存在多出口轮换（${report.consistentDomainCount}/${report.domainChecks.length} 域同出口）',
-          detail: '机场负载均衡节点会在不同域名间切换后端出口 IP，易触发登录风控；建议更换单出口固定节点。',
+          detail: '机场负载均衡节点会在不同域名间切换后端出口 IP，易触发登录风控；建议更换单出口固定节点或独立家宽。',
           severity: 'warn',
-          actionKey: 'open_defense_tab',
+          actionKey: 'replace_ai_proxy',
           actionLabel: '更换固定节点',
         ),
       );
@@ -1028,6 +1420,12 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
     gradeLabel = '熔断拦截';
     stateHeadline = '已断线防漏';
     emotionalSub = '节点异常已自动切断外发 · 0 条请求回落本地真实网络';
+  } else if (purityUnsupportedRegion || purityHighRiskAbuse) {
+    light = AiTrafficLight.red;
+    score = 32;
+    gradeLabel = '高危告警';
+    stateHeadline = '出口地区受限';
+    emotionalSub = '实测出口位于受限区或风险段 · 请立即点击上方按钮更换合规代理';
   } else if (!summary.enabled || !portOpen) {
     light = AiTrafficLight.yellow;
     score = 58 + (baselines.length * 4).clamp(0, 20);
@@ -1120,6 +1518,13 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
   );
 });
 
+final aiShieldCoreProvider = Provider<CoreController>((ref) => coreController);
+
+final aiSubscriptionImporterProvider =
+    Provider<Future<Profile> Function(String url)>((ref) {
+      return (url) => Profile.normal(url: url).update();
+    });
+
 final aiShieldControllerProvider = Provider<AiShieldController>(
   AiShieldController.new,
 );
@@ -1127,9 +1532,27 @@ final aiShieldControllerProvider = Provider<AiShieldController>(
 class AiShieldController {
   final Ref ref;
   bool _disposed = false;
+  int _auditGeneration = 0;
+  int? _inFlightAuditGeneration;
+  Future<AiHostProtectionSnapshot?>? _inFlightHostRefresh;
+
+  CoreController get _core => ref.read(aiShieldCoreProvider);
 
   AiShieldController(this.ref) {
-    ref.onDispose(() => _disposed = true);
+    ref.onDispose(() {
+      _disposed = true;
+      _invalidateInFlightAudit();
+    });
+  }
+
+  void _invalidateInFlightAudit() {
+    _auditGeneration++;
+    _inFlightAuditGeneration = null;
+  }
+
+  int _effectiveEverydayMixedPort() {
+    return ref.read(transientMixedPortOverrideProvider) ??
+        ref.read(patchClashConfigProvider).mixedPort;
   }
 
   ProxyLane? _currentAiLane() {
@@ -1150,7 +1573,8 @@ class AiShieldController {
     for (final c in all) {
       if (isAiSupportedRegion(c.countryCode) == true) return c;
     }
-    return all.isEmpty ? null : all.first;
+    // 严禁回退至 HK / CN / RU 等受限地区节点！无合规节点时严格返回 null。
+    return null;
   }
 
   void selectTab(AiShieldSubTab tab) {
@@ -1187,6 +1611,19 @@ class AiShieldController {
       case 'enable_shield':
         await enableAiShield(context: context);
         break;
+      case 'engage_kill_switch':
+        await engageEmergencyKillSwitch(context: context);
+        break;
+      case 'disengage_kill_switch':
+        await disengageEmergencyKillSwitch(context: context);
+        break;
+      case 'replace_ai_proxy':
+        if (context != null && context.mounted) {
+          await showAiNodePickerSheetForController(context, ref);
+        } else {
+          selectTab(AiShieldSubTab.defenseChannels);
+        }
+        break;
       case 'open_defense_tab':
         selectTab(AiShieldSubTab.defenseChannels);
         break;
@@ -1217,10 +1654,26 @@ class AiShieldController {
 
   /// 开启 AI 护航（支持端口冲突引导接管 + 并存安全模式 + 自动 12 项体检）。
   Future<bool> enableAiShield({BuildContext? context}) async {
+    final callerNav = (context != null && context.mounted)
+        ? Navigator.maybeOf(context)
+        : null;
     if (ref.read(currentProfileProvider) == null) {
-      ref.read(currentPageLabelProvider.notifier).toProfiles();
-      globalState.showNotifier('请先添加一个订阅配置');
-      return false;
+      final hasCustom = ref.read(aiShieldConfigProvider).customProxies.isNotEmpty;
+      if (hasCustom) {
+        final bootstrapped = await _ensureBootstrapProfileExists();
+        if (!bootstrapped) return false;
+      } else {
+        final uiCtx =
+            (callerNav != null && callerNav.mounted ? callerNav.context : null) ??
+            globalState.navigatorKey.currentContext;
+        if (uiCtx != null && uiCtx.mounted) {
+          await showAiNodePickerSheetForController(uiCtx, ref);
+          return ref.read(aiShieldLiveSummaryProvider).enabled;
+        }
+        ref.read(currentPageLabelProvider.notifier).toProfiles();
+        globalState.showNotifier('请先添加家宽节点或导入订阅配置');
+        return false;
+      }
     }
     final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
     if (ref.read(aiShieldRuntimeProvider).isBusy) return false;
@@ -1228,32 +1681,58 @@ class AiShieldController {
     final existingLane = _currentAiLane();
     BeginnerProxyTarget? target = existingLane?.target;
     if (target == null) {
-      final candidate = _pickDefaultAiCandidate();
-      if (candidate == null) {
-        globalState.showNotifier('当前订阅暂无可用节点，请先更新订阅或检查节点列表');
-        return false;
+      final customFirst =
+          ref.read(aiShieldConfigProvider).customProxies.firstOrNull;
+      if (customFirst != null) {
+        target = BeginnerProxyTarget(
+          groupName: kAiShieldBaseGroupName,
+          proxyName: customFirst.name,
+          type: BeginnerProxyTargetType.manual,
+          countryCode: customFirst.countryCode,
+        );
+      } else {
+        final candidate = _pickDefaultAiCandidate();
+        if (candidate == null) {
+          final uiCtx =
+              (callerNav != null && callerNav.mounted
+                  ? callerNav.context
+                  : null) ??
+              globalState.navigatorKey.currentContext;
+          if (uiCtx != null && uiCtx.mounted) {
+            await showAiNodePickerSheetForController(uiCtx, ref);
+            return ref.read(aiShieldLiveSummaryProvider).enabled;
+          }
+          globalState.showNotifier('当前订阅暂无可用节点，请直接粘贴家宽代理或更换订阅');
+          return false;
+        }
+        target = BeginnerProxyTarget(
+          groupName: candidate.groupName,
+          proxyName: candidate.proxyName,
+          type: BeginnerProxyTargetType.autoCountry,
+          countryCode: candidate.countryCode,
+        );
       }
-      target = BeginnerProxyTarget(
-        groupName: candidate.groupName,
-        proxyName: candidate.proxyName,
-        type: BeginnerProxyTargetType.autoCountry,
-        countryCode: candidate.countryCode,
-      );
     }
 
     var shieldCfg = ref.read(aiShieldConfigProvider);
     var coexistenceMode = false;
     if (shieldCfg.dedicatedIngressEnabled) {
-      final res = await _ensurePortReadyOrResolve(
-        port: shieldCfg.dedicatedPort,
-        context: context,
-      );
+      final ({bool cleared, bool coexistenceMode}) res;
+      if (callerNav != null && callerNav.mounted) {
+        res = await _ensurePortReadyOrResolve(
+          port: shieldCfg.dedicatedPort,
+          context: callerNav.context,
+        );
+      } else {
+        res = await _ensurePortReadyOrResolve(port: shieldCfg.dedicatedPort);
+      }
       if (!res.cleared) return false;
       coexistenceMode = res.coexistenceMode;
       shieldCfg = ref.read(aiShieldConfigProvider);
     }
 
     runtimeNotifier.setBusy(true);
+    _invalidateInFlightAudit();
     runtimeNotifier.resetQuarantine();
     try {
       _persistAiLane(
@@ -1298,16 +1777,40 @@ class AiShieldController {
               .updateStatus(true, isInit: !ref.read(initProvider));
         } else {
           final homeCtrl = ref.read(beginnerHomeControllerProvider);
+          final subFallback = _pickDefaultAiCandidate();
           final dailyTarget =
-              homeCtrl.targetFor(BeginnerHomeMode.daily) ?? target;
-          final configured = await homeCtrl.configureMode(
-            BeginnerHomeMode.daily,
-            dailyTarget,
-          );
-          if (!configured) return false;
-          applied = await ref
-              .read(setupActionProvider.notifier)
-              .updateStatus(true, isInit: !ref.read(initProvider));
+              homeCtrl.targetFor(BeginnerHomeMode.daily) ??
+              (subFallback != null
+                  ? BeginnerProxyTarget(
+                      groupName: subFallback.groupName,
+                      proxyName: subFallback.proxyName,
+                      type: BeginnerProxyTargetType.autoCountry,
+                      countryCode: subFallback.countryCode,
+                    )
+                  : null);
+          if (dailyTarget == null) {
+            // 纯独立家宽底座模式（无机场订阅节点）：仅拉起内核并挂载 :27890 AI 专口，不劫持日常系统代理。
+            ref
+                .read(patchClashConfigProvider.notifier)
+                .update(
+                  (s) => s.copyWith(mode: Mode.rule).copyWith.tun(enable: false),
+                );
+            ref
+                .read(networkSettingProvider.notifier)
+                .update((s) => s.copyWith(systemProxy: false));
+            applied = await ref
+                .read(setupActionProvider.notifier)
+                .updateStatus(true, isInit: !ref.read(initProvider));
+          } else {
+            final configured = await homeCtrl.configureMode(
+              BeginnerHomeMode.daily,
+              dailyTarget,
+            );
+            if (!configured) return false;
+            applied = await ref
+                .read(setupActionProvider.notifier)
+                .updateStatus(true, isInit: !ref.read(initProvider));
+          }
         }
       } else {
         applied = await ref
@@ -1350,15 +1853,48 @@ class AiShieldController {
 
   Future<void> disableAiShield() async {
     final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
-    if (ref.read(aiShieldRuntimeProvider).isBusy) return;
+    final runtimeSnap = ref.read(aiShieldRuntimeProvider);
+    if (runtimeSnap.isBusy) return;
     final existingLane = _currentAiLane();
     if (existingLane == null || !existingLane.enable) return;
+    _invalidateInFlightAudit();
     runtimeNotifier.setBusy(true);
     try {
       _persistAiLane(existingLane.copyWith(enable: false));
-      await ref
-          .read(setupActionProvider.notifier)
-          .applyProfileChecked(force: true, silence: true);
+      if (ref.read(aiShieldConfigProvider).emergencyKillSwitch) {
+        ref.read(beginnerHomeProvider.notifier).update(
+          (s) => s.copyWith(
+            aiShield: s.aiShield.copyWith(
+              emergencyKillSwitch: false,
+              killSwitchReason: null,
+            ),
+          ),
+        );
+      }
+      // 还原并存模式下临时避让的 mixedPort
+      final restoreMixed = runtimeSnap.restoredMixedPortOnStop;
+      ref.read(transientMixedPortOverrideProvider.notifier).setOverride(null);
+      if (restoreMixed != null) {
+        runtimeNotifier.recordCoexistenceMixedPortRestore(null);
+        if (ref.read(patchClashConfigProvider).mixedPort != restoreMixed) {
+          ref
+              .read(patchClashConfigProvider.notifier)
+              .update((s) => s.copyWith(mixedPort: restoreMixed));
+        }
+      }
+
+      final currentProfile = ref.read(currentProfileProvider);
+      final standaloneOnly =
+          currentProfile?.label == 'AI 独立代理底座' &&
+          !ref.read(networkSettingProvider).systemProxy &&
+          !ref.read(realTunEnableProvider);
+      if (standaloneOnly && ref.read(isStartProvider)) {
+        await ref.read(setupActionProvider.notifier).updateStatus(false);
+      } else {
+        await ref
+            .read(setupActionProvider.notifier)
+            .applyProfile(force: true, silence: true);
+      }
       runtimeNotifier.recordActivePort(null);
       runtimeNotifier.recordConflict(null);
       runtimeNotifier.pushEvent(
@@ -1386,7 +1922,18 @@ class AiShieldController {
       type: BeginnerProxyTargetType.autoCountry,
       countryCode: candidate.countryCode,
     );
+    _invalidateInFlightAudit();
     runtimeNotifier.resetQuarantine();
+    if (ref.read(aiShieldConfigProvider).emergencyKillSwitch) {
+      ref.read(beginnerHomeProvider.notifier).update(
+        (s) => s.copyWith(
+          aiShield: s.aiShield.copyWith(
+            emergencyKillSwitch: false,
+            killSwitchReason: null,
+          ),
+        ),
+      );
+    }
     if (existing == null || !existing.enable) {
       _persistAiLane(
         ProxyLane(
@@ -1433,6 +1980,7 @@ class AiShieldController {
 
     final laneEnabled = _currentAiLane()?.enable == true;
     final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    int? resolvedPortOverride;
     if (laneEnabled &&
         next.dedicatedIngressEnabled &&
         (!previous.dedicatedIngressEnabled ||
@@ -1442,18 +1990,29 @@ class AiShieldController {
         context: context,
       );
       if (!res.cleared) return false;
+      resolvedPortOverride = ref.read(aiShieldConfigProvider).dedicatedPort;
     }
 
-    final resolvedNext =
-        next.dedicatedPort != ref.read(aiShieldConfigProvider).dedicatedPort &&
-            previous.dedicatedPort !=
-                ref.read(aiShieldConfigProvider).dedicatedPort
-        ? transform(ref.read(aiShieldConfigProvider))
-        : next;
-
-    ref
-        .read(beginnerHomeProvider.notifier)
-        .update((state) => state.copyWith(aiShield: resolvedNext));
+    late AiShieldConfig resolvedNext;
+    ref.read(beginnerHomeProvider.notifier).update((state) {
+      final cur = state.aiShield;
+      var candidate = transform(cur);
+      if (resolvedPortOverride != null) {
+        candidate = candidate.copyWith(dedicatedPort: resolvedPortOverride);
+      }
+      // 当用户主动关闭「自动断网保护」总开关时，同步解除非手动触发的泄露自动断网锁死状态。
+      if (!candidate.strictFailClosed &&
+          cur.strictFailClosed &&
+          candidate.emergencyKillSwitch &&
+          !(candidate.killSwitchReason?.startsWith('手动') ?? false)) {
+        candidate = candidate.copyWith(
+          emergencyKillSwitch: false,
+          killSwitchReason: null,
+        );
+      }
+      resolvedNext = candidate;
+      return state.copyWith(aiShield: candidate);
+    });
 
     if (laneEnabled && ref.read(isStartProvider)) {
       runtimeNotifier.setBusy(true);
@@ -1481,7 +2040,20 @@ class AiShieldController {
   /// 执行完整 12 项全链路风控体检（6 域同出口 + 匿名 IP 纯净度透视 + 4 项内核沙盒实测 + 100 权重环境归因）。
   Future<AiShieldAuditReport?> runAuditAndEnforceGate() async {
     final runtime = ref.read(aiShieldRuntimeProvider);
-    if (runtime.isAuditing) return runtime.latestReport;
+    if (runtime.isAuditing && _inFlightAuditGeneration == _auditGeneration) {
+      return runtime.latestReport;
+    }
+    final myGen = ++_auditGeneration;
+    _inFlightAuditGeneration = myGen;
+    final capturedProfileId = ref.read(currentProfileIdProvider);
+    final capturedPinned = _currentAiLane()?.target?.proxyName;
+    bool isStale() =>
+        _disposed ||
+        !ref.mounted ||
+        myGen != _auditGeneration ||
+        capturedProfileId != ref.read(currentProfileIdProvider) ||
+        capturedPinned != _currentAiLane()?.target?.proxyName;
+
     final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
     final cfg = ref.read(aiShieldConfigProvider);
     final routeGroup =
@@ -1496,17 +2068,17 @@ class AiShieldController {
     runtimeNotifier.setAuditing(
       true,
       progress: 0.14,
-      stepLabel: '步骤 1/4 · 正在采样本机硬件网卡、系统环境与内核沙盒探针…',
+      stepLabel: '步骤 1/4 · 正在采样本机硬件网卡、系统环境与安全围栏探针…',
     );
     try {
       final bridge = ref.read(aiHostProtectionBridgeProvider);
       if (bridge.isSidecarAvailable) {
-        final everydayPort = ref.read(patchClashConfigProvider).mixedPort;
+        final everydayPort = _effectiveEverydayMixedPort();
         final results = await Future.wait([
           bridge.queryStatus(port: cfg.dedicatedPort, everydayPort: everydayPort),
           bridge.auditSandbox(port: cfg.dedicatedPort, everydayPort: everydayPort),
         ]);
-        if (!_disposed) {
+        if (!isStale()) {
           final snap = results[0] as AiHostProtectionSnapshot?;
           final sb = results[1] as AiSandboxAuditSnapshot?;
           if (snap != null) runtimeNotifier.recordHostSnapshot(snap);
@@ -1514,10 +2086,10 @@ class AiShieldController {
         }
       }
 
-      if (_disposed) return null;
+      if (isStale()) return null;
       runtimeNotifier.setAuditStep(
         0.52,
-        '步骤 2/4 · 正在经专口 :${cfg.dedicatedPort} 并发探测 6 大核心 AI 域与匿名线路属性…',
+        '步骤 2/4 · 正在并发探测 6 大核心 AI 域名同出口与匿名线路属性…',
       );
 
       final report = await ref
@@ -1529,7 +2101,7 @@ class AiShieldController {
             allowAnonymousPurityCheck: cfg.allowAnonymousPurityCheck,
             isNonRuleMode: mode != Mode.rule,
           );
-      if (_disposed) return report;
+      if (isStale()) return null;
 
       runtimeNotifier.setAuditStep(
         0.90,
@@ -1539,7 +2111,27 @@ class AiShieldController {
       sampleLiveTelemetryTick();
 
       final pinnedName = _currentAiLane()?.target?.proxyName;
-      if (cfg.allowSameCountryFailover &&
+      final latestCfg = ref.read(aiShieldConfigProvider);
+      final hostTakeoverActive =
+          ref.read(realTunEnableProvider) ||
+          ref.read(networkSettingProvider).systemProxy;
+      final directModeLeak =
+          hostTakeoverActive &&
+          ref.read(patchClashConfigProvider).mode == Mode.direct;
+      final autoLeakReason = latestCfg.strictFailClosed
+          ? detectAutoLeakCutoffReason(
+              report: report,
+              sandboxAudit: ref.read(aiShieldRuntimeProvider).sandboxAudit,
+              tunDirectLeak: directModeLeak,
+            )
+          : null;
+
+      if (autoLeakReason != null &&
+          !latestCfg.emergencyKillSwitch &&
+          (_currentAiLane()?.enable ?? false)) {
+        await engageEmergencyKillSwitch(autoReason: autoLeakReason);
+      } else if (latestCfg.allowSameCountryFailover &&
+          report.channelStatus != AiShieldChannelStatus.circuitBroken &&
           currentExit != null &&
           currentExit != 'REJECT' &&
           pinnedName != null &&
@@ -1560,8 +2152,14 @@ class AiShieldController {
       }
       return report;
     } catch (_) {
-      if (!_disposed) runtimeNotifier.setAuditing(false);
+      if (!_disposed && ref.mounted && _inFlightAuditGeneration == myGen) {
+        runtimeNotifier.setAuditing(false);
+      }
       return null;
+    } finally {
+      if (_inFlightAuditGeneration == myGen) {
+        _inFlightAuditGeneration = null;
+      }
     }
   }
 
@@ -1600,7 +2198,7 @@ class AiShieldController {
   }
 
   Future<void> copySafeZshrcSnippet() async {
-    final everydayPort = ref.read(patchClashConfigProvider).mixedPort;
+    final everydayPort = _effectiveEverydayMixedPort();
     final text = ref
         .read(aiHostProtectionBridgeProvider)
         .buildSafeZshrcSnippet(everydayPort);
@@ -1623,19 +2221,163 @@ class AiShieldController {
     await copyShellProxyEnv();
   }
 
+  /// 一键紧急断网（手动拉闸或检测到 IP / DNS 泄露时自动拉闸）：
+  /// 保持 `:27890` 与全部 AI 域名规则挂载并硬锁定为 `REJECT`，将 AI 域名 DNS 锁死为 `rcode://refused`，
+  /// 同时立即切断当前所有活跃连接，确保受护 AI 软件 0 数据包、0 DNS 查询外泄，日常微信/网页不受影响。
+  Future<bool> engageEmergencyKillSwitch({
+    String? autoReason,
+    BuildContext? context,
+  }) async {
+    _invalidateInFlightAudit();
+    final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    final reason = (autoReason != null && autoReason.trim().isNotEmpty)
+        ? autoReason.trim()
+        : '手动开启一键断网锁死';
+    final isManual = autoReason == null || autoReason.trim().isEmpty;
+
+    final existing = _currentAiLane();
+    if (existing == null || !existing.enable) {
+      _persistAiLane(
+        ProxyLane(
+          scene: LaneScene.ai,
+          enable: true,
+          target: existing?.target,
+          extraDomains: existing?.extraDomains ?? const [],
+        ),
+      );
+    }
+
+    ref.read(beginnerHomeProvider.notifier).update(
+      (s) => s.copyWith(
+        aiShield: s.aiShield.copyWith(
+          emergencyKillSwitch: true,
+          killSwitchReason: reason,
+        ),
+      ),
+    );
+
+    if (ref.read(isStartProvider)) {
+      runtimeNotifier.setBusy(true);
+      try {
+        await ref
+            .read(setupActionProvider.notifier)
+            .applyProfileChecked(force: true, silence: true);
+        try {
+          await _core.closeConnections();
+        } catch (_) {}
+      } finally {
+        if (!_disposed) runtimeNotifier.setBusy(false);
+      }
+    }
+
+    runtimeNotifier.pushEvent(
+      severity: 'bad',
+      title: isManual ? '已开启紧急断网锁死' : '检测到泄露风险 · 已自动断网保护',
+      detail: '$reason（AI 流量与 DNS 已锁死为 REJECT，活跃连接已切断）',
+    );
+    globalState.showNotifier(
+      isManual
+          ? '已开启 AI 紧急断网保护：AI 流量与 DNS 已 100% 锁死（日常上网不受影响）'
+          : '自动断网保护已触发：$reason',
+    );
+    sampleLiveTelemetryTick();
+    return true;
+  }
+
+  /// 解除紧急断网锁死并恢复 AI 专属护航通道。
+  Future<bool> disengageEmergencyKillSwitch({BuildContext? context}) async {
+    _invalidateInFlightAudit();
+    final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    final prevCfg = ref.read(aiShieldConfigProvider);
+    if (!prevCfg.emergencyKillSwitch) return true;
+
+    ref.read(beginnerHomeProvider.notifier).update(
+      (s) => s.copyWith(
+        aiShield: s.aiShield.copyWith(
+          emergencyKillSwitch: false,
+          killSwitchReason: null,
+        ),
+      ),
+    );
+
+    final lane = _currentAiLane();
+    if (lane?.enable == true && ref.read(isStartProvider)) {
+      runtimeNotifier.setBusy(true);
+      try {
+        final applied = await ref
+            .read(setupActionProvider.notifier)
+            .applyProfileChecked(force: true, silence: true);
+        if (_disposed || !applied) return false;
+      } finally {
+        if (!_disposed) runtimeNotifier.setBusy(false);
+      }
+      if (ref.read(aiShieldConfigProvider).autoVerifyPurityOnSwitch) {
+        unawaited(runAuditAndEnforceGate());
+      }
+    } else if (lane == null || !lane.enable) {
+      await enableAiShield(context: context);
+      return true;
+    }
+
+    runtimeNotifier.pushEvent(
+      severity: 'ok',
+      title: '已解除紧急断网锁死',
+      detail: 'AI 专属通道已恢复正常导通，正在复核出口状态。',
+    );
+    globalState.showNotifier('已解除紧急断网，AI 护航通道恢复导通');
+    sampleLiveTelemetryTick();
+    return true;
+  }
+
   /// 刷新主机状态并压入实时示波器采样点。
   Future<AiHostProtectionSnapshot?> refreshHostStatus({
     bool recordOscilloscopeSample = true,
   }) async {
+    if (_inFlightHostRefresh != null) {
+      return _inFlightHostRefresh;
+    }
+    final fut = _performRefreshHostStatus(
+      recordOscilloscopeSample: recordOscilloscopeSample,
+    );
+    _inFlightHostRefresh = fut;
+    try {
+      return await fut;
+    } finally {
+      if (identical(_inFlightHostRefresh, fut)) {
+        _inFlightHostRefresh = null;
+      }
+    }
+  }
+
+  Future<AiHostProtectionSnapshot?> _performRefreshHostStatus({
+    required bool recordOscilloscopeSample,
+  }) async {
+    if (_disposed || !ref.mounted) return null;
     final bridge = ref.read(aiHostProtectionBridgeProvider);
     final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
     final port = ref.read(aiShieldConfigProvider).dedicatedPort;
-    final everydayPort = ref.read(patchClashConfigProvider).mixedPort;
+    final everydayPort = _effectiveEverydayMixedPort();
     final snap = await bridge.queryStatus(port: port, everydayPort: everydayPort);
-    if (!_disposed && snap != null) {
+    if (_disposed || !ref.mounted) return snap;
+    if (snap != null) {
       runtimeNotifier.recordHostSnapshot(snap);
     }
-    if (!_disposed && recordOscilloscopeSample) {
+    final latestCfg = ref.read(aiShieldConfigProvider);
+    final hostTakeoverActive =
+        ref.read(realTunEnableProvider) ||
+        ref.read(networkSettingProvider).systemProxy;
+    if (latestCfg.strictFailClosed &&
+        !latestCfg.emergencyKillSwitch &&
+        (_currentAiLane()?.enable ?? false) &&
+        ref.read(isStartProvider) &&
+        hostTakeoverActive &&
+        ref.read(patchClashConfigProvider).mode == Mode.direct) {
+      await engageEmergencyKillSwitch(
+        autoReason: '检测到全局切入直连模式，已自动暂停 AI 联网防止真实 IP 与 DNS 泄露',
+      );
+      if (_disposed || !ref.mounted) return snap;
+    }
+    if (recordOscilloscopeSample) {
       sampleLiveTelemetryTick();
     }
     return snap;
@@ -1790,7 +2532,7 @@ class AiShieldController {
     runtimeNotifier.setHostBusy(true);
     try {
       final port = ref.read(aiShieldConfigProvider).dedicatedPort;
-      final everydayPort = ref.read(patchClashConfigProvider).mixedPort;
+      final everydayPort = _effectiveEverydayMixedPort();
       final res = await bridge.syncSandbox(
         port: port,
         everydayPort: everydayPort,
@@ -1860,10 +2602,17 @@ class AiShieldController {
   }
 
   Future<void> openExternalUrl(String url) async {
-    if (!Platform.isMacOS) return;
-    try {
-      await Process.run('/usr/bin/open', [url]);
-    } catch (_) {}
+    final trimmed = url.trim();
+    if (!trimmed.startsWith('https://') && !trimmed.startsWith('http://')) {
+      return;
+    }
+    if (Platform.isMacOS) {
+      try {
+        await Process.run('/usr/bin/open', [trimmed]);
+        return;
+      } catch (_) {}
+    }
+    globalState.openUrl(trimmed);
   }
 
   Future<void> revealFinderPath(String path) async {
@@ -1982,8 +2731,9 @@ class AiShieldController {
     }
   }
 
-  void _persistAiLane(ProxyLane lane) {
-    final key = ref.read(currentProfileIdProvider)?.toString();
+  void _persistAiLane(ProxyLane lane, {int? profileIdOverride}) {
+    final key =
+        (profileIdOverride ?? ref.read(currentProfileIdProvider))?.toString();
     if (key == null) return;
     ref.read(beginnerHomeProvider.notifier).update((state) {
       final profiles = Map<String, BeginnerProfilePreset>.from(state.profiles);
@@ -1994,6 +2744,798 @@ class AiShieldController {
       profiles[key] = preset.copyWith(lanes: lanes);
       return state.copyWith(profiles: profiles);
     });
+  }
+
+  Future<bool> _ensureBootstrapProfileExists() async {
+    if (ref.read(currentProfileProvider) != null) return true;
+    final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    runtimeNotifier.beginExplicitProfileSwitch();
+    int? createdId;
+    try {
+      const minimalYaml = '''
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+proxies: []
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies:
+      - DIRECT
+rules:
+  - MATCH,DIRECT
+''';
+      final profile = await Profile.normal(
+        label: 'AI 独立代理底座',
+      ).saveFile(Uint8List.fromList(utf8.encode(minimalYaml)));
+      createdId = profile.id;
+      ref.read(profilesProvider.notifier).put(profile);
+      ref.read(currentProfileIdProvider.notifier).value = profile.id;
+      return true;
+    } catch (_) {
+      globalState.showNotifier('创建本地代理底座失败，请检查目录写入权限');
+      return false;
+    } finally {
+      runtimeNotifier.endExplicitProfileSwitch(handledProfileId: createdId);
+    }
+  }
+
+  /// 当用户删除了最后一份机场订阅但仍持有启用的独立 AI 代理时，平滑退回独立底座而不断开 :27890。
+  Future<void> preserveCustomAiOnEmptyProfiles(ProxyLane prevAiLane) async {
+    final ok = await _ensureBootstrapProfileExists();
+    if (!ok) return;
+    _persistAiLane(prevAiLane);
+    if (ref.read(isStartProvider)) {
+      await ref
+          .read(setupActionProvider.notifier)
+          .applyProfileChecked(force: true, silence: true);
+    }
+  }
+
+  SmartProxyCandidate? _pickBestCandidateFromList(
+    List<SmartProxyCandidate> candidates, {
+    String? preferredCountry,
+  }) {
+    final compliant = candidates
+        .where((c) => isAiSupportedRegion(c.countryCode) == true)
+        .toList();
+    if (compliant.isEmpty) return null;
+
+    bool hasResidentialKeyword(String s) {
+      final lower = s.toLowerCase();
+      return lower.contains('家宽') ||
+          lower.contains('住宅') ||
+          lower.contains('原生') ||
+          lower.contains('静态') ||
+          lower.contains('isp') ||
+          lower.contains('residential') ||
+          lower.contains('att') ||
+          lower.contains('verizon') ||
+          lower.contains('comcast');
+    }
+
+    final prefCode = preferredCountry?.trim().toUpperCase();
+    compliant.sort((a, b) {
+      int scoreOf(SmartProxyCandidate c) {
+        var score = 0;
+        final code = c.countryCode.toUpperCase();
+        if (prefCode != null && prefCode.isNotEmpty && code == prefCode) {
+          score += 40;
+        }
+        if (code == 'US') score += 25;
+        if (hasResidentialKeyword(c.proxyName)) score += 30;
+        return score;
+      }
+
+      final cmp = scoreOf(b).compareTo(scoreOf(a));
+      return cmp != 0 ? cmp : a.proxyName.compareTo(b.proxyName);
+    });
+    return compliant.first;
+  }
+
+  /// 添加或更新独立家宽/单节点代理，并一键顶替当前 AI 护航出口（自动清熔断、测延迟、失败原子回滚防毒化）。
+  Future<({
+    bool ok,
+    int? delayMs,
+    String message,
+    AiCustomProxyEntry? entry,
+    bool relayHopFailed,
+  })> upsertAndActivateCustomProxy(
+    AiCustomProxyEntry entry, {
+    BuildContext? context,
+    String? replaceEntryId,
+  }) async {
+    final callerNav = (context != null && context.mounted)
+        ? Navigator.maybeOf(context)
+        : null;
+    if (ref.read(currentProfileProvider) == null) {
+      final ok = await _ensureBootstrapProfileExists();
+      if (!ok) {
+        return (
+          ok: false,
+          delayMs: null,
+          message: '未能初始化本地代理配置底座',
+          entry: null,
+          relayHopFailed: false,
+        );
+      }
+    }
+
+    final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    _invalidateInFlightAudit();
+    runtimeNotifier.resetQuarantine();
+
+    // 快照更新前的 customProxies 与 aiLane，一旦内核拒绝该节点配置立即原子回滚，绝不毒化全局配置！
+    final snapshotAiShield = ref.read(aiShieldConfigProvider);
+    final snapshotCustomProxies = List<AiCustomProxyEntry>.from(
+      snapshotAiShield.customProxies,
+    );
+    final snapshotAiLane = _currentAiLane();
+
+    Future<void> rollbackPoisonedConfig() async {
+      ref.read(beginnerHomeProvider.notifier).update(
+        (s) => s.copyWith(
+          aiShield: snapshotAiShield.copyWith(
+            customProxies: snapshotCustomProxies,
+          ),
+        ),
+      );
+      if (snapshotAiLane != null) {
+        _persistAiLane(snapshotAiLane);
+      } else {
+        final key = ref.read(currentProfileIdProvider)?.toString();
+        if (key != null) {
+          ref.read(beginnerHomeProvider.notifier).update((s) {
+            final map = Map<String, BeginnerProfilePreset>.from(s.profiles);
+            final preset = map[key];
+            if (preset != null) {
+              map[key] = preset.copyWith(
+                lanes: preset.lanes
+                    .where((l) => l.scene != LaneScene.ai)
+                    .toList(),
+              );
+            }
+            return s.copyWith(profiles: map);
+          });
+        }
+      }
+      if (ref.read(isStartProvider)) {
+        await ref
+            .read(setupActionProvider.notifier)
+            .applyProfileChecked(force: true, silence: true);
+      }
+    }
+
+    ref.read(beginnerHomeProvider.notifier).update((state) {
+      final existing = List<AiCustomProxyEntry>.from(
+        state.aiShield.customProxies,
+      );
+      existing.removeWhere(
+        (e) =>
+            e.id == entry.id ||
+            (replaceEntryId != null && e.id == replaceEntryId) ||
+            e.name == entry.name,
+      );
+      final updatedList = <AiCustomProxyEntry>[entry, ...existing];
+      return state.copyWith(
+        aiShield: state.aiShield.copyWith(
+          customProxies: updatedList,
+          emergencyKillSwitch: false,
+          killSwitchReason: null,
+        ),
+      );
+    });
+
+    final prevExtra = snapshotAiLane?.extraDomains ?? const <String>[];
+    final target = BeginnerProxyTarget(
+      groupName: kAiShieldBaseGroupName,
+      proxyName: entry.name,
+      type: BeginnerProxyTargetType.manual,
+      countryCode: entry.countryCode,
+    );
+
+    final wasStarted = ref.read(isStartProvider);
+    final wasEnabled = snapshotAiLane?.enable == true;
+    if (!wasStarted || !wasEnabled) {
+      _persistAiLane(
+        ProxyLane(
+          scene: LaneScene.ai,
+          enable: false,
+          target: target,
+          extraDomains: prevExtra,
+        ),
+      );
+      final bool enabledOk;
+      if (callerNav != null && callerNav.mounted) {
+        enabledOk = await enableAiShield(context: callerNav.context);
+      } else {
+        enabledOk = await enableAiShield();
+      }
+      if (!enabledOk) {
+        await rollbackPoisonedConfig();
+        return (
+          ok: false,
+          delayMs: null,
+          message: '代理配置未能启动生效（已自动恢复原配置），请检查参数或端口占用后重试',
+          entry: null,
+          relayHopFailed: false,
+        );
+      }
+    } else {
+      runtimeNotifier.setBusy(true);
+      try {
+        _persistAiLane(
+          ProxyLane(
+            scene: LaneScene.ai,
+            enable: true,
+            target: target,
+            extraDomains: prevExtra,
+          ),
+        );
+        final applied = await ref
+            .read(setupActionProvider.notifier)
+            .applyProfileChecked(force: true, silence: true);
+        if (_disposed || !applied) {
+          await rollbackPoisonedConfig();
+          return (
+            ok: false,
+            delayMs: null,
+            message: '代理参数格式不被内核接受（已安全回滚原状态），请核对加密方式、端口或密码',
+            entry: null,
+            relayHopFailed: false,
+          );
+        }
+      } finally {
+        if (!_disposed) runtimeNotifier.setBusy(false);
+      }
+    }
+
+    int? delayVal;
+    if (!_disposed && ref.read(isStartProvider)) {
+      try {
+        final d = await _core.getDelay(kAiShieldHealthUrl, entry.name);
+        delayVal = d.value;
+        ref.read(proxiesActionProvider.notifier).setDelay(d);
+      } catch (_) {}
+    }
+
+    final relayTag = entry.relayViaDailyProxy ? '（经日常梯子中转）' : '（直连节点）';
+    if (delayVal != null && delayVal > 0) {
+      runtimeNotifier.pushEvent(
+        severity: 'ok',
+        title: '已切换独立 AI 代理 $relayTag',
+        detail: '${entry.countryCode} · ${entry.name} · 延迟 ${delayVal}ms',
+      );
+      globalState.showNotifier(
+        '已替换 AI 代理：${entry.name}（${delayVal}ms）',
+      );
+      if (ref.read(aiShieldConfigProvider).autoVerifyPurityOnSwitch) {
+        unawaited(runAuditAndEnforceGate());
+      }
+      return (
+        ok: true,
+        delayMs: delayVal,
+        message:
+            '连通成功（${delayVal}ms），AI 专口 :${ref.read(aiShieldConfigProvider).dedicatedPort} 已无缝切换至新代理',
+        entry: entry,
+        relayHopFailed: false,
+      );
+    }
+
+    // 若开启了前置梯子中转但连通超时，额外探测前置中转组 Mclash-AI-Relay 判断是否是旧日常梯子本身已断网！
+    var relayHopFailed = false;
+    if (!_disposed &&
+        entry.relayViaDailyProxy &&
+        ref.read(isStartProvider)) {
+      try {
+        final relayDelay = await _core.getDelay(
+          kAiShieldHealthUrl,
+          kAiShieldRelayBaseGroupName,
+        );
+        if ((relayDelay.value ?? -1) <= 0) {
+          relayHopFailed = true;
+        }
+      } catch (_) {
+        relayHopFailed = true;
+      }
+    }
+
+    runtimeNotifier.pushEvent(
+      severity: 'warn',
+      title: '新代理已写入，但连通探测超时 $relayTag',
+      detail: relayHopFailed
+          ? '前置日常梯子不可达，导致链式中转超时'
+          : '${entry.name} 暂未响应，已保持防漏保护',
+    );
+    final needRelayHint =
+        !entry.relayViaDailyProxy &&
+        (entry.protocol == 'socks5' || entry.protocol == 'http');
+    final String failMsg;
+    if (relayHopFailed) {
+      failMsg =
+          '前置日常梯子当前不可达，导致链式中转失败！可点右侧「改用本机直连重测」，或先切换一份可用的日常订阅。';
+    } else if (needRelayHint) {
+      failMsg =
+          '直连该家宽超时未响应（国内网络常封锁海外 Socks5/HTTP 直连）。建议点右侧一键开启「日常梯子中转」重测！';
+    } else if (entry.relayViaDailyProxy) {
+      failMsg =
+          '经日常梯子中转连接该节点超时，可点右侧「改用本机直连重测」或核对 IP/端口/账密是否有效。';
+    } else {
+      failMsg = '节点握手超时，请核对地址、端口与密码是否有效，或切换中转方式重试。';
+    }
+    return (
+      ok: false,
+      delayMs: delayVal,
+      message: failMsg,
+      entry: entry,
+      relayHopFailed: relayHopFailed,
+    );
+  }
+
+  /// 一键切换某条独立代理的「通过日常梯子中转」开关并实时热更新。
+  Future<({bool ok, int? delayMs, String message})> toggleCustomProxyRelay(
+    String entryId,
+    bool relayViaDaily, {
+    BuildContext? context,
+  }) async {
+    AiCustomProxyEntry? targetEntry;
+    for (final e in ref.read(aiShieldConfigProvider).customProxies) {
+      if (e.id == entryId) {
+        targetEntry = e;
+        break;
+      }
+    }
+    if (targetEntry == null) {
+      return (ok: false, delayMs: null, message: '未找到该独立代理条目');
+    }
+    final updated = targetEntry.copyWith(relayViaDailyProxy: relayViaDaily);
+    final res = await upsertAndActivateCustomProxy(
+      updated,
+      context: context,
+      replaceEntryId: entryId,
+    );
+    return (ok: res.ok, delayMs: res.delayMs, message: res.message);
+  }
+
+  /// 删除一条保存的独立代理；若正被 AI 护航锁定，自动平滑回退至下一可用代理或安全熔断。
+  Future<void> removeCustomProxy(String entryId) async {
+    final currentCfg = ref.read(aiShieldConfigProvider);
+    AiCustomProxyEntry? removed;
+    for (final e in currentCfg.customProxies) {
+      if (e.id == entryId) {
+        removed = e;
+        break;
+      }
+    }
+    if (removed == null) return;
+    final remaining = currentCfg.customProxies
+        .where((e) => e.id != entryId)
+        .toList();
+    ref.read(beginnerHomeProvider.notifier).update(
+      (s) => s.copyWith(
+        aiShield: s.aiShield.copyWith(customProxies: remaining),
+      ),
+    );
+
+    final activeLane = _currentAiLane();
+    if (activeLane != null && activeLane.target?.proxyName == removed.name) {
+      BeginnerProxyTarget? fallbackTarget;
+      if (remaining.isNotEmpty) {
+        final nextCustom = remaining.first;
+        fallbackTarget = BeginnerProxyTarget(
+          groupName: kAiShieldBaseGroupName,
+          proxyName: nextCustom.name,
+          type: BeginnerProxyTargetType.manual,
+          countryCode: nextCustom.countryCode,
+        );
+      } else {
+        final subCand = _pickDefaultAiCandidate();
+        if (subCand != null) {
+          fallbackTarget = BeginnerProxyTarget(
+            groupName: subCand.groupName,
+            proxyName: subCand.proxyName,
+            type: BeginnerProxyTargetType.autoCountry,
+            countryCode: subCand.countryCode,
+          );
+        }
+      }
+      _persistAiLane(activeLane.copyWith(target: fallbackTarget));
+      if (activeLane.enable && ref.read(isStartProvider)) {
+        await ref
+            .read(setupActionProvider.notifier)
+            .applyProfileChecked(force: true, silence: true);
+      }
+      globalState.showNotifier(
+        fallbackTarget != null
+            ? '已移除「${removed.name}」，AI 护航自动切至「${fallbackTarget.proxyName}」'
+            : '已移除「${removed.name}」，AI 护航进入防漏熔断待选状态',
+      );
+    } else {
+      globalState.showNotifier('已移除独立代理「${removed.name}」');
+    }
+  }
+
+  /// 跨订阅一步挑节点并接管 AI 护航（同时激活目标订阅与锁定该节点）。
+  Future<bool> selectCrossProfileAiNode({
+    required int profileId,
+    required SmartProxyCandidate candidate,
+    BuildContext? context,
+  }) async {
+    final callerNav = (context != null && context.mounted)
+        ? Navigator.maybeOf(context)
+        : null;
+    final currentId = ref.read(currentProfileIdProvider);
+    if (currentId == profileId) {
+      final navCtx = callerNav != null && callerNav.mounted
+          ? callerNav.context
+          : null;
+      await selectAiNode(candidate, context: navCtx);
+      return true;
+    }
+    final targetProfile = ref.read(profilesProvider).getProfile(profileId);
+    if (targetProfile == null) {
+      globalState.showNotifier('目标订阅不存在');
+      return false;
+    }
+
+    final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    runtimeNotifier.beginExplicitProfileSwitch();
+    _invalidateInFlightAudit();
+    runtimeNotifier.resetQuarantine();
+    final prevExtra = _currentAiLane()?.extraDomains ?? const <String>[];
+    final target = BeginnerProxyTarget(
+      groupName: candidate.groupName,
+      proxyName: candidate.proxyName,
+      type: BeginnerProxyTargetType.autoCountry,
+      countryCode: candidate.countryCode,
+    );
+
+    try {
+      _persistAiLane(
+        ProxyLane(
+          scene: LaneScene.ai,
+          enable: true,
+          target: target,
+          extraDomains: prevExtra,
+        ),
+        profileIdOverride: profileId,
+      );
+      ref.read(currentProfileIdProvider.notifier).value = profileId;
+
+      if (!ref.read(isStartProvider)) {
+        final navCtx = callerNav != null && callerNav.mounted
+            ? callerNav.context
+            : null;
+        return await enableAiShield(context: navCtx);
+      }
+
+      runtimeNotifier.setBusy(true);
+      try {
+        final applied = await ref
+            .read(setupActionProvider.notifier)
+            .applyProfileChecked(force: true, silence: true);
+        if (_disposed || !applied) return false;
+        runtimeNotifier.pushEvent(
+          severity: 'ok',
+          title: '已跨订阅切换 AI 护航出口',
+          detail: '${targetProfile.realLabel} · ${candidate.proxyName}',
+        );
+        ref.read(checkIpNumProvider.notifier).add();
+        globalState.showNotifier(
+          '已切至「${targetProfile.realLabel}」并锁定 AI 节点：${candidate.proxyName}',
+        );
+        if (ref.read(aiShieldConfigProvider).autoVerifyPurityOnSwitch) {
+          unawaited(runAuditAndEnforceGate());
+        }
+        return true;
+      } finally {
+        if (!_disposed) runtimeNotifier.setBusy(false);
+      }
+    } finally {
+      runtimeNotifier.endExplicitProfileSwitch(handledProfileId: profileId);
+    }
+  }
+
+  String _friendlySubscriptionError(Object error) {
+    final raw = '$error';
+    final lower = raw.toLowerCase();
+    if (lower.contains('handshake') ||
+        lower.contains('certificate') ||
+        lower.contains('tls')) {
+      return '订阅服务器安全连接握手失败，请检查订阅网址是否正确或网络是否受阻';
+    }
+    if (lower.contains('socketexception') ||
+        lower.contains('timed out') ||
+        lower.contains('timeout') ||
+        lower.contains('connection refused') ||
+        lower.contains('failed host lookup')) {
+      return '无法连接该订阅网址（请求超时或域名无法解析），请核对链接是否过期';
+    }
+    if (lower.contains('401') || lower.contains('403') || lower.contains('404')) {
+      return '该订阅链接已失效、过期或口令无权限，请联系服务商获取最新订阅链接';
+    }
+    if (lower.contains('yaml') || lower.contains('format') || lower.contains('validate')) {
+      return '下载到的内容不是有效的 Clash 订阅配置，若这是单条节点请改在「粘贴家宽/单节点」中添加';
+    }
+    return '未能拉取该订阅，请确认链接有效后重试';
+  }
+
+  /// 一键导入新订阅链接并立即顶替旧失效配置接管 AI 护航。
+  Future<({
+    bool ok,
+    String message,
+    Profile? profile,
+    SmartProxyCandidate? selectedNode,
+  })> importSubscriptionAndTakeoverAi(
+    String rawUrl, {
+    BuildContext? context,
+  }) async {
+    final callerNav = (context != null && context.mounted)
+        ? Navigator.maybeOf(context)
+        : null;
+    final url = rawUrl.trim();
+    if (url.isEmpty ||
+        (!url.startsWith('http://') && !url.startsWith('https://'))) {
+      return (
+        ok: false,
+        message: '请输入以 https:// 或 http:// 开头的有效订阅链接',
+        profile: null,
+        selectedNode: null,
+      );
+    }
+
+    final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    runtimeNotifier.beginExplicitProfileSwitch();
+    runtimeNotifier.setBusy(true);
+    int? importedProfileId;
+    try {
+      final importer = ref.read(aiSubscriptionImporterProvider);
+      final rawProfile = await importer(url);
+      final optimized = ref.read(profilesProvider).optimizeLabel(rawProfile);
+      importedProfileId = optimized.id;
+      ref.read(profilesProvider.notifier).put(optimized);
+
+      // 若此前仅靠「AI 独立代理底座」临时支撑，新订阅到位后自动清理临时底座防列表残留。
+      final placeholderProfiles = ref
+          .read(profilesProvider)
+          .where((p) => p.label == 'AI 独立代理底座' && p.id != optimized.id)
+          .toList();
+      for (final p in placeholderProfiles) {
+        ref.read(profilesProvider.notifier).del(p.id);
+        unawaited(ref.read(profilesActionProvider.notifier).clearEffect(p.id));
+      }
+
+      final configMap = await _core.getConfig(optimized.id);
+      final candidates = buildSmartProxyCandidatesFromConfigMap(
+        profileId: optimized.id.toString(),
+        configMap: configMap,
+        source: optimized.realLabel,
+      );
+      final prevLane = _currentAiLane();
+      final prevCustomName = prevLane?.target?.proxyName.trim() ?? '';
+      final keepActiveCustom =
+          prevCustomName.isNotEmpty &&
+          ref
+              .read(aiShieldConfigProvider)
+              .customProxies
+              .any((c) => c.name == prevCustomName);
+
+      final picked = _pickBestCandidateFromList(
+        candidates,
+        preferredCountry: prevLane?.target?.countryCode ?? 'US',
+      );
+
+      final aiTarget = keepActiveCustom
+          ? prevLane!.target
+          : (picked != null
+                ? BeginnerProxyTarget(
+                    groupName: picked.groupName,
+                    proxyName: picked.proxyName,
+                    type: BeginnerProxyTargetType.autoCountry,
+                    countryCode: picked.countryCode,
+                  )
+                : null);
+
+      _persistAiLane(
+        ProxyLane(
+          scene: LaneScene.ai,
+          enable: true,
+          target: aiTarget,
+          extraDomains: prevLane?.extraDomains ?? const [],
+        ),
+        profileIdOverride: optimized.id,
+      );
+      _invalidateInFlightAudit();
+    runtimeNotifier.resetQuarantine();
+      ref.read(currentProfileIdProvider.notifier).value = optimized.id;
+
+      final bool applied;
+      if (!ref.read(isStartProvider) && aiTarget != null) {
+        runtimeNotifier.setBusy(false);
+        if (callerNav != null && callerNav.mounted) {
+          applied = await enableAiShield(context: callerNav.context);
+        } else {
+          applied = await enableAiShield();
+        }
+      } else {
+        applied = await ref
+            .read(setupActionProvider.notifier)
+            .applyProfileChecked(force: true, silence: true);
+      }
+
+      if (_disposed || !applied) {
+        return (
+          ok: false,
+          message: '订阅「${optimized.realLabel}」已导入，但内核加载未生效，请检查端口或节点状态',
+          profile: optimized,
+          selectedNode: picked,
+        );
+      }
+
+      if (aiTarget == null) {
+        runtimeNotifier.pushEvent(
+          severity: 'warn',
+          title: '新订阅已导入，但未检出美/日/新等合规节点',
+          detail: '「${optimized.realLabel}」仅含受限地区或空节点，AI 护航保持熔断防漏',
+        );
+        return (
+          ok: false,
+          message:
+              '已导入「${optimized.realLabel}」，但其中未检出美/日/新/英等合规地区节点，请改贴独立家宽或更换其他订阅',
+          profile: optimized,
+          selectedNode: null,
+        );
+      }
+
+      final activeLabel = aiTarget.proxyName;
+      runtimeNotifier.pushEvent(
+        severity: 'ok',
+        title: '已导入新订阅并无缝接管 AI 护航',
+        detail: '${optimized.realLabel} → $activeLabel',
+      );
+      ref.read(checkIpNumProvider.notifier).add();
+      globalState.showNotifier(
+        '已导入「${optimized.realLabel}」并自动接管 AI 出口：$activeLabel',
+      );
+      if (ref.read(aiShieldConfigProvider).autoVerifyPurityOnSwitch &&
+          ref.read(isStartProvider)) {
+        unawaited(runAuditAndEnforceGate());
+      }
+      return (
+        ok: true,
+        message: '已激活「${optimized.realLabel}」，AI 专口已切换至「$activeLabel」',
+        profile: optimized,
+        selectedNode: picked,
+      );
+    } catch (e) {
+      return (
+        ok: false,
+        message: _friendlySubscriptionError(e),
+        profile: null,
+        selectedNode: null,
+      );
+    } finally {
+      if (!_disposed) runtimeNotifier.setBusy(false);
+      runtimeNotifier.endExplicitProfileSwitch(
+        handledProfileId: importedProfileId,
+      );
+    }
+  }
+
+  /// 当用户在订阅页切换主配置或刷新订阅后，自动校验并将 AI 护航平滑迁移到有效合规节点。
+  Future<void> resolveHandoverForProfile(
+    int profileId, {
+    required ProxyLane prevLane,
+    bool silentIfValid = false,
+  }) async {
+    if (_disposed || ref.read(currentProfileIdProvider) != profileId) return;
+    final cfg = ref.read(aiShieldConfigProvider);
+    final prevProxyName = prevLane.target?.proxyName.trim() ?? '';
+
+    // 1) 若原锁定节点是全局独立家宽/单节点，跨订阅直接保留（由 liveSummary 实时核验前置中转健康度）。
+    if (prevProxyName.isNotEmpty &&
+        cfg.customProxies.any((c) => c.name == prevProxyName)) {
+      if (!silentIfValid) {
+        ref.read(aiShieldRuntimeProvider.notifier).pushEvent(
+          severity: 'ok',
+          title: '切换订阅后独立 AI 代理继续保持绑定',
+          detail: '当前独立代理：$prevProxyName',
+        );
+      }
+      return;
+    }
+
+    // 2) 检查新订阅配置中是否已包含同名节点，或自动挑选最优合规海外节点交接。
+    try {
+      final profile = ref.read(profilesProvider).getProfile(profileId);
+      final configMap = await _core.getConfig(profileId);
+      if (_disposed || ref.read(currentProfileIdProvider) != profileId) return;
+
+      final candidates = buildSmartProxyCandidatesFromConfigMap(
+        profileId: profileId.toString(),
+        configMap: configMap,
+        source: profile?.realLabel,
+      );
+      final hasProxyProviders =
+          (configMap['proxy-providers'] as Map?)?.isNotEmpty == true;
+      // 若是纯 proxy-providers 远程节点池配置，静态 candidates 为空时不误抹除已绑定的合法节点名！
+      if (candidates.isEmpty && hasProxyProviders && prevProxyName.isNotEmpty) {
+        return;
+      }
+
+      final exactSame = candidates
+          .where(
+            (c) =>
+                c.proxyName == prevProxyName &&
+                isAiSupportedRegion(c.countryCode) != false,
+          )
+          .firstOrNull;
+      if (exactSame != null) {
+        if (!silentIfValid) {
+          ref.read(aiShieldRuntimeProvider.notifier).pushEvent(
+            severity: 'ok',
+            title: 'AI 护航已同步至当前订阅',
+            detail: '匹配同名合规节点：${exactSame.proxyName}',
+          );
+        }
+        return;
+      }
+
+      final picked = _pickBestCandidateFromList(
+        candidates,
+        preferredCountry: prevLane.target?.countryCode ?? 'US',
+      );
+      final nextTarget = picked != null
+          ? BeginnerProxyTarget(
+              groupName: picked.groupName,
+              proxyName: picked.proxyName,
+              type: BeginnerProxyTargetType.autoCountry,
+              countryCode: picked.countryCode,
+            )
+          : null;
+
+      _persistAiLane(
+        ProxyLane(
+          scene: LaneScene.ai,
+          enable: true,
+          target: nextTarget,
+          extraDomains: prevLane.extraDomains,
+        ),
+        profileIdOverride: profileId,
+      );
+      ref.read(aiShieldRuntimeProvider.notifier).resetQuarantine();
+
+      if (ref.read(isStartProvider)) {
+        await ref
+            .read(setupActionProvider.notifier)
+            .applyProfileChecked(force: true, silence: true);
+      }
+      if (_disposed || ref.read(currentProfileIdProvider) != profileId) return;
+
+      if (picked != null) {
+        ref.read(aiShieldRuntimeProvider.notifier).pushEvent(
+          severity: 'ok',
+          title: '切换订阅后已自动交接 AI 护航出口',
+          detail: '${profile?.realLabel ?? ''} → ${picked.proxyName}',
+        );
+        globalState.showNotifier(
+          'AI 护航已自动交接至新订阅节点：${picked.proxyName}',
+        );
+        if (cfg.autoVerifyPurityOnSwitch && ref.read(isStartProvider)) {
+          unawaited(runAuditAndEnforceGate());
+        }
+      } else {
+        ref.read(aiShieldRuntimeProvider.notifier).pushEvent(
+          severity: 'warn',
+          title: '当前订阅无合规海外节点，AI 护航保持熔断防漏',
+          detail: '请点「更换 AI 代理」粘贴独立家宽或切换其它订阅',
+        );
+        globalState.showNotifier(
+          '当前订阅无美/日/新等合规节点，AI 护航已熔断防漏，请更换可用代理',
+        );
+      }
+    } catch (_) {}
   }
 
   Future<({bool cleared, bool coexistenceMode})> _ensurePortReadyOrResolve({

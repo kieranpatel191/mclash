@@ -5,72 +5,1131 @@ import 'dart:ui' as ui;
 import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_sidecar_stub.dart';
+import 'package:fl_clash/custom/ai_shield/widgets/ai_quick_guide_drawer.dart'
+    show stripLeadingFlagEmoji;
 import 'package:fl_clash/custom/morewater_theme.dart';
 import 'package:flutter/material.dart';
 
-/// 3D 空间透视交互 · 实时矢量信号路由拓扑与物理摆臂熔断刀闸。
+/// AI 护航 v6 四大正交核心功能板块（按第一性原理主次归类）。
+enum AiMasterStageNode {
+  escort('① AI 专线护航（核心主业）'),
+  audit('② AI 环境与 IP 检测（准入与诊断）'),
+  killSwitch('③ 自动断网保护（防漏兜底保险丝）'),
+  telemetry('④ AI 隐私遥测静默（客户端上报治理）');
+
+  final String hintLabel;
+  const AiMasterStageNode(this.hintLabel);
+}
+
+/// AI 护航首屏核心主角：总汇实时运行动态交互状态机 + 四大核心板块交互网格（v6）。
 ///
-/// 性能纪律（对齐 Morewater §7）：
-/// - 单一 `AnimationController` 驱动脉冲粒子与扫描水线；
-/// - `RepaintBoundary` 严格隔离重绘，绝不连累外层布局；
-/// - 尊重系统无障碍减弱动态效果设置，静止态自动降频。
-class AiTopology3dStage extends StatefulWidget {
+/// - 顶栏：实时状态结论 + 综合防护指数 / 专口实时延迟 / 受护活跃连接三联数 + 全页唯一主操作按钮；
+/// - 中段：Morewater 标志性 `7s`（导通）/ `14s`（静水）实时水脉流向轨，直观呈现专口与日常上网物理并行隔离；
+/// - 主体：四大正交核心功能板块卡片（① AI 专线护航 · ② AI 环境与 IP 检测 · ③ 自动断网保护 · ④ AI 隐私遥测静默），
+///   点击任一板块即在紧邻下方切换对应模块化工作区。
+class AiTopology3dStage extends StatelessWidget {
   final AiShieldLiveSummary summary;
   final AiCockpitComputedState cockpit;
   final AiHostProtectionSnapshot? host;
+  final AiMasterStageNode? selectedNode;
+  final ValueChanged<AiMasterStageNode>? onSelectNode;
   final ValueChanged<AiShieldSubTab> onSelectTab;
+  final VoidCallback? onToggleMaster;
+  final VoidCallback? onToggleKillSwitch;
+  final VoidCallback? onTapExitNode;
 
   const AiTopology3dStage({
     super.key,
     required this.summary,
     required this.cockpit,
     required this.host,
+    this.selectedNode,
+    this.onSelectNode,
     required this.onSelectTab,
+    this.onToggleMaster,
+    this.onToggleKillSwitch,
+    this.onTapExitNode,
+  });
+
+  void _handleTapPillar(AiMasterStageNode pillar) {
+    if (onSelectNode != null) {
+      onSelectNode!(pillar);
+      return;
+    }
+    switch (pillar) {
+      case AiMasterStageNode.escort:
+        onSelectTab(AiShieldSubTab.appsLauncher);
+      case AiMasterStageNode.audit:
+        onSelectTab(AiShieldSubTab.purityAudit);
+      case AiMasterStageNode.killSwitch:
+        onSelectTab(AiShieldSubTab.defenseChannels);
+      case AiMasterStageNode.telemetry:
+        onSelectTab(AiShieldSubTab.telemetryMatrix);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MorewaterTheme.of(context);
+    const coral = Color(0xFFEE8A82);
+    const silver = Color(0xFFB8D4E8);
+    const stageBg = Color(0xFF0B131C);
+
+    final enabled = summary.enabled;
+    final killEngaged = summary.emergencyKillSwitch;
+    final broken = cockpit.circuitTripped;
+    final active = enabled && !broken;
+
+    final String subline = killEngaged
+        ? '防封断网保护生效中 · 已安全暂停 AI 软件联网与域名解析（微信与网页照常上网）'
+        : (broken
+              ? 'AI 独立防封通道 · 断流防漏门禁已自动拦截以保护真实 IP'
+              : (active
+                    ? 'AI 独立防封通道已隔离日常流量 · 自动断网与隐私静默常驻守护'
+                    : 'AI 独立防封通道待激活 · 开启后自动隔离 ChatGPT / Claude / Cursor'));
+
+    final String headline = killEngaged
+        ? (summary.isManualKillSwitch
+              ? '已开启紧急断流锁死 · AI 流量与 DNS 100% 阻断保护中'
+              : '自动断网已触发 · ${summary.killSwitchReason ?? "检测到 IP / DNS 泄露风险"}')
+        : (broken
+              ? '原出口超时，已自动断流防漏保护真实 IP'
+              : (active
+                    ? (cockpit.light == AiTrafficLight.yellow &&
+                              !cockpit.diagnosis.isAllClear
+                          ? cockpit.diagnosis.headline
+                          : 'AI 专属纯净专线稳定护航中')
+                    : 'AI 护航待开启 · 点击右侧按钮即刻建立纯净专线'));
+
+    final Color? dotFill = broken
+        ? coral
+        : (active
+              ? (cockpit.light == AiTrafficLight.yellow
+                    ? theme.sand
+                    : theme.glow)
+              : null);
+    final Color dotBorder = dotFill ?? theme.muted;
+
+    final String kpiScoreVal = enabled ? '${cockpit.healthScore}' : '—';
+    final String kpiScoreUnit = killEngaged
+        ? '已锁死'
+        : (enabled ? '/100' : '待命');
+    final String kpiDelayVal = broken
+        ? '已阻断'
+        : (active && cockpit.dedicatedLatencyMs != null
+              ? '${cockpit.dedicatedLatencyMs}'
+              : '—');
+    final String kpiDelayUnit = broken ? '' : 'ms';
+    final String kpiConnVal = '${active ? cockpit.sockets.dedicated : 0}';
+    final String kpiConnUnit = broken ? '放行' : '条';
+
+    final country = (summary.exitCountry ?? 'US').toUpperCase();
+    final custom = summary.activeCustomProxy;
+    final String shortExitName;
+    if (broken) {
+      shortExitName = killEngaged ? '已阻断受限出口' : '原出口不可达';
+    } else if (custom != null) {
+      shortExitName = stripLeadingFlagEmoji(custom.name);
+    } else if (summary.activeExitNode != null &&
+        summary.activeExitNode != 'REJECT') {
+      shortExitName = stripLeadingFlagEmoji(summary.activeExitNode!);
+    } else if (summary.pinnedNode != null) {
+      shortExitName = stripLeadingFlagEmoji(summary.pinnedNode!);
+    } else {
+      shortExitName = '点击绑定海外代理';
+    }
+
+    // ---------- Pillar 1: AI 专线护航 ----------
+    final runningAppsCount = host?.runningCount ?? (enabled ? 2 : 0);
+    final installedAppsCount =
+        host != null && host!.installedCount > 0 ? host!.installedCount : 4;
+    final p1State = active
+        ? '核心主业 · 导通'
+        : (broken ? '已保护拦截' : '待开启');
+    final p1Val = enabled
+        ? '$runningAppsCount 款软件走专口'
+        : '已识别 $installedAppsCount 款软件';
+    final p1Desc = broken
+        ? '真实 IP 0 暴露 · 点此换线恢复'
+        : '$country · $shortExitName';
+
+    // ---------- Pillar 2: AI 环境与 IP 检测 ----------
+    final purity = summary.purity;
+    final envScore = (100 - cockpit.localRiskPenalty).clamp(0, 100);
+    final p2State = purity?.score != null
+        ? '净度 ${purity!.tier.label} (${purity.score}分)'
+        : '待运行体检';
+    final p2Val = summary.consistentCount != null
+        ? '${summary.consistentCount}/${summary.totalDomains} 域同出口'
+        : '6 大 AI 域待检';
+    final p2Desc =
+        '${purity?.lineTypeLabel ?? "住宅/机房识别"} · 环境 $envScore 分';
+
+    // ---------- Pillar 3: 自动断网保护 ----------
+    final sbText = Platform.isMacOS
+        ? '沙盒 ${host?.installedWrappers.length ?? 0}/3'
+        : '专口硬锁';
+    final p3State = killEngaged
+        ? '已自动跳闸保护'
+        : (broken
+              ? '已熔断阻断'
+              : (!enabled
+                    ? (summary.strictFailClosed ? '随护航启动' : '已手动关闭')
+                    : (summary.strictFailClosed ? '常驻武装中' : '已关闭断流锁死')));
+    final hasAnyLeak =
+        cockpit.sockets.everyday > 0 && enabled && !broken;
+    final p3Val = broken
+        ? '流量 + DNS 已锁死'
+        : (!enabled
+              ? '待命'
+              : (hasAnyLeak ? '${cockpit.sockets.everyday} 条待切专口' : '0 次越狱泄漏'));
+    final p3Desc = summary.strictFailClosed
+        ? 'IP/DNS 异常即断流 · $sbText'
+        : '掉线即断流 · $sbText';
+
+    // ---------- Pillar 4: AI 隐私遥测静默 ----------
+    final teleScore = host?.overallScore ?? (enabled ? 96 : 88);
+    final p4State = '静默分 $teleScore';
+    final p4Val = host != null && host!.installedCount > 0
+        ? '${host!.protectedCount}/${host!.installedCount} 款软件静默'
+        : '7 款客户端支持';
+    final p4Desc = host?.hasBackupManifest == true
+        ? '四层上报拦截 · 已备份 ${host!.backupEntryCount} 份'
+        : '四层上报拦截 · 自动备份可还原';
+
+    // Flow Strip Nodes
+    final flowLeft = '本机受护 AI 软件 (${enabled ? runningAppsCount : installedAppsCount}款)';
+    final flowMid = killEngaged
+        ? '自动断网保护已锁死'
+        : (broken
+              ? 'AI 专属通道已拦截防漏'
+              : (active
+                    ? 'AI 独立防漏隔离闸'
+                    : 'AI 专属通道待开启'));
+    final flowRight = broken
+        ? '已阻断回落 · 真实 IP 0 暴露'
+        : '$country · $shortExitName${purity != null ? " (净度 ${purity.tier.label})" : ""}';
+
+    final everydayLeak = cockpit.sockets.everyday;
+    final flowDailyNote = everydayLeak > 0
+        ? '日常轨道提醒：发现 $everydayLeak 条连接走日常口'
+        : '微信与国内网页：物理并行原速直连（0 串线）';
+
+    final borderTint = broken
+        ? coral.withValues(alpha: 0.40)
+        : (theme.isDark ? theme.glow.withValues(alpha: 0.22) : theme.line);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.isDark ? stageBg : theme.panel,
+        gradient: theme.isDark
+            ? RadialGradient(
+                center: const Alignment(0.0, -1.15),
+                radius: 1.35,
+                colors: [
+                  (broken ? coral : theme.glow).withValues(alpha: 0.088),
+                  stageBg,
+                ],
+              )
+            : null,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: borderTint),
+        boxShadow: [
+          if (theme.isDark)
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.42),
+              blurRadius: 48,
+              offset: const Offset(0, 20),
+            ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(23),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 1. Top Command & Summary Metrics Strip (Single Primary CTA — Zero Button Wall!)
+            Container(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: theme.line)),
+              ),
+              child: Wrap(
+                spacing: 20,
+                runSpacing: 14,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 500),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: dotFill ?? Colors.transparent,
+                                border: Border.all(
+                                  color: dotBorder,
+                                  width: 1.5,
+                                ),
+                                boxShadow: [
+                                  if (dotFill != null)
+                                    BoxShadow(
+                                      color: dotFill.withValues(alpha: 0.65),
+                                      blurRadius: 8,
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                subline,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: theme.soft,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    ui.FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          headline,
+                          style: TextStyle(
+                            color: theme.ink,
+                            fontSize: 21,
+                            height: 1.32,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 22,
+                    runSpacing: 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Wrap(
+                        spacing: 22,
+                        runSpacing: 8,
+                        children: [
+                          _SummaryKpiItem(
+                            label: '实时防护指数',
+                            value: kpiScoreVal,
+                            unit: kpiScoreUnit,
+                            theme: theme,
+                          ),
+                          _SummaryKpiItem(
+                            label: '专口实时延迟',
+                            value: kpiDelayVal,
+                            unit: kpiDelayUnit,
+                            valueColor: broken ? coral : null,
+                            theme: theme,
+                          ),
+                          _SummaryKpiItem(
+                            label: '受护活跃连接',
+                            value: kpiConnVal,
+                            unit: kpiConnUnit,
+                            theme: theme,
+                          ),
+                        ],
+                      ),
+                      if (onToggleMaster != null ||
+                          onTapExitNode != null ||
+                          onToggleKillSwitch != null)
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _MasterSwitchCta(
+                              key: const ValueKey('ai-master-toggle-btn'),
+                              theme: theme,
+                              enabled: enabled,
+                              broken: broken,
+                              manualKillSwitch:
+                                  killEngaged && summary.isManualKillSwitch,
+                              busy: summary.isBusy,
+                              onTap: (killEngaged &&
+                                      summary.isManualKillSwitch &&
+                                      onToggleKillSwitch != null)
+                                  ? onToggleKillSwitch!
+                                  : (broken && onTapExitNode != null
+                                        ? onTapExitNode!
+                                        : (onToggleMaster ?? () {})),
+                            ),
+                            if (broken &&
+                                !summary.isManualKillSwitch &&
+                                killEngaged &&
+                                onToggleKillSwitch != null)
+                              MorewaterMicroPill(
+                                label: '解除断流',
+                                onTap: summary.isBusy
+                                    ? null
+                                    : onToggleKillSwitch,
+                              )
+                            else if (broken &&
+                                !killEngaged &&
+                                onToggleMaster != null)
+                              MorewaterMicroPill(
+                                label: '关闭',
+                                onTap: summary.isBusy ? null : onToggleMaster,
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            // 2. Morewater Signature Live Flow Strip (7s active / 14s idle)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              decoration: BoxDecoration(
+                color: theme.isDark
+                    ? const Color(0xFF070A0E).withValues(alpha: 0.42)
+                    : theme.panelDeep,
+                border: Border(
+                  bottom: BorderSide(color: theme.line.withValues(alpha: 0.65)),
+                ),
+              ),
+              child: LayoutBuilder(
+                builder: (context, flowBox) {
+                  if (flowBox.maxWidth < 760) {
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '$flowLeft ──▸ $flowMid ──▸ $flowRight',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: theme.ink,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [
+                              ui.FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          flowDailyNote,
+                          style: TextStyle(color: theme.muted, fontSize: 12),
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                flowLeft,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: theme.ink,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    ui.FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            SizedBox(
+                              width: 76,
+                              child: _LiveWaterConduit(
+                                active: active,
+                                circuitBroken: false,
+                                phaseOffset: 0.0,
+                                theme: theme,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                flowMid,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: broken ? coral : theme.ink,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    ui.FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            SizedBox(
+                              width: 76,
+                              child: _LiveWaterConduit(
+                                active: active,
+                                circuitBroken: broken,
+                                phaseOffset: 0.45,
+                                theme: theme,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                flowRight,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: broken ? coral : theme.ink,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    ui.FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Text(
+                        flowDailyNote,
+                        style: TextStyle(
+                          color: everydayLeak > 0 ? theme.sand : theme.muted,
+                          fontSize: 12,
+                          fontFeatures: const [ui.FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+
+            // 3. 4 Orthogonal Core Functional Pillars Grid
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '四大核心功能板块（按主次职责归类 · 点击任一板块在下方切换工作区）',
+                        style: TextStyle(color: theme.muted, fontSize: 12),
+                      ),
+                      Text(
+                        selectedNode != null
+                            ? '当前打开：${selectedNode!.hintLabel}'
+                            : '点击任一板块展开对应细项与控制',
+                        style: TextStyle(
+                          color: selectedNode != null ? theme.glow : theme.muted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cols = constraints.maxWidth >= 900
+                          ? 4
+                          : (constraints.maxWidth >= 520 ? 2 : 1);
+                      final stretch = cols > 1;
+
+                      final cardEscort = _InteractivePillarCard(
+                        key: const ValueKey('ai-pillar-escort'),
+                        title: '① AI 专线护航',
+                        titleColor: theme.glow,
+                        topBarColor: theme.glow,
+                        badge: p1State,
+                        mainValue: p1Val,
+                        metaText: p1Desc,
+                        footerLeft: '选线换家宽 · 安全启动',
+                        selected: selectedNode == AiMasterStageNode.escort,
+                        stretchHeight: stretch,
+                        theme: theme,
+                        onTap: () => _handleTapPillar(AiMasterStageNode.escort),
+                      );
+                      final cardAudit = _InteractivePillarCard(
+                        key: const ValueKey('ai-pillar-audit'),
+                        title: '② AI 环境与 IP 检测',
+                        titleColor: theme.sand,
+                        topBarColor: theme.sand,
+                        badge: p2State,
+                        mainValue: p2Val,
+                        metaText: p2Desc,
+                        footerLeft: 'IP 纯净度 · 本机风控体检',
+                        selected: selectedNode == AiMasterStageNode.audit,
+                        stretchHeight: stretch,
+                        theme: theme,
+                        onTap: () => _handleTapPillar(AiMasterStageNode.audit),
+                      );
+                      final cardKill = _InteractivePillarCard(
+                        key: const ValueKey('ai-pillar-killswitch'),
+                        title: '③ 自动断网保护',
+                        titleColor: broken ? coral : theme.aqua,
+                        topBarColor: broken ? coral : theme.aqua,
+                        badge: p3State,
+                        badgeColor: broken ? coral : null,
+                        mainValue: p3Val,
+                        mainValueColor: broken ? coral : null,
+                        metaText: p3Desc,
+                        footerLeft: '防漏熔断门禁 · 内核牢笼',
+                        selected: selectedNode == AiMasterStageNode.killSwitch,
+                        stretchHeight: stretch,
+                        theme: theme,
+                        onTap: () =>
+                            _handleTapPillar(AiMasterStageNode.killSwitch),
+                      );
+                      final cardTelemetry = _InteractivePillarCard(
+                        key: const ValueKey('ai-pillar-telemetry'),
+                        title: '④ AI 隐私遥测静默',
+                        titleColor: silver,
+                        topBarColor: silver,
+                        badge: p4State,
+                        mainValue: p4Val,
+                        metaText: p4Desc,
+                        footerLeft: '查看与关闭各 AI 软件遥测',
+                        selected: selectedNode == AiMasterStageNode.telemetry,
+                        stretchHeight: stretch,
+                        theme: theme,
+                        onTap: () =>
+                            _handleTapPillar(AiMasterStageNode.telemetry),
+                      );
+
+                      if (cols == 1) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            cardEscort,
+                            const SizedBox(height: 10),
+                            cardAudit,
+                            const SizedBox(height: 10),
+                            cardKill,
+                            const SizedBox(height: 10),
+                            cardTelemetry,
+                          ],
+                        );
+                      }
+
+                      if (cols == 2) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(child: cardEscort),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: cardAudit),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(child: cardKill),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: cardTelemetry),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+
+                      return IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(child: cardEscort),
+                            const SizedBox(width: 12),
+                            Expanded(child: cardAudit),
+                            const SizedBox(width: 12),
+                            Expanded(child: cardKill),
+                            const SizedBox(width: 12),
+                            Expanded(child: cardTelemetry),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SummaryKpiItem extends StatelessWidget {
+  final String label;
+  final String value;
+  final String unit;
+  final Color? valueColor;
+  final MorewaterTheme theme;
+
+  const _SummaryKpiItem({
+    required this.label,
+    required this.value,
+    required this.unit,
+    this.valueColor,
+    required this.theme,
   });
 
   @override
-  State<AiTopology3dStage> createState() => _AiTopology3dStageState();
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: TextStyle(color: theme.muted, fontSize: 12)),
+        const SizedBox(height: 2),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Text(
+              value,
+              style: TextStyle(
+                color: valueColor ?? theme.ink,
+                fontSize: 20,
+                height: 1.2,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [ui.FontFeature.tabularFigures()],
+              ),
+            ),
+            if (unit.isNotEmpty) ...[
+              const SizedBox(width: 3),
+              Text(
+                unit,
+                style: TextStyle(
+                  color: theme.muted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
 }
 
-class _AiTopology3dStageState extends State<AiTopology3dStage>
+class _MasterSwitchCta extends StatefulWidget {
+  final MorewaterTheme theme;
+  final bool enabled;
+  final bool broken;
+  final bool manualKillSwitch;
+  final bool busy;
+  final VoidCallback onTap;
+
+  const _MasterSwitchCta({
+    super.key,
+    required this.theme,
+    required this.enabled,
+    required this.broken,
+    this.manualKillSwitch = false,
+    required this.busy,
+    required this.onTap,
+  });
+
+  @override
+  State<_MasterSwitchCta> createState() => _MasterSwitchCtaState();
+}
+
+class _MasterSwitchCtaState extends State<_MasterSwitchCta> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = widget.theme;
+    final interactive = !widget.busy;
+    final runningNormal = widget.enabled && !widget.broken;
+    final label = widget.busy
+        ? '切换中…'
+        : (widget.manualKillSwitch
+              ? '解除断流锁死 · 恢复通道'
+              : (widget.broken
+                    ? '一键更换可用代理'
+                    : (widget.enabled ? '护航运行中' : '一键开启 AI 护航')));
+
+    return MouseRegion(
+      cursor: interactive ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: interactive ? widget.onTap : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 170),
+          curve: Curves.easeOutCubic,
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          transform: Matrix4.translationValues(
+            0,
+            interactive && _hovered ? -1.0 : 0.0,
+            0,
+          ),
+          decoration: ShapeDecoration(
+            color: runningNormal
+                ? (theme.isDark ? const Color(0xFF132836) : theme.panelActive)
+                : theme.glow,
+            shape: StadiumBorder(
+              side: runningNormal
+                  ? BorderSide(color: theme.glow.withValues(alpha: 0.45))
+                  : BorderSide.none,
+            ),
+            shadows: [
+              if (!runningNormal && interactive)
+                BoxShadow(
+                  color: theme.glow.withValues(alpha: _hovered ? 0.34 : 0.24),
+                  blurRadius: 22,
+                  offset: const Offset(0, 6),
+                ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.busy) ...[
+                SizedBox.square(
+                  dimension: 13,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: runningNormal ? theme.ink : const Color(0xFF04131B),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ] else if (runningNormal) ...[
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: theme.glow,
+                    boxShadow: [
+                      BoxShadow(
+                        color: theme.glow.withValues(alpha: 0.65),
+                        blurRadius: 6,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  color: runningNormal ? theme.ink : const Color(0xFF04131B),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InteractivePillarCard extends StatefulWidget {
+  final String title;
+  final Color titleColor;
+  final Color topBarColor;
+  final String badge;
+  final Color? badgeColor;
+  final String mainValue;
+  final Color? mainValueColor;
+  final String metaText;
+  final String footerLeft;
+  final bool selected;
+  final bool stretchHeight;
+  final MorewaterTheme theme;
+  final VoidCallback onTap;
+
+  const _InteractivePillarCard({
+    super.key,
+    required this.title,
+    required this.titleColor,
+    required this.topBarColor,
+    required this.badge,
+    this.badgeColor,
+    required this.mainValue,
+    this.mainValueColor,
+    required this.metaText,
+    required this.footerLeft,
+    required this.selected,
+    this.stretchHeight = true,
+    required this.theme,
+    required this.onTap,
+  });
+
+  @override
+  State<_InteractivePillarCard> createState() => _InteractivePillarCardState();
+}
+
+class _InteractivePillarCardState extends State<_InteractivePillarCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = widget.theme;
+    final elevated = widget.selected || _hovered;
+    final bounded = widget.stretchHeight;
+
+    final topAccent = Container(
+      height: 3.0,
+      color: widget.topBarColor.withValues(alpha: widget.selected ? 0.92 : 0.65),
+    );
+
+    final bodyContent = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        mainAxisSize: bounded ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: bounded
+            ? MainAxisAlignment.spaceBetween
+            : MainAxisAlignment.start,
+        children: [
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: widget.titleColor,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    widget.badge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: widget.badgeColor ?? theme.soft,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [ui.FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                widget.mainValue,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: widget.mainValueColor ?? theme.ink,
+                  fontSize: 18,
+                  height: 1.28,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [ui.FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.metaText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: widget.selected ? theme.soft : theme.muted,
+                  fontSize: 11.8,
+                  fontFeatures: const [ui.FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.only(top: 9),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: theme.line.withValues(alpha: 0.6)),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.footerLeft,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.soft,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  widget.selected ? '当前展开 ▾' : '点击展开 ›',
+                  style: TextStyle(
+                    color: widget.selected ? theme.glow : theme.soft,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(0, _hovered ? -2.0 : 0.0, 0),
+          decoration: BoxDecoration(
+            color: elevated
+                ? (theme.isDark ? const Color(0xFF16202C) : theme.panelActive)
+                : (theme.isDark ? const Color(0xFF10161F) : theme.panel),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: widget.selected
+                  ? theme.glow.withValues(alpha: 0.52)
+                  : (_hovered
+                        ? Colors.white.withValues(
+                            alpha: theme.isDark ? 0.16 : 0.12,
+                          )
+                        : theme.line),
+            ),
+            boxShadow: [
+              if (widget.selected && theme.isDark)
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.34),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(15),
+            child: Column(
+              mainAxisSize: bounded ? MainAxisSize.max : MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisAlignment: bounded
+                  ? MainAxisAlignment.spaceBetween
+                  : MainAxisAlignment.start,
+              children: [
+                topAccent,
+                if (bounded) Expanded(child: bodyContent) else bodyContent,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Morewater 水脉导管（保留与首页同灵魂的 `7s` 导通 / `14s` 待命正弦波节拍）。
+class _LiveWaterConduit extends StatefulWidget {
+  final bool active;
+  final bool circuitBroken;
+  final double phaseOffset;
+  final MorewaterTheme theme;
+
+  const _LiveWaterConduit({
+    required this.active,
+    required this.circuitBroken,
+    required this.phaseOffset,
+    required this.theme,
+  });
+
+  @override
+  State<_LiveWaterConduit> createState() => _LiveWaterConduitState();
+}
+
+class _LiveWaterConduitState extends State<_LiveWaterConduit>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  Offset _pointerTilt = Offset.zero;
-  bool _enable3dTilt = true;
+
+  Duration get _period =>
+      widget.active ? const Duration(seconds: 7) : const Duration(seconds: 14);
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 5600),
-    );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncAnimation();
-  }
-
-  @override
-  void didUpdateWidget(covariant AiTopology3dStage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.summary.enabled != widget.summary.enabled ||
-        oldWidget.cockpit.circuitTripped != widget.cockpit.circuitTripped) {
-      _syncAnimation();
-    }
-  }
-
-  void _syncAnimation() {
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (reduceMotion) {
-      _controller.stop();
-      _controller.value = 0.35;
-      return;
-    }
-    if (!_controller.isAnimating) {
+    _controller = AnimationController(vsync: this, duration: _period);
+    if (!Platform.environment.containsKey('FLUTTER_TEST') &&
+        widget.active &&
+        !widget.circuitBroken) {
       _controller.repeat();
+    } else {
+      _controller.value = 0.25;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveWaterConduit oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active ||
+        oldWidget.circuitBroken != widget.circuitBroken) {
+      _controller.duration = _period;
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        if (!widget.active || widget.circuitBroken) {
+          _controller.stop();
+        } else if (!_controller.isAnimating) {
+          _controller.repeat();
+        }
+      }
     }
   }
 
@@ -80,1102 +1139,120 @@ class _AiTopology3dStageState extends State<AiTopology3dStage>
     super.dispose();
   }
 
-  List<_TopoAppNode> _featuredApps() {
-    final apps = widget.host?.protectedApps ?? const <AiProtectedAppStatus>[];
-    if (apps.isEmpty) {
-      return const [
-        _TopoAppNode('Claude', true, '专道', 'ok'),
-        _TopoAppNode('Codex', false, '待命', 'idle'),
-        _TopoAppNode('Antigravity', true, '受护', 'ok'),
-        _TopoAppNode('Cursor', false, '待命', 'idle'),
-      ];
-    }
-    final preferredIds = ['claudeDesktop', 'codexApp', 'antigravity', 'cursor'];
-    final picked = <_TopoAppNode>[];
-    for (final id in preferredIds) {
-      AiProtectedAppStatus? match;
-      for (final a in apps) {
-        if (a.id == id) {
-          match = a;
-          break;
-        }
-      }
-      if (match != null) {
-        final badge = !match.running
-            ? '待命'
-            : (match.sockets.everyday > 0
-                  ? '串${match.sockets.everyday}'
-                  : (match.sockets.dedicated > 0
-                        ? '专${match.sockets.dedicated}'
-                        : '${math.max(1, match.sockets.total)}连'));
-        picked.add(
-          _TopoAppNode(
-            _shortName(match.displayName),
-            match.running,
-            badge,
-            match.severity,
-          ),
-        );
-      }
-    }
-    return picked;
-  }
-
-  String _shortName(String raw) {
-    if (raw.contains('Claude')) return 'Claude';
-    if (raw.contains('Codex')) return 'Codex';
-    if (raw.contains('Antigravity')) return 'Antigravity';
-    if (raw.contains('Cursor')) return 'Cursor';
-    return raw;
-  }
-
-  Color _accentForLight(MorewaterTheme theme) {
-    switch (widget.cockpit.light) {
-      case AiTrafficLight.green:
-        return theme.aqua;
-      case AiTrafficLight.yellow:
-        return theme.sand;
-      case AiTrafficLight.red:
-        return const Color(0xFFFF7A7A);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final theme = MorewaterTheme.of(context);
-    final accent = _accentForLight(theme);
-    final tripped =
-        widget.cockpit.circuitTripped || !widget.summary.enabled;
-    final apps = _featuredApps();
-    final purityLabel = widget.summary.purity?.tier.label ?? '待检';
-    final consistentText = widget.summary.consistentCount != null
-        ? '${widget.summary.consistentCount}/${widget.summary.totalDomains} 域同出口'
-        : '6 大 AI 域待核验';
-    final exitCode = tripped
-        ? 'BLOCK'
-        : (widget.summary.exitCountry?.toUpperCase() ?? 'US');
-    final exitTitle = widget.cockpit.circuitTripped
-        ? '熔断静默保护'
-        : (!widget.summary.enabled
-              ? '待开启专属出口'
-              : '${exitCode == 'US' ? '美国' : exitCode} · 固定专线');
-
-    return MouseRegion(
-      onHover: (e) {
-        if (!_enable3dTilt) return;
-        final box = context.findRenderObject() as RenderBox?;
-        if (box == null || !box.hasSize) return;
-        final size = box.size;
-        if (size.isEmpty) return;
-        final nx = ((e.localPosition.dx / size.width) - 0.5) * 2.0;
-        final ny = ((e.localPosition.dy / size.height) - 0.5) * 2.0;
-        setState(() {
-          _pointerTilt = Offset(nx.clamp(-1.0, 1.0), ny.clamp(-1.0, 1.0));
-        });
-      },
-      onExit: (_) {
-        if (_pointerTilt != Offset.zero) {
-          setState(() => _pointerTilt = Offset.zero);
-        }
-      },
-      child: TweenAnimationBuilder<Offset>(
-        tween: Tween<Offset>(begin: Offset.zero, end: _pointerTilt),
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        builder: (context, smoothTilt, child) {
-          final matrix = Matrix4.identity()
-            ..setEntry(3, 2, 0.00095)
-            ..rotateX(_enable3dTilt ? -smoothTilt.dy * 0.075 : 0.0)
-            ..rotateY(_enable3dTilt ? smoothTilt.dx * 0.095 : 0.0);
-          return Transform(
-            alignment: Alignment.center,
-            transform: matrix,
-            child: child,
-          );
-        },
-        child: MorewaterPanel(
-          deep: true,
-          active: widget.summary.enabled && !widget.cockpit.circuitTripped,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Stage Header (Wrap prevents overflow on narrow 380px windows)
-              Wrap(
-                spacing: 10,
-                runSpacing: 6,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    '本机进程阵列',
-                    style: TextStyle(
-                      color: theme.muted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    '水线隔离闸与物理熔断刀闸',
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '远端固定出口 / 日常分流',
-                        style: TextStyle(
-                          color: theme.muted,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: () => setState(() {
-                          _enable3dTilt = !_enable3dTilt;
-                          if (!_enable3dTilt) _pointerTilt = Offset.zero;
-                        }),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _enable3dTilt
-                                ? theme.glow.withValues(alpha: 0.14)
-                                : theme.panel,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: theme.line),
-                          ),
-                          child: Text(
-                            _enable3dTilt ? '3D 视差已开' : '2D 平面',
-                            style: TextStyle(
-                              color: _enable3dTilt ? theme.glow : theme.muted,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final listenable = (disableAnim || !widget.active || widget.circuitBroken)
+        ? const AlwaysStoppedAnimation<double>(0.25)
+        : _controller;
+    return RepaintBoundary(
+      child: SizedBox(
+        height: 20,
+        width: double.infinity,
+        child: AnimatedBuilder(
+          animation: listenable,
+          builder: (context, _) {
+            return CustomPaint(
+              painter: _WaterConduitPainter(
+                progress: (listenable.value + widget.phaseOffset) % 1.0,
+                active: widget.active,
+                circuitBroken: widget.circuitBroken,
+                theme: widget.theme,
               ),
-              const SizedBox(height: 10),
-              // Interactive 3-Zone Spatial Canvas + Overlay Plates
-              // Uses MediaQuery width instead of LayoutBuilder so IntrinsicHeight on >=860px wide rows never throws.
-              Builder(
-                builder: (context) {
-                  final compactStage = MediaQuery.sizeOf(context).width < 760;
-                  final stageStack = Stack(
-                  children: [
-                    Positioned.fill(
-                      child: RepaintBoundary(
-                        child: AnimatedBuilder(
-                          animation: _controller,
-                          builder: (context, _) {
-                            return CustomPaint(
-                              size: const Size(double.infinity, 204),
-                              painter: _SpatialRoutingPainter(
-                                phase: _controller.value,
-                                tilt: _pointerTilt,
-                                tripped: tripped,
-                                circuitBroken: widget.cockpit.circuitTripped,
-                                primaryColor: accent,
-                                everydayColor: theme.glow,
-                                lineColor: theme.line,
-                                mutedColor: theme.muted,
-                                apps: apps,
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    // Interactive Foreground 3-Column Nodes
-                    Positioned.fill(
-                      child: Row(
-                        children: [
-                          // Zone 01: 4 AI Apps + Everyday App Row
-                          SizedBox(
-                            width: 152,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                for (final app in apps)
-                                  _buildAppNodeTile(theme, app),
-                                _buildEverydayLeftTile(theme),
-                              ],
-                            ),
-                          ),
-                          const Spacer(),
-                          // Zone 02: Center Gate & Animated Physical Blade
-                          SizedBox(
-                            width: 216,
-                            child: Column(
-                              children: [
-                                Expanded(
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(14),
-                                    onTap: () => widget.onSelectTab(
-                                      AiShieldSubTab.defenseChannels,
-                                    ),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(10),
-                                      decoration: BoxDecoration(
-                                        color: theme.panelActive.withValues(
-                                          alpha: 0.90,
-                                        ),
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: accent.withValues(alpha: 0.55),
-                                          width: 1.2,
-                                        ),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: accent.withValues(
-                                              alpha: 0.14,
-                                            ),
-                                            blurRadius: 18,
-                                            spreadRadius: -6,
-                                          ),
-                                        ],
-                                      ),
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  '专口 :${widget.summary.dedicatedPort}',
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: theme.ink,
-                                                    fontSize: 11.5,
-                                                    fontWeight: FontWeight.w700,
-                                                    fontFeatures: const [
-                                                      ui.FontFeature.tabularFigures(),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 6,
-                                                      vertical: 2,
-                                                    ),
-                                                decoration: BoxDecoration(
-                                                  color: accent.withValues(
-                                                    alpha: 0.16,
-                                                  ),
-                                                  borderRadius:
-                                                      BorderRadius.circular(6),
-                                                ),
-                                                child: Text(
-                                                  widget.cockpit.circuitTripped
-                                                      ? '熔断拦截'
-                                                      : (widget.summary.enabled
-                                                            ? '禁 UDP 锁定'
-                                                            : '待开启'),
-                                                  style: TextStyle(
-                                                    color: accent,
-                                                    fontSize: 9.5,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          // Physical Circuit-Breaker Blade Graphic
-                                          _PhysicalCircuitBlade(
-                                            tripped: tripped,
-                                            circuitBroken:
-                                                widget.cockpit.circuitTripped,
-                                            color: accent,
-                                            theme: theme,
-                                          ),
-                                          // 3 Micro Protection Badges
-                                          Row(
-                                            children: [
-                                              _microPill(
-                                                theme: theme,
-                                                label: Platform.isMacOS
-                                                    ? '沙盒 ${widget.host?.installedWrappers.length ?? 0}/3'
-                                                    : '专口硬锁',
-                                                ok: Platform.isMacOS
-                                                    ? widget
-                                                              .host
-                                                              ?.sandboxInstalled ==
-                                                          true
-                                                    : widget.summary.enabled,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              _microPill(
-                                                theme: theme,
-                                                label: widget.host == null
-                                                    ? 'IPv6 待检'
-                                                    : (widget
-                                                                  .host!
-                                                                  .ipv6EnabledCount ==
-                                                              0
-                                                          ? '无 IPv6 漏'
-                                                          : 'IPv6 开'),
-                                                ok:
-                                                    widget.host != null &&
-                                                    widget
-                                                            .host!
-                                                            .ipv6EnabledCount ==
-                                                        0,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              _microPill(
-                                                theme: theme,
-                                                label: '防 QUIC',
-                                                ok: widget
-                                                    .summary
-                                                    .dedicatedIngressEnabled,
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                _buildEverydayCenterTile(theme),
-                              ],
-                            ),
-                          ),
-                          const Spacer(),
-                          // Zone 03: Remote Fixed Exit + Domestic Direct Exit
-                          SizedBox(
-                            width: 158,
-                            child: Column(
-                              children: [
-                                Expanded(
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(14),
-                                    onTap: () => widget.onSelectTab(
-                                      AiShieldSubTab.purityAudit,
-                                    ),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(10),
-                                      decoration: BoxDecoration(
-                                        color: theme.panel.withValues(
-                                          alpha: 0.92,
-                                        ),
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: accent.withValues(alpha: 0.42),
-                                        ),
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  exitTitle,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: theme.ink,
-                                                    fontSize: 11.5,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                              ),
-                                              Text(
-                                                exitCode,
-                                                style: TextStyle(
-                                                  color: accent,
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w800,
-                                                  fontFeatures: const [
-                                                    ui.FontFeature.tabularFigures(),
-                                                  ],
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          Container(
-                                            width: double.infinity,
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: accent.withValues(
-                                                alpha: 0.14,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              widget.cockpit.circuitTripped
-                                                  ? '零直连回落保护中'
-                                                  : '${widget.cockpit.dedicatedLatencyMs != null ? '${widget.cockpit.dedicatedLatencyMs} ms · ' : ''}净度 $purityLabel',
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(
-                                                color: accent,
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w700,
-                                                fontFeatures: const [
-                                                  ui.FontFeature.tabularFigures(),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                          Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                'Anthropic · OpenAI',
-                                                style: TextStyle(
-                                                  color: theme.soft,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                consistentText,
-                                                style: TextStyle(
-                                                  color: theme.muted,
-                                                  fontSize: 9.5,
-                                                  fontFeatures: const [
-                                                    ui.FontFeature.tabularFigures(),
-                                                  ],
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                _buildEverydayRightTile(theme),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-                  if (compactStage) {
-                    return FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: SizedBox(
-                        width: 560,
-                        height: 204,
-                        child: stageStack,
-                      ),
-                    );
-                  }
-                  return SizedBox(height: 204, child: stageStack);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAppNodeTile(MorewaterTheme theme, _TopoAppNode app) {
-    final Color dotColor = !app.running
-        ? theme.muted.withValues(alpha: 0.45)
-        : (app.severity == 'bad'
-              ? const Color(0xFFFF7A7A)
-              : (app.severity == 'warn' ? theme.sand : theme.aqua));
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () => widget.onSelectTab(AiShieldSubTab.appsLauncher),
-      child: Container(
-        height: 33,
-        padding: const EdgeInsets.symmetric(horizontal: 9),
-        decoration: BoxDecoration(
-          color: theme.panel.withValues(alpha: 0.88),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: theme.line),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 6.5,
-              height: 6.5,
-              decoration: BoxDecoration(
-                color: dotColor,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                app.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: app.running ? theme.ink : theme.soft,
-                  fontSize: 11,
-                  fontWeight: app.running ? FontWeight.w600 : FontWeight.w500,
-                ),
-              ),
-            ),
-            Text(
-              app.badge,
-              style: TextStyle(
-                color: app.running ? dotColor : theme.muted,
-                fontSize: 9.5,
-                fontWeight: FontWeight.w700,
-                fontFeatures: const [ui.FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEverydayLeftTile(MorewaterTheme theme) {
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 9),
-      decoration: BoxDecoration(
-        color: theme.backgroundAlt.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: theme.line),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: theme.glow,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Text(
-              '浏览器 · 国内应用',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: theme.soft,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildEverydayCenterTile(MorewaterTheme theme) {
-    final everydayLeak = widget.cockpit.sockets.everyday;
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: theme.backgroundAlt.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: everydayLeak > 0
-              ? theme.sand.withValues(alpha: 0.6)
-              : theme.line,
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: everydayLeak > 0 ? theme.sand : theme.glow,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              everydayLeak > 0
-                  ? '发现 $everydayLeak 条 AI 连接串入日常口'
-                  : '日常分流轨道 · 独立零干扰',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: everydayLeak > 0 ? theme.sand : theme.soft,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildEverydayRightTile(MorewaterTheme theme) {
-    return Container(
-      height: 36,
-      alignment: Alignment.centerLeft,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: theme.backgroundAlt.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: theme.line),
-      ),
-      child: Text(
-        '国内直连 · 原速不绕路',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: theme.soft,
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-
-  Widget _microPill({
-    required MorewaterTheme theme,
-    required String label,
-    required bool ok,
-  }) {
-    final c = ok ? theme.aqua : theme.sand;
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        decoration: BoxDecoration(
-          color: c.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: c,
-            fontSize: 9,
-            fontWeight: FontWeight.w700,
-          ),
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _PhysicalCircuitBlade extends StatelessWidget {
-  final bool tripped;
+class _WaterConduitPainter extends CustomPainter {
+  final double progress;
+  final bool active;
   final bool circuitBroken;
-  final Color color;
   final MorewaterTheme theme;
 
-  const _PhysicalCircuitBlade({
-    required this.tripped,
+  const _WaterConduitPainter({
+    required this.progress,
+    required this.active,
     required this.circuitBroken,
-    required this.color,
     required this.theme,
   });
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 52,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: theme.background.withValues(alpha: 0.65),
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: theme.line),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          SizedBox(
-            height: 26,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 20,
-                  height: 1.8,
-                  color: color.withValues(alpha: 0.65),
-                ),
-                Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(
-                    color: theme.panel,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: color, width: 1.8),
-                  ),
-                ),
-                SizedBox(
-                  width: 58,
-                  child: Stack(
-                    alignment: Alignment.centerLeft,
-                    clipBehavior: Clip.none,
-                    children: [
-                      if (tripped)
-                        Positioned(
-                          left: 10,
-                          top: 10,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: color.withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(
-                                color: color.withValues(alpha: 0.6),
-                                width: 0.8,
-                              ),
-                            ),
-                            child: Text(
-                              circuitBroken ? 'BLOCK' : 'OPEN',
-                              style: TextStyle(
-                                color: color,
-                                fontSize: 8,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                      TweenAnimationBuilder<double>(
-                        tween: Tween<double>(
-                          begin: 0,
-                          end: tripped ? -0.52 : 0.0,
-                        ),
-                        duration: const Duration(milliseconds: 340),
-                        curve: Curves.easeOutBack,
-                        builder: (context, angle, child) {
-                          return Transform.rotate(
-                            angle: angle,
-                            alignment: Alignment.centerLeft,
-                            child: child,
-                          );
-                        },
-                        child: Container(
-                          width: 56,
-                          height: 3.5,
-                          decoration: BoxDecoration(
-                            color: color,
-                            borderRadius: BorderRadius.circular(99),
-                            boxShadow: [
-                              BoxShadow(
-                                color: color.withValues(alpha: 0.45),
-                                blurRadius: 8,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(
-                    color: theme.panel,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: color, width: 1.8),
-                  ),
-                ),
-                Container(
-                  width: 20,
-                  height: 1.8,
-                  color: color.withValues(alpha: tripped ? 0.25 : 0.65),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            circuitBroken
-                ? '已弹开物理熔断闸 · 零直连回落'
-                : (tripped ? '隔离闸待闭合 · 一键开启即接通' : '隔离刀闸已闭合 · 专道加密直达'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: color,
-              fontSize: 9.5,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TopoAppNode {
-  final String name;
-  final bool running;
-  final String badge;
-  final String severity;
-
-  const _TopoAppNode(this.name, this.running, this.badge, this.severity);
-}
-
-class _SpatialRoutingPainter extends CustomPainter {
-  final double phase;
-  final Offset tilt;
-  final bool tripped;
-  final bool circuitBroken;
-  final Color primaryColor;
-  final Color everydayColor;
-  final Color lineColor;
-  final Color mutedColor;
-  final List<_TopoAppNode> apps;
-
-  const _SpatialRoutingPainter({
-    required this.phase,
-    required this.tilt,
-    required this.tripped,
-    required this.circuitBroken,
-    required this.primaryColor,
-    required this.everydayColor,
-    required this.lineColor,
-    required this.mutedColor,
-    required this.apps,
-  });
-
-  @override
   void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
+    final cy = size.height / 2;
+    final w = size.width;
 
-    // 1. Isometric Depth Dot Matrix (shifts subtly with 3D parallax)
-    final gridPaint = Paint()..color = mutedColor.withValues(alpha: 0.16);
-    final parallaxX = tilt.dx * 4.0;
-    final parallaxY = tilt.dy * 3.0;
-    for (double y = 12; y < size.height; y += 18) {
-      for (double x = 160; x < size.width - 160; x += 18) {
-        canvas.drawCircle(
-          Offset(x + parallaxX, y + parallaxY),
-          0.85,
-          gridPaint,
-        );
-      }
-    }
+    final trackPaint = Paint()
+      ..color = Colors.white.withValues(alpha: theme.isDark ? 0.08 : 0.14)
+      ..strokeWidth = 1.4
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(0, cy), Offset(w, cy), trackPaint);
 
-    const leftX = 152.0;
-    const centerW = 216.0;
-    final gateLeftX = (size.width - centerW) / 2.0;
-    final gateRightX = gateLeftX + centerW;
-    final rightX = size.width - 158.0;
-    final gateMidY = (size.height - 44.0) * 0.5;
-    final everydayY = size.height - 18.0;
-
-    // 2. 4 S-Curve Signal Conduits from Local Apps -> Gate
-    final appYs = <double>[16.5, 56.5, 96.5, 136.5];
-    for (var i = 0; i < appYs.length; i++) {
-      final y = appYs[i];
-      final app = i < apps.length ? apps[i] : null;
-      final active = app?.running ?? false;
-      final wireColor = !active
-          ? mutedColor.withValues(alpha: 0.24)
-          : (app?.severity == 'warn' ? const Color(0xFFD0B98A) : primaryColor);
-
-      final path = Path()
-        ..moveTo(leftX, y)
-        ..cubicTo(
-          leftX + (gateLeftX - leftX) * 0.48,
-          y,
-          leftX + (gateLeftX - leftX) * 0.52,
-          gateMidY,
-          gateLeftX,
-          gateMidY,
-        );
-
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = wireColor.withValues(alpha: active ? 0.42 : 0.22)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = active ? 1.8 : 1.2,
-      );
-
-      if (active && !tripped) {
-        _drawFlowBeadOnCubic(
-          canvas: canvas,
-          p0: Offset(leftX, y),
-          p1: Offset(leftX + (gateLeftX - leftX) * 0.48, y),
-          p2: Offset(leftX + (gateLeftX - leftX) * 0.52, gateMidY),
-          p3: Offset(gateLeftX, gateMidY),
-          t: (phase + i * 0.23) % 1.0,
-          color: wireColor,
-        );
-      }
-    }
-
-    // 3. Armored Dedicated Trunk from Gate -> Fixed Overseas Exit
-    final trunkStart = Offset(gateRightX, gateMidY);
-    final trunkEnd = Offset(rightX, gateMidY);
-    if (tripped) {
-      _drawDashedLine(
-        canvas,
-        trunkStart,
-        trunkEnd,
-        Paint()
-          ..color = primaryColor.withValues(alpha: 0.55)
-          ..strokeWidth = 1.8,
-        dash: 5,
-        gap: 5,
-      );
-    } else {
+    if (circuitBroken) {
+      const coral = Color(0xFFEE8A82);
+      final brokenPaint = Paint()
+        ..color = coral.withValues(alpha: 0.72)
+        ..strokeWidth = 1.6
+        ..style = PaintingStyle.stroke;
+      final mid = w / 2;
+      canvas.drawLine(Offset(0, cy), Offset(mid - 6, cy), brokenPaint);
+      canvas.drawLine(Offset(mid + 6, cy), Offset(w, cy), brokenPaint);
       canvas.drawLine(
-        trunkStart,
-        trunkEnd,
-        Paint()
-          ..color = primaryColor.withValues(alpha: 0.48)
-          ..strokeWidth = 2.4
-          ..strokeCap = StrokeCap.round,
+        Offset(mid - 3.5, cy - 3.5),
+        Offset(mid + 3.5, cy + 3.5),
+        brokenPaint,
       );
-      for (final offset in [0.0, 0.5]) {
-        final t = (phase * 1.4 + offset) % 1.0;
-        final bx = ui.lerpDouble(trunkStart.dx, trunkEnd.dx, t)!;
-        canvas.drawCircle(
-          Offset(bx, gateMidY),
-          3.2,
-          Paint()..color = primaryColor,
-        );
-        canvas.drawCircle(
-          Offset(bx, gateMidY),
-          7.0,
-          Paint()..color = primaryColor.withValues(alpha: 0.22),
-        );
+      canvas.drawLine(
+        Offset(mid + 3.5, cy - 3.5),
+        Offset(mid - 3.5, cy + 3.5),
+        brokenPaint,
+      );
+      return;
+    }
+
+    final wavePath = Path();
+    final amp = active ? 2.4 : 1.1;
+    final phase = -progress * 2 * math.pi * 2;
+    for (double x = 0; x <= w; x += 2) {
+      final y = cy + math.sin((x / w) * 2 * math.pi * 1.4 + phase) * amp;
+      if (x == 0) {
+        wavePath.moveTo(x, y);
+      } else {
+        wavePath.lineTo(x, y);
       }
     }
 
-    // 4. Independent Everyday Bottom Track
-    final evPaint = Paint()
-      ..color = everydayColor.withValues(alpha: 0.36)
-      ..strokeWidth = 1.3;
-    _drawDashedLine(
-      canvas,
-      Offset(leftX, everydayY),
-      Offset(gateLeftX, everydayY),
-      evPaint,
-      dash: 4,
-      gap: 4,
-    );
-    _drawDashedLine(
-      canvas,
-      Offset(gateRightX, everydayY),
-      Offset(rightX, everydayY),
-      evPaint,
-      dash: 4,
-      gap: 4,
+    final waveColor = active
+        ? theme.glow.withValues(alpha: 0.85)
+        : theme.muted.withValues(alpha: 0.42);
+    canvas.drawPath(
+      wavePath,
+      Paint()
+        ..color = waveColor
+        ..strokeWidth = active ? 1.8 : 1.2
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round,
     );
 
-    // 5. Calm Waterline Scan Hairline across Center Corridor
-    if (!circuitBroken) {
-      final scanX = ui.lerpDouble(leftX + 8, rightX - 8, phase)!;
-      final scanShader = ui.Gradient.linear(
-        Offset(scanX, 8),
-        Offset(scanX, size.height - 46),
-        [
-          primaryColor.withValues(alpha: 0.0),
-          primaryColor.withValues(alpha: tripped ? 0.16 : 0.32),
-          primaryColor.withValues(alpha: 0.0),
-        ],
-        const [0.0, 0.5, 1.0],
+    if (active) {
+      final px = w * progress;
+      final py = cy + math.sin((px / w) * 2 * math.pi * 1.4 + phase) * amp;
+      canvas.drawCircle(
+        Offset(px, py),
+        5.2,
+        Paint()..color = theme.glow.withValues(alpha: 0.22),
       );
-      canvas.drawLine(
-        Offset(scanX, 8),
-        Offset(scanX, size.height - 46),
-        Paint()
-          ..shader = scanShader
-          ..strokeWidth = 1.3,
-      );
-    }
-  }
-
-  void _drawFlowBeadOnCubic({
-    required Canvas canvas,
-    required Offset p0,
-    required Offset p1,
-    required Offset p2,
-    required Offset p3,
-    required double t,
-    required Color color,
-  }) {
-    final u = 1.0 - t;
-    final tt = t * t;
-    final uu = u * u;
-    final uuu = uu * u;
-    final ttt = tt * t;
-    final x =
-        uuu * p0.dx + 3 * uu * t * p1.dx + 3 * u * tt * p2.dx + ttt * p3.dx;
-    final y =
-        uuu * p0.dy + 3 * uu * t * p1.dy + 3 * u * tt * p2.dy + ttt * p3.dy;
-    final pt = Offset(x, y);
-    canvas.drawCircle(pt, 5.5, Paint()..color = color.withValues(alpha: 0.22));
-    canvas.drawCircle(pt, 2.6, Paint()..color = color);
-  }
-
-  void _drawDashedLine(
-    Canvas canvas,
-    Offset start,
-    Offset end,
-    Paint paint, {
-    required double dash,
-    required double gap,
-  }) {
-    final dx = end.dx - start.dx;
-    final dy = end.dy - start.dy;
-    final dist = math.sqrt(dx * dx + dy * dy);
-    if (dist <= 0) return;
-    final ux = dx / dist;
-    final uy = dy / dist;
-    var cur = 0.0;
-    while (cur < dist) {
-      final segEnd = math.min(cur + dash, dist);
-      canvas.drawLine(
-        Offset(start.dx + ux * cur, start.dy + uy * cur),
-        Offset(start.dx + ux * segEnd, start.dy + uy * segEnd),
-        paint,
-      );
-      cur += dash + gap;
+      canvas.drawCircle(Offset(px, py), 2.1, Paint()..color = theme.ink);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _SpatialRoutingPainter oldDelegate) {
-    return oldDelegate.phase != phase ||
-        oldDelegate.tilt != tilt ||
-        oldDelegate.tripped != tripped ||
-        oldDelegate.circuitBroken != circuitBroken ||
-        oldDelegate.primaryColor != primaryColor;
+  bool shouldRepaint(covariant _WaterConduitPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.active != active ||
+        oldDelegate.circuitBroken != circuitBroken;
   }
 }

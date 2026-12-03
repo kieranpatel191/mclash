@@ -18,6 +18,7 @@ abstract class SetupParams with _$SetupParams {
 
 @freezed
 abstract class UpdateParams with _$UpdateParams {
+  @JsonSerializable(explicitToJson: true)
   const factory UpdateParams({
     required Tun tun,
     @JsonKey(name: 'mixed-port') required int mixedPort,

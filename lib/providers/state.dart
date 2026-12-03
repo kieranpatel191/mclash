@@ -81,11 +81,17 @@ UpdateParams updateParams(Ref ref) {
   final routeMode = ref.watch(
     networkSettingProvider.select((state) => state.routeMode),
   );
+  final bypassDesktopIntranet = ref.watch(
+    beginnerHomeProvider.select((state) => state.tunBypassIntranet),
+  );
   final mixedPortOverride = ref.watch(transientMixedPortOverrideProvider);
   return ref.watch(
     patchClashConfigProvider.select(
       (state) => UpdateParams(
-        tun: state.tun.getRealTun(routeMode),
+        tun: state.tun.getRealTun(
+          routeMode,
+          bypassDesktopIntranet: bypassDesktopIntranet,
+        ),
         allowLan: state.allowLan,
         findProcessMode: state.findProcessMode,
         mode: state.mode,
@@ -131,6 +137,7 @@ TrayState trayState(Ref ref) {
   final systemProxy = ref.watch(
     networkSettingProvider.select((state) => state.systemProxy),
   );
+  final realTunEnable = ref.watch(realTunEnableProvider);
   final clashConfigVm3 = ref.watch(
     patchClashConfigProvider.select(
       (state) => VM3(state.mode, state.mixedPort, state.tun.enable),
@@ -150,7 +157,7 @@ TrayState trayState(Ref ref) {
     port: clashConfigVm3.b,
     autoLaunch: appSettingVm3.a,
     systemProxy: systemProxy,
-    tunEnable: clashConfigVm3.c,
+    tunEnable: isStart ? realTunEnable : clashConfigVm3.c,
     isStart: isStart,
     locale: appSettingVm3.b,
     brightness: brightness,

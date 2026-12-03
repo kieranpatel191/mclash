@@ -3,6 +3,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 
 const String kAiShieldBaseGroupName = 'Mclash-AI-Ingress';
+const String kAiShieldRelayBaseGroupName = 'Mclash-AI-Relay';
 const String kAiShieldListenerName = 'mclash-ai-ingress';
 const String kAiShieldSubRuleName = 'mclash-ai-ingress';
 const String kAiShieldHealthUrl = 'https://www.gstatic.com/generate_204';
@@ -53,14 +54,54 @@ const List<String> kAiShieldBootstrapDomains = [
 
 class AiShieldCompileResult {
   final String groupName;
+  final String? relayGroupName;
   final List<String> topRules;
   final bool isCircuitBroken;
 
   const AiShieldCompileResult({
     required this.groupName,
+    this.relayGroupName,
     required this.topRules,
     required this.isCircuitBroken,
   });
+}
+
+const Set<String> _kCompilerReservedNames = {
+  'DIRECT',
+  'REJECT',
+  'REJECT-DROP',
+  'COMPATIBLE',
+  'PASS',
+  'PASS-RULE',
+  'GLOBAL',
+};
+
+const Set<String> _kCompilerDisallowedLeafTypes = {
+  'direct',
+  'reject',
+  'reject-drop',
+  'compatible',
+  'pass',
+  'pass-rule',
+  'rematch',
+  'dns',
+};
+
+bool _isMetadataPseudoNodeName(String name) {
+  final v = name.trim().toLowerCase();
+  if (v.isEmpty) return true;
+  const markers = [
+    '剩余流量',
+    '流量剩余',
+    '距离下次',
+    '套餐到期',
+    '到期',
+    '官网',
+    '订阅',
+    'traffic reset',
+    'expire date',
+  ];
+  return markers.any(v.contains);
 }
 
 /// 将 AI 护航安全网络策略编译进 Mihomo 运行态配置（纯函数式转换 + Fail-Closed 强校验）。
@@ -80,8 +121,191 @@ AiShieldCompileResult injectAiShieldConfig({
   required Set<String> validProxyNames,
   required List<String> verifiedBackupProxies,
   required String Function(String type, String url) providerPathBuilder,
+  String? preferredRelayProxy,
+  bool blockTunIpv6Leak = false,
 }) {
   final info = laneSceneInfoOf(LaneScene.ai);
+  final preExistingGroupNames = <String>{
+    for (final g in groups)
+      if (g is Map && g['name'] is String) g['name'] as String,
+  };
+  final rawProxiesList = <dynamic>[
+    ...List<dynamic>.from(rawConfig['proxies'] ?? const []),
+  ];
+  final customNamesSet = <String>{
+    for (final entry in shieldConfig.customProxies) entry.name.trim(),
+  }..remove('');
+
+  // 收集订阅原生真实叶子节点（供独立家宽「前置梯子中转 dialer-proxy」安全选路，严禁混入自定义节点自身防环路）。
+  final baseSubscriptionLeaves = <String>[];
+  for (final p in rawProxiesList) {
+    if (p is! Map) continue;
+    final name = p['name']?.toString().trim() ?? '';
+    final pType = p['type']?.toString().trim().toLowerCase() ?? '';
+    if (name.isEmpty ||
+        _kCompilerReservedNames.contains(name.toUpperCase()) ||
+        _kCompilerDisallowedLeafTypes.contains(pType) ||
+        preExistingGroupNames.contains(name) ||
+        customNamesSet.contains(name) ||
+        _isMetadataPseudoNodeName(name)) {
+      continue;
+    }
+    if (!baseSubscriptionLeaves.contains(name)) {
+      baseSubscriptionLeaves.add(name);
+    }
+  }
+
+  final providerNames =
+      (rawConfig['proxy-providers'] as Map?)?.keys
+          .whereType<String>()
+          .where((k) => k.trim().isNotEmpty)
+          .toList() ??
+      const <String>[];
+
+  // 仅将当前实际被 AI 护航锁定或作为同国备线引用的自定义节点注入 Mihomo，
+  // 彻底杜绝历史遗留/未引用条目因格式异常毒化整份配置，同时防止污染全局组。
+  final rawPinnedCandidate = aiLane.target?.proxyName.trim() ?? '';
+  final referencedCustomNames = <String>{
+    if (rawPinnedCandidate.isNotEmpty) rawPinnedCandidate,
+    if (shieldConfig.allowSameCountryFailover)
+      for (final b in verifiedBackupProxies)
+        if (b.trim().isNotEmpty) b.trim(),
+  };
+  final activeCustomEntries = shieldConfig.customProxies
+      .where((e) => referencedCustomNames.contains(e.name.trim()))
+      .toList();
+
+  String? relayGroupName;
+  final customServerDomains = <String>{};
+  final injectedCustomNames = <String>[];
+
+  if (activeCustomEntries.isNotEmpty) {
+    final preferred = preferredRelayProxy?.trim() ?? '';
+    final relayLeaves = <String>[
+      if (preferred.isNotEmpty && baseSubscriptionLeaves.contains(preferred))
+        preferred,
+      for (final leaf in baseSubscriptionLeaves)
+        if (leaf != preferred) leaf,
+    ].take(8).toList();
+    final hasRealRelaySource =
+        relayLeaves.isNotEmpty || providerNames.isNotEmpty;
+
+    final needsRelay =
+        hasRealRelaySource &&
+        activeCustomEntries.any((e) => e.relayViaDailyProxy);
+    if (needsRelay) {
+      var candidateRelay = kAiShieldRelayBaseGroupName;
+      var rSuffix = 2;
+      while (validProxyNames.contains(candidateRelay) ||
+          preExistingGroupNames.contains(candidateRelay) ||
+          customNamesSet.contains(candidateRelay)) {
+        candidateRelay = '$kAiShieldRelayBaseGroupName ($rSuffix)';
+        rSuffix++;
+      }
+      relayGroupName = candidateRelay;
+
+      final Map<String, dynamic> relayGroup;
+      if (relayLeaves.isNotEmpty) {
+        relayGroup = <String, dynamic>{
+          'name': relayGroupName,
+          'type': 'fallback',
+          'hidden': true,
+          'empty-fallback': 'REJECT',
+          'url': kAiShieldHealthUrl,
+          'interval': 300,
+          'lazy': false,
+          'proxies': <String>[...relayLeaves, 'REJECT'],
+        };
+      } else {
+        relayGroup = <String, dynamic>{
+          'name': relayGroupName,
+          'type': 'fallback',
+          'hidden': true,
+          'empty-fallback': 'REJECT',
+          'url': kAiShieldHealthUrl,
+          'interval': 300,
+          'lazy': false,
+          'use': providerNames,
+        };
+      }
+      groups.add(relayGroup);
+      validProxyNames.add(relayGroupName);
+    }
+
+    for (final entry in activeCustomEntries) {
+      final entryName = entry.name.trim();
+      if (entryName.isEmpty ||
+          _kCompilerReservedNames.contains(entryName.toUpperCase()) ||
+          preExistingGroupNames.contains(entryName) ||
+          entryName == relayGroupName) {
+        continue;
+      }
+      final server =
+          (entry.proxyConfig['server']?.toString() ?? '')
+              .trim()
+              .replaceAll(RegExp(r'^\[+|\]+$'), '')
+              .trim();
+      final port = int.tryParse('${entry.proxyConfig['port'] ?? ''}');
+      final type = entry.proxyConfig['type']?.toString().trim() ?? '';
+      if (server.isEmpty ||
+          port == null ||
+          port < 1 ||
+          port > 65535 ||
+          type.isEmpty ||
+          _kCompilerDisallowedLeafTypes.contains(type.toLowerCase())) {
+        continue;
+      }
+      if (!RegExp(r'^(?:\d{1,3}\.){3}\d{1,3}$').hasMatch(server) &&
+          !server.contains(':')) {
+        customServerDomains.add(server.toLowerCase());
+      }
+      rawProxiesList.removeWhere(
+        (p) => p is Map && p['name']?.toString().trim() == entryName,
+      );
+      final injectedMap = <String, dynamic>{
+        for (final kv in entry.proxyConfig.entries) kv.key: kv.value,
+        'name': entryName,
+        'server': server,
+        'port': port,
+      }
+        ..remove('interface-name')
+        ..remove('routing-mark');
+      if (entry.relayViaDailyProxy && relayGroupName != null) {
+        injectedMap['dialer-proxy'] = relayGroupName;
+      } else {
+        injectedMap.remove('dialer-proxy');
+      }
+      rawProxiesList.add(injectedMap);
+      validProxyNames.add(entryName);
+      injectedCustomNames.add(entryName);
+    }
+    rawConfig['proxies'] = rawProxiesList;
+
+    // 隔离保护：为所有开启 `include-all` / `include-all-proxies` 的原订阅策略组追加 `exclude-filter`，
+    // 防止日常「自动选择 / 美国节点」组把按流量计费的 AI 独立家宽吸进去跑日常视频与下载！
+    if (injectedCustomNames.isNotEmpty) {
+      final escapedTokens = [
+        for (final n in injectedCustomNames)
+          '^${RegExp.escape(n).replaceAll('`', r'\x60')}\$',
+      ];
+      final customExcludeExpr = escapedTokens.join('|');
+      for (var i = 0; i < groups.length; i++) {
+        final g = groups[i];
+        if (g is! Map) continue;
+        final gName = g['name']?.toString() ?? '';
+        if (!preExistingGroupNames.contains(gName)) continue;
+        if (g['include-all'] == true || g['include-all-proxies'] == true) {
+          final copy = Map<String, dynamic>.from(g);
+          final prevExclude = copy['exclude-filter']?.toString().trim() ?? '';
+          copy['exclude-filter'] = prevExclude.isEmpty
+              ? customExcludeExpr
+              : '$prevExclude`$customExcludeExpr';
+          groups[i] = copy;
+        }
+      }
+    }
+  }
+
   var groupName = kAiShieldBaseGroupName;
   var suffix = 2;
   while (validProxyNames.contains(groupName)) {
@@ -97,7 +321,12 @@ AiShieldCompileResult injectAiShieldConfig({
   };
   final leafProxyNames = <String>{
     for (final p in List<dynamic>.from(rawConfig['proxies'] ?? const []))
-      if (p is Map && p['name'] is String && (p['name'] as String).isNotEmpty)
+      if (p is Map &&
+          p['name'] is String &&
+          (p['name'] as String).isNotEmpty &&
+          !_kCompilerDisallowedLeafTypes.contains(
+            p['type']?.toString().trim().toLowerCase() ?? '',
+          ))
         p['name'] as String,
   };
   final selectableAiMembers =
@@ -115,12 +344,6 @@ AiShieldCompileResult injectAiShieldConfig({
   final rawPinned = aiLane.target?.proxyName.trim() ?? '';
   final pinnedValid =
       rawPinned.isNotEmpty && selectableAiMembers.contains(rawPinned);
-  final providerNames =
-      (rawConfig['proxy-providers'] as Map?)?.keys
-          .whereType<String>()
-          .where((k) => k.trim().isNotEmpty)
-          .toList() ??
-      const <String>[];
 
   final backupMembers = <String>[];
   if (shieldConfig.allowSameCountryFailover) {
@@ -137,8 +360,55 @@ AiShieldCompileResult injectAiShieldConfig({
 
   final Map<String, dynamic> aiGroup;
   var isCircuitBroken = false;
+  final strictCutoff =
+      shieldConfig.strictFailClosed || shieldConfig.emergencyKillSwitch;
 
-  if (pinnedValid) {
+  // 当用户手动关闭「自动断网保护」(strictFailClosed == false) 时，若绑定节点离线则平滑降级到主代理组而非断网 REJECT；
+  // 但若候选组仅含 DIRECT/REJECT 等保留字（如纯独立家宽底座），仍回退 REJECT 严禁裸连本机真实网络。
+  String resolveSoftOpenFallback() {
+    for (final g in groups) {
+      if (g is Map && g['name'] is String) {
+        final n = (g['name'] as String).trim();
+        final members =
+            (g['proxies'] as List?)?.map((e) => e.toString().trim()).toList() ??
+            const <String>[];
+        final hasProvider = (g['use'] as List?)?.isNotEmpty == true;
+        final onlyReserved =
+            !hasProvider &&
+            (members.isEmpty ||
+                members.every(
+                  (m) => _kCompilerReservedNames.contains(m.toUpperCase()),
+                ));
+        if (n.isNotEmpty &&
+            n != groupName &&
+            n != relayGroupName &&
+            n != 'GLOBAL' &&
+            !onlyReserved) {
+          return n;
+        }
+      }
+    }
+    if (selectableAiMembers.isNotEmpty) {
+      return selectableAiMembers.first;
+    }
+    return 'REJECT';
+  }
+
+  final fallbackTail = strictCutoff ? 'REJECT' : resolveSoftOpenFallback();
+
+  if (shieldConfig.emergencyKillSwitch) {
+    isCircuitBroken = true;
+    commonPrint.log(
+      '[ai-shield] 紧急断网保护已激活 (${shieldConfig.killSwitchReason ?? "手动或防泄漏自动拉闸"})，强制锁死 REJECT + DNS rcode://refused',
+    );
+    aiGroup = <String, dynamic>{
+      'name': groupName,
+      'type': 'select',
+      'disable-udp': true,
+      'empty-fallback': 'REJECT',
+      'proxies': <String>['REJECT'],
+    };
+  } else if (pinnedValid) {
     final staticBackups = backupMembers
         .where(selectableAiMembers.contains)
         .toList();
@@ -146,19 +416,24 @@ AiShieldCompileResult injectAiShieldConfig({
       'name': groupName,
       'type': 'fallback',
       'disable-udp': true,
-      'empty-fallback': 'REJECT',
+      'empty-fallback': fallbackTail,
       'url': kAiShieldHealthUrl,
       'interval': 300,
       'lazy': false,
-      'proxies': <String>[rawPinned, ...staticBackups, 'REJECT'],
+      'proxies': <String>[
+        rawPinned,
+        ...staticBackups,
+        if (fallbackTail != rawPinned && !staticBackups.contains(fallbackTail))
+          fallbackTail,
+      ],
     };
   } else if (rawPinned.isNotEmpty &&
       rawPinned != 'DIRECT' &&
       rawPinned != 'COMPATIBLE' &&
       providerNames.isNotEmpty) {
     final patternTokens = <String>[
-      RegExp.escape(rawPinned).replaceAll('`', r'\`'),
-      for (final b in backupMembers) RegExp.escape(b).replaceAll('`', r'\`'),
+      RegExp.escape(rawPinned).replaceAll('`', r'\x60'),
+      for (final b in backupMembers) RegExp.escape(b).replaceAll('`', r'\x60'),
     ];
     final filter = patternTokens.length == 1
         ? '^${patternTokens.single}\$'
@@ -167,14 +442,14 @@ AiShieldCompileResult injectAiShieldConfig({
       'name': groupName,
       'type': 'fallback',
       'disable-udp': true,
-      'empty-fallback': 'REJECT',
+      'empty-fallback': fallbackTail,
       'url': kAiShieldHealthUrl,
       'interval': 300,
       'lazy': false,
       'use': providerNames,
       'filter': filter,
     };
-  } else {
+  } else if (strictCutoff) {
     isCircuitBroken = true;
     commonPrint.log(
       '[ai-shield] 锁定节点 "$rawPinned" 缺失或不可用，触发 Fail-Closed 熔断保护 (REJECT)',
@@ -185,6 +460,17 @@ AiShieldCompileResult injectAiShieldConfig({
       'disable-udp': true,
       'empty-fallback': 'REJECT',
       'proxies': <String>['REJECT'],
+    };
+  } else {
+    commonPrint.log(
+      '[ai-shield] 自动断网保护已关闭，锁定节点 "$rawPinned" 不可用时降级至 "$fallbackTail"',
+    );
+    aiGroup = <String, dynamic>{
+      'name': groupName,
+      'type': 'select',
+      'disable-udp': true,
+      'empty-fallback': fallbackTail,
+      'proxies': <String>[fallbackTail],
     };
   }
 
@@ -213,37 +499,107 @@ AiShieldCompileResult injectAiShieldConfig({
     aiRuleProviderNames.add(providerName);
   }
 
-  // 防 TUN 模式下 AI 域名 DNS 泄露（redir-host / normal / fake-ip-filter 通配符旁路）：
-  // 将核心 AI 域名与 AI 规则集统一绑定到走 AI 护航组隧道的加密 DoH，并从 fake-ip-filter 剔除 AI 域名。
-  if (!isCircuitBroken && rawConfig['dns'] is Map) {
-    final dnsMap = Map<String, dynamic>.from(rawConfig['dns'] as Map);
-    if (dnsMap['enable'] == true ||
-        (rawConfig['tun'] is Map && rawConfig['tun']['enable'] == true)) {
-      final policy = dnsMap['nameserver-policy'] is Map
-          ? Map<String, dynamic>.from(dnsMap['nameserver-policy'] as Map)
-          : <String, dynamic>{};
-      final encryptedAiResolver = <String>[
-        'https://cloudflare-dns.com/dns-query#$groupName&h3=false',
-        'https://dns.google/dns-query#$groupName&h3=false',
-      ];
-      for (final providerName in aiRuleProviderNames) {
-        policy['rule-set:$providerName'] = encryptedAiResolver;
+  // 防 AI 域名 DNS 泄露与 OrderedMap 抢占修复：
+  // Mihomo 将 nameserver-policy 解析为保序 OrderedMap（首条命中即返回），因此必须按：
+  // [1. 独立家宽 Bootstrap 域 -> 2. 显式 AI 域 -> 3. AI 规则集 -> 4. 原订阅其余策略] 重建有序字典，
+  // 防止机场前置 `geosite:geolocation-!cn` 抢先旁路 `#Mclash-AI-Ingress` DoH 与熔断态 `rcode://refused`！
+  final tunEnabled =
+      rawConfig['tun'] is Map && rawConfig['tun']['enable'] == true;
+  if (rawConfig['dns'] is Map || isCircuitBroken || tunEnabled) {
+    final dnsMap = rawConfig['dns'] is Map
+        ? Map<String, dynamic>.from(rawConfig['dns'] as Map)
+        : <String, dynamic>{};
+    if (dnsMap['enable'] == true || isCircuitBroken || tunEnabled) {
+      if ((isCircuitBroken || tunEnabled) && dnsMap['enable'] != true) {
+        dnsMap['enable'] = true;
       }
+      if (dnsMap['enable'] == true) {
+        final ns = dnsMap['nameserver'];
+        if (ns is! List || ns.isEmpty) {
+          dnsMap['nameserver'] = const [
+            'https://doh.pub/dns-query',
+            'https://1.1.1.1/dns-query',
+          ];
+        }
+        final defaultNs = dnsMap['default-nameserver'];
+        if (defaultNs is! List || defaultNs.isEmpty) {
+          dnsMap['default-nameserver'] = const ['223.5.5.5', '8.8.8.8'];
+        }
+      }
+      final existingPolicy = dnsMap['nameserver-policy'] is Map
+          ? Map<String, dynamic>.from(dnsMap['nameserver-policy'] as Map)
+          : const <String, dynamic>{};
+      final Object aiDnsResolver = isCircuitBroken
+          ? 'rcode://refused'
+          : <String>[
+              'https://cloudflare-dns.com/dns-query#$groupName&h3=false',
+              'https://dns.google/dns-query#$groupName&h3=false',
+            ];
       String bareDomain(String d) => d
           .trim()
           .toLowerCase()
           .replaceFirst(RegExp(r'^(?:\+\.|\*\.|\.)+'), '')
           .replaceFirst(RegExp(r'\.+$'), '');
+      final normalizedCustomHosts = customServerDomains.map(bareDomain).toSet()
+        ..remove('');
       final normalizedAiDomains = <String>{
         ...kAiShieldBootstrapDomains.map(bareDomain),
-        if (shieldConfig.pinBrowserAuthDomains)
+        if (shieldConfig.pinBrowserAuthDomains || isCircuitBroken)
           ...kAiShieldBrowserAuthDomains.map(bareDomain),
         ...aiLane.extraDomains.map(bareDomain),
-      }..remove('');
-      for (final bare in normalizedAiDomains) {
-        policy['+.$bare'] = encryptedAiResolver;
       }
-      dnsMap['nameserver-policy'] = policy;
+        ..remove('')
+        ..removeAll(isCircuitBroken ? const <String>{} : normalizedCustomHosts);
+
+      const bootstrapResolvers = <String>[
+        'https://doh.pub/dns-query',
+        'https://1.1.1.1/dns-query',
+        '223.5.5.5',
+      ];
+      final orderedPolicy = <String, dynamic>{};
+      if (!isCircuitBroken && normalizedCustomHosts.isNotEmpty) {
+        for (final customHost in normalizedCustomHosts) {
+          orderedPolicy[customHost] = bootstrapResolvers;
+        }
+        // 同步写入 proxy-server-nameserver-policy（Mihomo ProxyServerHostResolver 拨号直连节点服务器时读取该表），
+        // 并保证 proxy-server-nameserver 非空以满足 Mihomo parseDNS 强校验。
+        final existingProxyNs = dnsMap['proxy-server-nameserver'];
+        if (existingProxyNs is! List || existingProxyNs.isEmpty) {
+          dnsMap['proxy-server-nameserver'] = const [
+            'https://doh.pub/dns-query',
+            'https://1.1.1.1/dns-query',
+          ];
+        }
+        final existingProxyPolicy = dnsMap['proxy-server-nameserver-policy'] is Map
+            ? Map<String, dynamic>.from(
+                dnsMap['proxy-server-nameserver-policy'] as Map,
+              )
+            : const <String, dynamic>{};
+        final orderedProxyPolicy = <String, dynamic>{
+          for (final customHost in normalizedCustomHosts)
+            customHost: bootstrapResolvers,
+        };
+        for (final entry in existingProxyPolicy.entries) {
+          orderedProxyPolicy.putIfAbsent(entry.key, () => entry.value);
+        }
+        dnsMap['proxy-server-nameserver-policy'] = orderedProxyPolicy;
+      }
+      for (final bare in normalizedAiDomains) {
+        if (!isCircuitBroken &&
+            normalizedCustomHosts.any(
+              (h) => h == bare || h.endsWith('.$bare'),
+            )) {
+          continue;
+        }
+        orderedPolicy['+.$bare'] = aiDnsResolver;
+      }
+      for (final providerName in aiRuleProviderNames) {
+        orderedPolicy['rule-set:$providerName'] = aiDnsResolver;
+      }
+      for (final entry in existingPolicy.entries) {
+        orderedPolicy.putIfAbsent(entry.key, () => entry.value);
+      }
+      dnsMap['nameserver-policy'] = orderedPolicy;
 
       if (dnsMap['enhanced-mode']?.toString().toLowerCase() == 'fake-ip' &&
           dnsMap['fake-ip-filter'] is List) {
@@ -251,11 +607,23 @@ AiShieldCompileResult injectAiShieldConfig({
           ...kAiShieldBootstrapDomains.map(bareDomain),
           ...kAiShieldBrowserAuthDomains.map(bareDomain),
           ...aiLane.extraDomains.map(bareDomain),
+          'cloudflare-ech.com',
         }..remove('');
+        const dangerousBroadWildcards = <String>{
+          '*',
+          '+.*',
+          '*.*',
+          'geosite:geolocation-!cn',
+          'geosite:gfw',
+          '+.ai',
+          '*.ai',
+        };
         dnsMap['fake-ip-filter'] = (dnsMap['fake-ip-filter'] as List).where((
           item,
         ) {
-          final stripped = bareDomain(item.toString());
+          final rawLower = item.toString().trim().toLowerCase();
+          if (dangerousBroadWildcards.contains(rawLower)) return false;
+          final stripped = bareDomain(rawLower);
           return !protectedSuffixes.contains(stripped);
         }).toList();
       }
@@ -322,6 +690,19 @@ AiShieldCompileResult injectAiShieldConfig({
     }
   }
 
+  if (blockTunIpv6Leak) {
+    // 双栈网络 TUN 防旁路：当用户未显式开启全局 IPv6 时，TUN 捕获 ::/1 全机公网 IPv6 流量并在首条规则 0ms REJECT，
+    // 促使浏览器内置 DoH / Happy Eyeballs 瞬时回退受控 IPv4 隧道，彻底封死物理网卡公网 IPv6 裸奔。
+    addRule('IP-CIDR6,::/0,REJECT,no-resolve');
+  }
+
+  if (strictCutoff) {
+    // 阻断 WebRTC ICE/STUN 标准探测端口，杜绝 HTTP 家宽出口与 WebRTC 日常/本地出口指纹分裂。
+    addRule(
+      'AND,((NETWORK,UDP),(OR,((DST-PORT,3478),(DST-PORT,5349),(DST-PORT,19302)))),REJECT',
+    );
+  }
+
   if (shieldConfig.blockAgentTelemetryDomains) {
     for (final proc in kAiShieldPlayGoogleProcesses) {
       addRule('AND,((DOMAIN,play.googleapis.com),(PROCESS-NAME,$proc)),REJECT');
@@ -367,24 +748,29 @@ AiShieldCompileResult injectAiShieldConfig({
     rawConfig: rawConfig,
     groups: groups,
     groupName: groupName,
+    relayGroupName: relayGroupName,
     dedicatedIngressEnabled: shieldConfig.dedicatedIngressEnabled,
     expectedPort: shieldConfig.dedicatedPort,
+    strictFailClosed: strictCutoff,
   );
 
   return AiShieldCompileResult(
     groupName: groupName,
+    relayGroupName: relayGroupName,
     topRules: topRules,
     isCircuitBroken: isCircuitBroken,
   );
 }
 
-/// 确定性安全断言闸门：任何包含 DIRECT / 放开 UDP / 非本地监听的异常配置一律拒绝生成。
+/// 确定性安全断言闸门：当开启自动断网保护（strictFailClosed == true）时，任何包含 DIRECT / 放开 UDP / 非本地监听的异常配置一律拒绝生成。
 void assertAiShieldInvariants({
   required Map<String, dynamic> rawConfig,
   required List<dynamic> groups,
   required String groupName,
+  String? relayGroupName,
   required bool dedicatedIngressEnabled,
   required int expectedPort,
+  bool strictFailClosed = true,
 }) {
   Map<dynamic, dynamic>? targetGroup;
   for (final item in groups) {
@@ -399,7 +785,7 @@ void assertAiShieldInvariants({
   if (targetGroup['disable-udp'] != true) {
     throw StateError('AI 护航安全校验失败：$groupName 未强制禁用 UDP');
   }
-  if (targetGroup['empty-fallback'] != 'REJECT') {
+  if (strictFailClosed && targetGroup['empty-fallback'] != 'REJECT') {
     throw StateError('AI 护航安全校验失败：$groupName empty-fallback 必须为 REJECT');
   }
   if (targetGroup['include-all'] == true ||
@@ -408,11 +794,35 @@ void assertAiShieldInvariants({
   }
   final usesProviders = (targetGroup['use'] as List?)?.isNotEmpty == true;
   final proxies = (targetGroup['proxies'] as List?)?.cast<String>() ?? const [];
-  if (!usesProviders && (proxies.isEmpty || proxies.last != 'REJECT')) {
+  if (strictFailClosed &&
+      !usesProviders &&
+      (proxies.isEmpty || proxies.last != 'REJECT')) {
     throw StateError('AI 护航安全校验失败：$groupName 末端兜底必须为 REJECT');
   }
-  if (proxies.contains('DIRECT') || proxies.contains('COMPATIBLE')) {
+  if (strictFailClosed &&
+      (proxies.contains('DIRECT') || proxies.contains('COMPATIBLE'))) {
     throw StateError('AI 护航安全校验失败：$groupName 严禁包含 DIRECT/COMPATIBLE');
+  }
+
+  if (relayGroupName != null) {
+    Map<dynamic, dynamic>? relayGroup;
+    for (final item in groups) {
+      if (item is Map && item['name'] == relayGroupName) {
+        relayGroup = item;
+        break;
+      }
+    }
+    if (relayGroup == null) {
+      throw StateError('AI 护航安全校验失败：缺失前置中转组 $relayGroupName');
+    }
+    if (relayGroup['empty-fallback'] != 'REJECT') {
+      throw StateError('AI 护航安全校验失败：$relayGroupName empty-fallback 必须为 REJECT');
+    }
+    final relayProxies =
+        (relayGroup['proxies'] as List?)?.cast<String>() ?? const [];
+    if (relayProxies.contains('DIRECT') || relayProxies.contains('COMPATIBLE')) {
+      throw StateError('AI 护航安全校验失败：$relayGroupName 严禁包含 DIRECT/COMPATIBLE');
+    }
   }
 
   if (!dedicatedIngressEnabled) return;

@@ -20,6 +20,7 @@ class MorewaterTheme {
   final Color aqua;
   final Color sand;
   final bool isDark;
+  final bool obsidian;
 
   const MorewaterTheme({
     required this.background,
@@ -35,9 +36,12 @@ class MorewaterTheme {
     required this.aqua,
     required this.sand,
     required this.isDark,
+    this.obsidian = false,
   });
 
   static MorewaterTheme of(BuildContext context) {
+    final scoped = MorewaterScope.maybeOf(context);
+    if (scoped != null) return scoped;
     final colorScheme = context.colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     if (isDark) {
@@ -73,9 +77,71 @@ class MorewaterTheme {
       isDark: false,
     );
   }
+
+  /// 供「AI 护航」内页专用的无青渍深空墨岩色板（保持首页水流色板 100% 独立不变）。
+  static MorewaterTheme obsidianOf(BuildContext context) {
+    final colorScheme = context.colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (isDark) {
+      return MorewaterTheme(
+        background: const Color(0xFF070A0D),
+        backgroundAlt: const Color(0xFF080B0F),
+        panel: const Color(0xFF0C1015),
+        panelDeep: const Color(0xFF090C10),
+        panelActive: const Color(0xFF121820),
+        ink: const Color(0xFFF2F1EC),
+        soft: const Color(0xFFC8CACF),
+        muted: const Color(0xFFA4AAB6),
+        line: Colors.white.withValues(alpha: 0.075),
+        glow: const Color(0xFF65D7FF),
+        aqua: const Color(0xFFA7ECDB),
+        sand: const Color(0xFFD0B98A),
+        isDark: true,
+        obsidian: true,
+      );
+    }
+    return MorewaterTheme(
+      background: const Color(0xFFF6F6F3),
+      backgroundAlt: const Color(0xFFEFEFEC),
+      panel: Colors.white,
+      panelDeep: const Color(0xFFF2F3F5),
+      panelActive: const Color(0xFFEAECEF),
+      ink: const Color(0xFF15171A),
+      soft: const Color(0xFF4B5058),
+      muted: const Color(0xFF727882),
+      line: const Color(0xFF15171A).withValues(alpha: 0.09),
+      glow: colorScheme.primary,
+      aqua: const Color(0xFF2FA4B5),
+      sand: const Color(0xFFB3965A),
+      isDark: false,
+      obsidian: true,
+    );
+  }
 }
 
-/// 顶亮 -> 底暗深海垂直三层渐变底面。
+/// 局部色板作用域（如让 `AiShieldView` 切换为无青渍深空墨岩色，而完全不影响首页）。
+class MorewaterScope extends InheritedWidget {
+  final MorewaterTheme theme;
+
+  const MorewaterScope({
+    super.key,
+    required this.theme,
+    required super.child,
+  });
+
+  static MorewaterTheme? maybeOf(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<MorewaterScope>()?.theme;
+  }
+
+  @override
+  bool updateShouldNotify(covariant MorewaterScope oldWidget) {
+    return oldWidget.theme.isDark != theme.isDark ||
+        oldWidget.theme.obsidian != theme.obsidian ||
+        oldWidget.theme.background != theme.background;
+  }
+}
+
+/// 顶亮 -> 底暗深海垂直三层渐变底面（`obsidian` 模式下取消顶部青色渲染）。
 class MorewaterSurface extends StatelessWidget {
   final Widget child;
 
@@ -84,6 +150,18 @@ class MorewaterSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = MorewaterTheme.of(context);
+    if (theme.obsidian) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [theme.backgroundAlt, theme.background],
+          ),
+        ),
+        child: child,
+      );
+    }
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -102,7 +180,7 @@ class MorewaterSurface extends StatelessWidget {
   }
 }
 
-/// 冷青墨玻璃卡片面板（支持默认 `panel`、深潜 `deep`、选中 `active` 三档层级）。
+/// 卡片面板（支持默认 `panel`、深潜 `deep`、选中 `active` 三档层级）。
 class MorewaterPanel extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -125,9 +203,11 @@ class MorewaterPanel extends StatelessWidget {
     final fill = active
         ? theme.panelActive
         : (deep ? theme.panelDeep : theme.panel);
-    final border = active
-        ? theme.glow.withValues(alpha: 0.48)
-        : theme.line;
+    final border = theme.obsidian
+        ? (active && theme.isDark
+              ? Colors.white.withValues(alpha: 0.13)
+              : theme.line)
+        : (active ? theme.glow.withValues(alpha: 0.48) : theme.line);
     return Container(
       padding: padding,
       decoration: BoxDecoration(
@@ -135,7 +215,13 @@ class MorewaterPanel extends StatelessWidget {
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: border, width: 1),
         boxShadow: [
-          if (active)
+          if (theme.obsidian && theme.isDark)
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.32),
+              blurRadius: 28,
+              offset: const Offset(0, 10),
+            )
+          else if (active)
             BoxShadow(
               color: theme.glow.withValues(alpha: 0.12),
               blurRadius: 22,
@@ -407,4 +493,709 @@ String morewaterCountryLabel(String? code) {
   final upper = code?.trim().toUpperCase();
   if (upper == null || upper.isEmpty) return '待定';
   return upper;
+}
+
+/// 统一全站三态状态胶囊语义：
+/// - [idle]: 未开启静默态（空心细环 + 深潜暗底，绝不误亮绿灯）
+/// - [active]: 激活注水态（冰青实心光点 + 冷青墨底 + 冰青细边）
+/// - [aqua]: 平稳健康态（海沫绿实心光点 + 深海青绿底）
+/// - [warn]: 待处理提醒态（暖沙金实心光点 + 暖沙金细边）
+enum MorewaterCapsuleTone { idle, active, aqua, warn }
+
+/// 全站统一规格的状态微交互胶囊（悬停 -1px 阻尼微抬 + 细边提亮，点击微缩回弹）。
+class MorewaterStateCapsule extends StatefulWidget {
+  final String label;
+  final MorewaterCapsuleTone tone;
+  final VoidCallback? onTap;
+  final bool busy;
+  final bool showIndicator;
+  final EdgeInsetsGeometry padding;
+
+  const MorewaterStateCapsule({
+    super.key,
+    required this.label,
+    this.tone = MorewaterCapsuleTone.idle,
+    this.onTap,
+    this.busy = false,
+    this.showIndicator = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+  });
+
+  @override
+  State<MorewaterStateCapsule> createState() => _MorewaterStateCapsuleState();
+}
+
+class _MorewaterStateCapsuleState extends State<MorewaterStateCapsule> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MorewaterTheme.of(context);
+    final sand = theme.isDark ? const Color(0xFFE6CFA0) : theme.sand;
+
+    final (Color bg, Color border, Color fg, Color? dotFill, Color dotBorder) =
+        theme.obsidian && theme.isDark
+        ? switch (widget.tone) {
+            MorewaterCapsuleTone.active => (
+              const Color(0xFF121820),
+              Colors.white.withValues(alpha: 0.16),
+              theme.ink,
+              theme.glow,
+              theme.glow,
+            ),
+            MorewaterCapsuleTone.aqua => (
+              const Color(0xFF10151C),
+              Colors.white.withValues(alpha: 0.12),
+              theme.soft,
+              theme.aqua,
+              theme.aqua,
+            ),
+            MorewaterCapsuleTone.warn => (
+              const Color(0xFF171410),
+              sand.withValues(alpha: 0.40),
+              sand,
+              sand,
+              sand,
+            ),
+            MorewaterCapsuleTone.idle => (
+              _hovered ? const Color(0xFF121820) : const Color(0xFF0C1015),
+              _hovered ? Colors.white.withValues(alpha: 0.16) : theme.line,
+              _hovered ? theme.ink : theme.soft,
+              null,
+              theme.muted.withValues(alpha: 0.62),
+            ),
+          }
+        : switch (widget.tone) {
+            MorewaterCapsuleTone.active => (
+              theme.isDark ? const Color(0xFF0D2935) : theme.panelActive,
+              theme.glow.withValues(alpha: 0.58),
+              theme.glow,
+              theme.glow,
+              theme.glow,
+            ),
+            MorewaterCapsuleTone.aqua => (
+              theme.isDark ? const Color(0xFF0A2326) : theme.panelActive,
+              theme.aqua.withValues(alpha: 0.44),
+              theme.aqua,
+              theme.aqua,
+              theme.aqua,
+            ),
+            MorewaterCapsuleTone.warn => (
+              theme.isDark
+                  ? const Color(0xFF1A1E1B)
+                  : sand.withValues(alpha: 0.14),
+              sand.withValues(alpha: 0.54),
+              sand,
+              sand,
+              sand,
+            ),
+            MorewaterCapsuleTone.idle => (
+              _hovered
+                  ? (theme.isDark ? const Color(0xFF0A202B) : theme.panelActive)
+                  : (theme.isDark ? const Color(0xFF050F16) : theme.panelDeep),
+              _hovered ? theme.glow.withValues(alpha: 0.38) : theme.line,
+              _hovered ? theme.ink : theme.soft,
+              null,
+              theme.muted.withValues(alpha: 0.62),
+            ),
+          };
+
+    final interactive = widget.onTap != null && !widget.busy;
+    final dy = interactive && _hovered && !_pressed ? -1.0 : 0.0;
+    final scale = interactive && _pressed ? 0.98 : 1.0;
+
+    return MouseRegion(
+      cursor: interactive ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: interactive ? (_) => setState(() => _pressed = true) : null,
+        onTapUp: interactive ? (_) => setState(() => _pressed = false) : null,
+        onTapCancel: interactive
+            ? () => setState(() => _pressed = false)
+            : null,
+        onTap: interactive ? widget.onTap : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.identity()
+            ..translateByDouble(0.0, dy, 0.0, 1.0)
+            ..scaleByDouble(scale, scale, 1.0, 1.0),
+          transformAlignment: Alignment.center,
+          padding: widget.padding,
+          decoration: ShapeDecoration(
+            color: bg,
+            shape: StadiumBorder(side: BorderSide(color: border, width: 1)),
+            shadows: [
+              if (widget.tone == MorewaterCapsuleTone.active && theme.isDark)
+                BoxShadow(
+                  color: theme.glow.withValues(alpha: 0.12),
+                  blurRadius: 14,
+                  offset: const Offset(0, 3),
+                ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.busy) ...[
+                SizedBox.square(
+                  dimension: 10,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.6,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(width: 7),
+              ] else if (widget.showIndicator) ...[
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: 7.5,
+                  height: 7.5,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: dotFill ?? Colors.transparent,
+                    border: Border.all(color: dotBorder, width: 1.4),
+                    boxShadow: [
+                      if (dotFill != null)
+                        BoxShadow(
+                          color: dotFill.withValues(alpha: 0.65),
+                          blurRadius: 6,
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 7),
+              ],
+              Flexible(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 11.5,
+                    fontWeight: widget.tone == MorewaterCapsuleTone.idle
+                        ? FontWeight.w600
+                        : FontWeight.w700,
+                    letterSpacing: -0.1,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 选线胶囊槽内的全圆角国家/地区徽标（JP / US / AUTO）。
+class MorewaterCountryPill extends StatelessWidget {
+  final String code;
+  final MorewaterCapsuleTone tone;
+
+  const MorewaterCountryPill({
+    super.key,
+    required this.code,
+    this.tone = MorewaterCapsuleTone.active,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MorewaterTheme.of(context);
+    final sand = theme.isDark ? const Color(0xFFE6CFA0) : theme.sand;
+    final (Color bg, Color border, Color fg) = switch (tone) {
+      MorewaterCapsuleTone.warn => (
+        sand.withValues(alpha: 0.13),
+        sand.withValues(alpha: 0.40),
+        sand,
+      ),
+      MorewaterCapsuleTone.idle => (
+        theme.muted.withValues(alpha: 0.08),
+        theme.line,
+        theme.muted,
+      ),
+      MorewaterCapsuleTone.aqua => (
+        theme.aqua.withValues(alpha: 0.12),
+        theme.aqua.withValues(alpha: 0.34),
+        theme.aqua,
+      ),
+      MorewaterCapsuleTone.active => (
+        theme.glow.withValues(alpha: 0.13),
+        theme.glow.withValues(alpha: 0.32),
+        theme.glow,
+      ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: ShapeDecoration(
+        color: bg,
+        shape: StadiumBorder(side: BorderSide(color: border)),
+      ),
+      child: Text(
+        code,
+        style: TextStyle(
+          color: fg,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          fontFeatures: const [ui.FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}
+
+/// 选线胶囊槽右侧统一的全圆角微交互胶囊（测速 / 换家宽 › / 换地区 ›）。
+class MorewaterMicroPill extends StatefulWidget {
+  final String label;
+  final VoidCallback? onTap;
+  final Color? accentColor;
+
+  const MorewaterMicroPill({
+    super.key,
+    required this.label,
+    this.onTap,
+    this.accentColor,
+  });
+
+  @override
+  State<MorewaterMicroPill> createState() => _MorewaterMicroPillState();
+}
+
+class _MorewaterMicroPillState extends State<MorewaterMicroPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MorewaterTheme.of(context);
+    final enabled = widget.onTap != null;
+    final fg = !enabled
+        ? theme.muted
+        : (_hovered ? (widget.accentColor ?? theme.glow) : theme.soft);
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(
+            0,
+            enabled && _hovered ? -1.0 : 0.0,
+            0,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: ShapeDecoration(
+            color: _hovered
+                ? (theme.isDark ? const Color(0xFF11303E) : theme.panelActive)
+                : (theme.isDark
+                      ? const Color(0xFF0C232E)
+                      : theme.panel),
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: _hovered
+                    ? (widget.accentColor ?? theme.glow).withValues(alpha: 0.42)
+                    : theme.line,
+              ),
+            ),
+          ),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              color: fg,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 三大板块共享的全圆角深潜选线胶囊槽（主控舱、AI 护航卡、流媒体卡统一造型）。
+class MorewaterRouteBar extends StatefulWidget {
+  final String countryCode;
+  final MorewaterCapsuleTone countryTone;
+  final String title;
+  final String? trailingMeta;
+  final Color? trailingMetaColor;
+  final VoidCallback? onTapMain;
+  final Widget? trailingAction;
+
+  const MorewaterRouteBar({
+    super.key,
+    required this.countryCode,
+    this.countryTone = MorewaterCapsuleTone.active,
+    required this.title,
+    this.trailingMeta,
+    this.trailingMetaColor,
+    this.onTapMain,
+    this.trailingAction,
+  });
+
+  @override
+  State<MorewaterRouteBar> createState() => _MorewaterRouteBarState();
+}
+
+class _MorewaterRouteBarState extends State<MorewaterRouteBar> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MorewaterTheme.of(context);
+    return MouseRegion(
+      cursor: widget.onTapMain != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTapMain,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.fromLTRB(9, 6, 7, 6),
+          decoration: ShapeDecoration(
+            color: _hovered
+                ? (theme.isDark
+                      ? const Color(0xFF0A1D27).withValues(alpha: 0.92)
+                      : theme.panelActive)
+                : (theme.isDark
+                      ? const Color(0xFF050F16).withValues(alpha: 0.84)
+                      : theme.panelDeep),
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: _hovered
+                    ? theme.glow.withValues(alpha: 0.38)
+                    : theme.line,
+              ),
+            ),
+          ),
+          child: Row(
+            children: [
+              MorewaterCountryPill(
+                code: widget.countryCode,
+                tone: widget.countryTone,
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: theme.ink,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (widget.trailingMeta != null &&
+                        widget.trailingMeta!.isNotEmpty) ...[
+                      const SizedBox(width: 7),
+                      Text(
+                        widget.trailingMeta!,
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: widget.trailingMetaColor ?? theme.aqua,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [ui.FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (widget.trailingAction != null) ...[
+                const SizedBox(width: 8),
+                widget.trailingAction!,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 唯一视觉焦点主操作冰青胶囊按钮（支持未连接冰青高光与已连接深海激活两态）。
+class MorewaterPrimaryCta extends StatefulWidget {
+  final String label;
+  final IconData? icon;
+  final bool activeConnected;
+  final bool busy;
+  final VoidCallback? onTap;
+  final EdgeInsetsGeometry padding;
+  final double height;
+
+  const MorewaterPrimaryCta({
+    super.key,
+    required this.label,
+    this.icon,
+    this.activeConnected = false,
+    this.busy = false,
+    this.onTap,
+    this.padding = const EdgeInsets.symmetric(horizontal: 22),
+    this.height = 42,
+  });
+
+  @override
+  State<MorewaterPrimaryCta> createState() => _MorewaterPrimaryCtaState();
+}
+
+class _MorewaterPrimaryCtaState extends State<MorewaterPrimaryCta> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MorewaterTheme.of(context);
+    final enabled = widget.onTap != null && !widget.busy;
+    final fg = !enabled
+        ? theme.muted
+        : (widget.activeConnected ? theme.glow : const Color(0xFF04131A));
+
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? widget.onTap : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          height: widget.height,
+          padding: widget.padding,
+          transform: Matrix4.translationValues(
+            0,
+            enabled && _hovered ? -1.0 : 0.0,
+            0,
+          ),
+          decoration: ShapeDecoration(
+            shape: StadiumBorder(
+              side: widget.activeConnected
+                  ? BorderSide(color: theme.glow.withValues(alpha: 0.58))
+                  : BorderSide.none,
+            ),
+            gradient: !enabled || widget.activeConnected
+                ? null
+                : const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF80E2FF), Color(0xFF52C6F7)],
+                  ),
+            color: !enabled
+                ? theme.panelDeep
+                : (widget.activeConnected
+                      ? (theme.isDark
+                            ? const Color(0xFF0D2935)
+                            : theme.panelActive)
+                      : null),
+            shadows: [
+              if (enabled && !widget.activeConnected)
+                BoxShadow(
+                  color: theme.glow.withValues(alpha: _hovered ? 0.34 : 0.24),
+                  blurRadius: _hovered ? 26 : 20,
+                  offset: const Offset(0, 6),
+                ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (widget.busy) ...[
+                SizedBox.square(
+                  dimension: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ] else if (widget.icon != null) ...[
+                Icon(widget.icon, size: 17, color: fg),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.1,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 鼠标移入才轻盈浮现的深海毛玻璃悬浮微提示（彻底消除首页常驻长篇说明文字噪音）。
+class MorewaterHoverPopover extends StatefulWidget {
+  final String title;
+  final String message;
+  final Color? titleColor;
+  final bool preferBelow;
+  final Alignment followerAnchor;
+  final Alignment targetAnchor;
+  final Widget child;
+
+  const MorewaterHoverPopover({
+    super.key,
+    required this.title,
+    required this.message,
+    required this.child,
+    this.titleColor,
+    this.preferBelow = false,
+    this.followerAnchor = Alignment.bottomLeft,
+    this.targetAnchor = Alignment.topLeft,
+  });
+
+  @override
+  State<MorewaterHoverPopover> createState() => _MorewaterHoverPopoverState();
+}
+
+class _MorewaterHoverPopoverState extends State<MorewaterHoverPopover> {
+  final OverlayPortalController _portalController = OverlayPortalController();
+  final LayerLink _link = LayerLink();
+  bool _hovered = false;
+
+  void _setHovered(bool next) {
+    if (_hovered == next || !mounted) return;
+    setState(() => _hovered = next);
+    if (next) {
+      _portalController.show();
+    } else if (_portalController.isShowing) {
+      _portalController.hide();
+    }
+  }
+
+  @override
+  void deactivate() {
+    _hovered = false;
+    if (_portalController.isShowing) {
+      _portalController.hide();
+    }
+    super.deactivate();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (system.isAndroid) {
+      return Tooltip(
+        message: '${widget.title}\n${widget.message}',
+        triggerMode: TooltipTriggerMode.longPress,
+        child: widget.child,
+      );
+    }
+    final theme = MorewaterTheme.of(context);
+    final offset = widget.preferBelow
+        ? const Offset(0, 8)
+        : const Offset(0, -8);
+
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _portalController,
+        overlayChildBuilder: (overlayCtx) {
+          return CompositedTransformFollower(
+            link: _link,
+            showWhenUnlinked: false,
+            targetAnchor: widget.targetAnchor,
+            followerAnchor: widget.followerAnchor,
+            offset: offset,
+            child: IgnorePointer(
+              child: Align(
+                alignment: widget.followerAnchor,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 296),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 13,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.isDark
+                            ? const Color(0xFF06141C).withValues(alpha: 0.96)
+                            : theme.backgroundAlt.withValues(alpha: 0.97),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: theme.glow.withValues(alpha: 0.34),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: theme.isDark ? 0.58 : 0.14,
+                            ),
+                            blurRadius: 28,
+                            offset: const Offset(0, 12),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.title,
+                            style: TextStyle(
+                              color: widget.titleColor ?? theme.glow,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            widget.message,
+                            style: TextStyle(
+                              color: theme.soft,
+                              fontSize: 11.5,
+                              height: 1.45,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+        child: MouseRegion(
+          onEnter: (_) => _setHovered(true),
+          onExit: (_) => _setHovered(false),
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => _setHovered(false),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
 }
