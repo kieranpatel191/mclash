@@ -546,6 +546,7 @@ void main() {
       final relayServer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => relayServer.close());
       relayServer.listen((client) {
+        client.done.ignore();
         final buf = <int>[];
         Socket? upstream;
         var phase = 0;
@@ -602,7 +603,7 @@ void main() {
           onDone: () => upstream?.destroy(),
           onError: (_) => upstream?.destroy(),
         );
-      });
+      }, onError: (_) {});
 
       final profileFile = File('${ready['home']}/profiles/1.yaml');
       final profileJson =

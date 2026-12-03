@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/common/convert"
 	"github.com/metacubex/mihomo/common/observable"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/mmdb"
@@ -109,12 +112,66 @@ func handleShutdown() bool {
 	return true
 }
 
+func parseProfileConfigBytes(buf []byte) (*config.RawConfig, error) {
+	buf = bytes.TrimPrefix(buf, []byte{0xEF, 0xBB, 0xBF})
+	trimmed := bytes.TrimSpace(buf)
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("订阅返回内容为空，请检查订阅链接是否有效或已过期")
+	}
+	headLen := len(trimmed)
+	if headLen > 512 {
+		headLen = 512
+	}
+	headLower := strings.ToLower(string(trimmed[:headLen]))
+	if strings.HasPrefix(headLower, "<!doctype html") || strings.HasPrefix(headLower, "<html") {
+		return nil, fmt.Errorf("订阅链接返回了网页（HTML）而非代理配置，请使用 Clash / 通用订阅地址（勿粘贴官网首页）")
+	}
+
+	rawCfg, yamlErr := config.UnmarshalRawConfig(buf)
+	if yamlErr == nil && rawCfg != nil &&
+		(len(rawCfg.Proxy) > 0 ||
+			len(rawCfg.ProxyProvider) > 0 ||
+			len(rawCfg.ProxyGroup) > 0 ||
+			len(rawCfg.Rule) > 0) {
+		return rawCfg, nil
+	}
+
+	if proxies, convErr := convert.ConvertsV2Ray(buf); convErr == nil && len(proxies) > 0 {
+		converted := config.DefaultRawConfig()
+		converted.Proxy = proxies
+		names := make([]string, 0, len(proxies)+1)
+		for _, p := range proxies {
+			if name, ok := p["name"].(string); ok && strings.TrimSpace(name) != "" {
+				names = append(names, name)
+			}
+		}
+		names = append(names, "DIRECT")
+		converted.ProxyGroup = []map[string]any{
+			{
+				"name":    "PROXY",
+				"type":    "select",
+				"proxies": names,
+			},
+		}
+		converted.Rule = []string{
+			"GEOIP,CN,DIRECT",
+			"MATCH,PROXY",
+		}
+		return converted, nil
+	}
+
+	if yamlErr != nil {
+		return nil, yamlErr
+	}
+	return rawCfg, nil
+}
+
 func handleValidateConfig(path string) string {
 	buf, err := readConfigScoped(path)
 	if err != nil {
 		return err.Error()
 	}
-	_, err = config.UnmarshalRawConfig(buf)
+	_, err = parseProfileConfigBytes(buf)
 	if err != nil {
 		return err.Error()
 	}
@@ -517,7 +574,7 @@ func handleGetConfig(path string) (*config.RawConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	prof, err := config.UnmarshalRawConfig(bytes)
+	prof, err := parseProfileConfigBytes(bytes)
 	if err != nil {
 		return nil, err
 	}

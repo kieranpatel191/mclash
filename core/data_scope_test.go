@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -123,6 +125,37 @@ func TestValidatePrivilegedProviderPathRejectsEscapeAndSymlinks(t *testing.T) {
 	}
 	if err := validatePrivilegedProviderPath(home, filepath.Join(home, "profiles", "link", "p.yaml")); err == nil {
 		t.Fatal("expected symlink traversal to be rejected")
+	}
+	// App-scoped temp directory (<home>/temp/temp...) must pass privileged containment check on all OSes.
+	scopedTemp := filepath.Join(home, "temp", "temp1796327050181327")
+	if err := validatePrivilegedProviderPath(home, scopedTemp); err != nil {
+		t.Fatalf("expected app-scoped temp file %q inside data root to pass: %v", scopedTemp, err)
+	}
+}
+
+func TestParseProfileConfigBytesSupportsBomBase64AndRejectsHtml(t *testing.T) {
+	// 1. UTF-8 BOM + Clash YAML
+	bomYaml := append([]byte{0xEF, 0xBB, 0xBF}, []byte("proxies:\n  - {name: US-01, type: socks5, server: 1.2.3.4, port: 1080}\nrules:\n  - MATCH,US-01\n")...)
+	cfg, err := parseProfileConfigBytes(bomYaml)
+	if err != nil || len(cfg.Proxy) != 1 {
+		t.Fatalf("expected BOM YAML to parse cleanly: err=%v proxies=%d", err, len(cfg.Proxy))
+	}
+
+	// 2. Base64-encoded V2Ray / Hysteria2 / VLESS subscription payload
+	rawUris := "hysteria2://pass@198.51.100.10:8443/?sni=example.com#US-Hy2\nvless://11111111-2222-3333-4444-555555555555@198.51.100.11:443?security=tls&type=ws#JP-VLESS\n"
+	b64Payload := []byte(base64.StdEncoding.EncodeToString([]byte(rawUris)))
+	b64Cfg, err := parseProfileConfigBytes(b64Payload)
+	if err != nil {
+		t.Fatalf("expected Base64 subscription payload to convert cleanly: %v", err)
+	}
+	if len(b64Cfg.Proxy) != 2 || len(b64Cfg.ProxyGroup) != 1 || len(b64Cfg.Rule) != 2 {
+		t.Fatalf("unexpected converted RawConfig: proxies=%d groups=%d rules=%d", len(b64Cfg.Proxy), len(b64Cfg.ProxyGroup), len(b64Cfg.Rule))
+	}
+
+	// 3. HTML webpage error guard
+	_, htmlErr := parseProfileConfigBytes([]byte("<!DOCTYPE html><html><body>Cloudflare Challenge</body></html>"))
+	if htmlErr == nil || !strings.Contains(htmlErr.Error(), "HTML") {
+		t.Fatalf("expected HTML payload to be rejected with clear Chinese message, got: %v", htmlErr)
 	}
 }
 

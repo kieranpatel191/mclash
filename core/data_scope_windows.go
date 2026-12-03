@@ -120,8 +120,13 @@ func validateHomeDirectory(home string) error {
 	if !filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, `\\`) {
 		return fmt.Errorf("privileged core requires a local absolute Mclash data directory, got %q", home)
 	}
-	if !strings.HasSuffix(strings.ToLower(cleaned), windowsAppDataSuffix) {
-		return fmt.Errorf("privileged core requires Mclash AppData directory (*%s), got %q", windowsAppDataSuffix, cleaned)
+	expectedPeerDir := getAuthorizedPeerDataDir()
+	if expectedPeerDir == "" {
+		if !strings.HasSuffix(strings.ToLower(cleaned), windowsAppDataSuffix) {
+			return fmt.Errorf("privileged core requires Mclash AppData directory (*%s), got %q", windowsAppDataSuffix, cleaned)
+		}
+	} else if !strings.HasSuffix(strings.ToLower(cleaned), `\com.follow\mclash`) {
+		return fmt.Errorf("privileged core requires Mclash data directory (*\\com.follow\\mclash), got %q", cleaned)
 	}
 	if err := rejectReparseAncestors(cleaned); err != nil {
 		return err

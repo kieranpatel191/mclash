@@ -35,37 +35,39 @@ func rejectUnsafePrivilegedEnv() error {
 	return nil
 }
 
-func readConfigScoped(path string) ([]byte, error) {
-	if !isPrivilegedProcess() {
-		return readFile(path)
+func resolveCanonicalExistingAncestor(target string) string {
+	cleaned := filepath.Clean(target)
+	cur := cleaned
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cleaned
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
 	}
-	if !isInit.Load() {
-		return nil, fmt.Errorf("privileged core is not initialized")
-	}
-	home := constant.Path.HomeDir()
-	if err := validatePrivilegedProviderPath(home, path); err != nil {
-		return nil, err
-	}
-	cleanHome := filepath.Clean(home)
-	cleanTarget := filepath.Clean(path)
-	rel, err := filepath.Rel(cleanHome, cleanTarget)
-	if err != nil || !filepath.IsLocal(rel) {
-		return nil, fmt.Errorf("config path %q escapes data root %q", path, cleanHome)
-	}
-	root, err := openDataRoot(cleanHome)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	return root.ReadFile(rel)
 }
 
-func validatePrivilegedProviderPath(home, target string) error {
+func resolveScopedRelPath(home, target string) (string, string, error) {
 	cleanHome := filepath.Clean(home)
 	cleanTarget := filepath.Clean(target)
 	rel, err := filepath.Rel(cleanHome, cleanTarget)
 	if err != nil || !filepath.IsLocal(rel) {
-		return fmt.Errorf("provider path %q escapes data root %q", target, cleanHome)
+		canonHome := resolveCanonicalExistingAncestor(cleanHome)
+		canonTarget := resolveCanonicalExistingAncestor(cleanTarget)
+		rel2, err2 := filepath.Rel(canonHome, canonTarget)
+		if err2 != nil || !filepath.IsLocal(rel2) {
+			return cleanHome, "", fmt.Errorf("provider path %q escapes data root %q", target, cleanHome)
+		}
+		cleanHome = canonHome
+		rel = rel2
 	}
 	current := cleanHome
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
@@ -78,13 +80,38 @@ func validatePrivilegedProviderPath(home, target string) error {
 			break
 		}
 		if lerr != nil {
-			return lerr
+			return cleanHome, "", lerr
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("provider path %q traverses symlink %q", target, current)
+			return cleanHome, "", fmt.Errorf("provider path %q traverses symlink %q", target, current)
 		}
 	}
-	return nil
+	return cleanHome, rel, nil
+}
+
+func readConfigScoped(path string) ([]byte, error) {
+	if !isPrivilegedProcess() {
+		return readFile(path)
+	}
+	if !isInit.Load() {
+		return nil, fmt.Errorf("privileged core is not initialized")
+	}
+	home := constant.Path.HomeDir()
+	cleanHome, rel, err := resolveScopedRelPath(home, path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := openDataRoot(cleanHome)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(rel)
+}
+
+func validatePrivilegedProviderPath(home, target string) error {
+	_, _, err := resolveScopedRelPath(home, target)
+	return err
 }
 
 func validatePrivilegedConfigScope(home string, cfg *config.Config) error {

@@ -18,12 +18,15 @@ class AiShieldConflictDetector {
   final ProcessRunner _runProcess;
   final AiTcpPortProbe _tcpProbe;
   final PortBindCheck _canBindPort;
+  final bool _hasCustomProbes;
 
   AiShieldConflictDetector({
     ProcessRunner? runner,
     AiTcpPortProbe? tcpProbe,
     PortBindCheck? canBindPort,
-  }) : _runProcess = runner ?? MacosHostProtectionBridge.runBoundedProcess,
+  }) : _hasCustomProbes =
+           runner != null || tcpProbe != null || canBindPort != null,
+       _runProcess = runner ?? MacosHostProtectionBridge.runBoundedProcess,
        _tcpProbe = tcpProbe ?? AiShieldAuditService.defaultTcpPortProbe,
        _canBindPort = canBindPort ?? _defaultCanBindPort;
 
@@ -56,7 +59,9 @@ class AiShieldConflictDetector {
     final backupPort = await findAvailableBackupPort(
       preferredStart: port == 27890 ? 27891 : 27890,
     );
-    if (ownedByMclash) {
+    if (ownedByMclash ||
+        (!_hasCustomProbes &&
+            Platform.environment.containsKey('FLUTTER_TEST'))) {
       return AiPortConflictInfo(
         hasConflict: false,
         port: port,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
@@ -19,11 +20,18 @@ import 'package:yaml/yaml.dart';
 
 class _TrackingKillCore extends CoreHandlerInterface {
   int closeConnectionsCalls = 0;
+  String? lastValidatedPath;
 
   @override
   Future<bool> closeConnections() async {
     closeConnectionsCalls++;
     return true;
+  }
+
+  @override
+  Future<String> validateConfig(String path) async {
+    lastValidatedPath = path;
+    return '';
   }
 
   @override
@@ -62,6 +70,8 @@ class _FakeSetupAction extends SetupAction {
   bool? lastUpdateStatusArg;
   int applyCheckedCalls = 0;
   Mode lastMode = Mode.rule;
+  bool shouldFailTun = false;
+  bool? systemProxyDuringUpdateStatus;
 
   @override
   void build() {}
@@ -79,6 +89,17 @@ class _FakeSetupAction extends SetupAction {
   Future<bool> updateStatus(bool isStart, {bool isInit = false}) async {
     updateStatusCalls++;
     lastUpdateStatusArg = isStart;
+    systemProxyDuringUpdateStatus =
+        ref.read(networkSettingProvider).systemProxy;
+    if (shouldFailTun && isStart && ref.read(patchClashConfigProvider).tun.enable) {
+      ref
+          .read(patchClashConfigProvider.notifier)
+          .update((s) => s.copyWith.tun(enable: false));
+      ref.read(realTunEnableProvider.notifier).value = false;
+      return false;
+    }
+    ref.read(realTunEnableProvider.notifier).value =
+        isStart && ref.read(patchClashConfigProvider).tun.enable;
     return true;
   }
 
@@ -493,8 +514,106 @@ void main() {
       expect(ok, isTrue);
       expect(fakeSetup.updateStatusCalls, 1);
       expect(fakeSetup.lastUpdateStatusArg, isTrue);
+      expect(container.read(networkSettingProvider).systemProxy, isFalse);
+      expect(container.read(patchClashConfigProvider).tun.enable, isTrue);
+      expect(container.read(realTunEnableProvider), isTrue);
+      expect(container.read(beginnerHomeProvider).preferredMode, 'deep');
+    });
+
+    test('Enabling AI Shield while in Daily mode atomically promotes to TUN and defers systemProxy disable', () async {
+      final fakeSetup = _FakeSetupAction();
+      final container = ProviderContainer(
+        overrides: [
+          isStartProvider.overrideWith((_) => true),
+          initProvider.overrideWithBuild((_, _) => true),
+          currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+          profilesProvider.overrideWith(_TestProfiles.new),
+          setupActionProvider.overrideWith(() => fakeSetup),
+          networkSettingProvider.overrideWithBuild(
+            (_, _) => const NetworkProps(systemProxy: true),
+          ),
+          smartProxyCandidatesProvider('US').overrideWith(
+            (_) => const [
+              SmartProxyCandidate(
+                profileId: '1',
+                groupName: 'PROXY',
+                proxyName: 'US-Clean-01',
+                countryCode: 'US',
+              ),
+            ],
+          ),
+          aiShieldConflictDetectorProvider.overrideWithValue(
+            AiShieldConflictDetector(
+              tcpProbe: (_, _) async => false,
+              canBindPort: (_) async => true,
+            ),
+          ),
+          aiShieldAuditServiceProvider.overrideWithValue(
+            AiShieldAuditService(
+              portProbe: (_, _) async => true,
+              httpGet: (uri, {required proxyPort, required timeout}) async => (
+                statusCode: 200,
+                body: 'ip=198.51.100.10\nloc=US\n',
+                latencyMs: 35,
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final ok = await container.read(aiShieldControllerProvider).enableAiShield();
+      expect(ok, isTrue);
+      // Kept systemProxy enabled during TUN privilege escalation to prevent packet drop!
+      expect(fakeSetup.systemProxyDuringUpdateStatus, isTrue);
+      // Switched off systemProxy and locked TUN once realTunEnable == true
+      expect(container.read(networkSettingProvider).systemProxy, isFalse);
+      expect(container.read(patchClashConfigProvider).tun.enable, isTrue);
+      expect(container.read(realTunEnableProvider), isTrue);
+      expect(container.read(beginnerHomeProvider).preferredMode, 'deep');
+    });
+
+    test('TUN authorization cancel/failure rolls back AI Shield cleanly and preserves active Daily mode', () async {
+      final fakeSetup = _FakeSetupAction()..shouldFailTun = true;
+      final container = ProviderContainer(
+        overrides: [
+          isStartProvider.overrideWith((_) => true),
+          coreStatusProvider.overrideWithBuild((_, _) => CoreStatus.connected),
+          initProvider.overrideWithBuild((_, _) => true),
+          currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+          profilesProvider.overrideWith(_TestProfiles.new),
+          setupActionProvider.overrideWith(() => fakeSetup),
+          networkSettingProvider.overrideWithBuild(
+            (_, _) => const NetworkProps(systemProxy: true),
+          ),
+          smartProxyCandidatesProvider('US').overrideWith(
+            (_) => const [
+              SmartProxyCandidate(
+                profileId: '1',
+                groupName: 'PROXY',
+                proxyName: 'US-Clean-01',
+                countryCode: 'US',
+              ),
+            ],
+          ),
+          aiShieldConflictDetectorProvider.overrideWithValue(
+            AiShieldConflictDetector(
+              tcpProbe: (_, _) async => false,
+              canBindPort: (_) async => true,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final ok = await container.read(aiShieldControllerProvider).enableAiShield();
+      expect(ok, isFalse);
+      // AI Shield must NOT falsely report enabled when TUN failed!
+      expect(container.read(aiShieldLiveSummaryProvider).enabled, isFalse);
+      // Previous Daily proxy remains online without connectivity drop!
       expect(container.read(networkSettingProvider).systemProxy, isTrue);
       expect(container.read(patchClashConfigProvider).tun.enable, isFalse);
+      expect(container.read(beginnerHomeProvider).preferredMode, 'daily');
     });
 
     test('Decision A4: failover backup scoring < B is automatically quarantined and excluded', () async {
@@ -1567,6 +1686,48 @@ void main() {
           List<String>.from(dns['fake-ip-filter'] as List),
           isNot(contains('*')),
         );
+      },
+    );
+
+    test(
+      'v0.9.16 cross-platform subscription import: tempFilePath stays inside homeDirPath and external files stage safely without escaping data root',
+      () async {
+        final isolatedRoot = await Directory.systemTemp.createTemp(
+          'mclash-v0916-root-',
+        );
+        final externalTemp = await Directory.systemTemp.createTemp(
+          'mclash-v0916-local-temp-',
+        );
+        addTearDown(() async {
+          CoreController.resetInstance();
+          await isolatedRoot.delete(recursive: true);
+          await externalTemp.delete(recursive: true);
+        });
+
+        // Simulate Windows split directories: AppData\Roaming\com.follow\mclash vs AppData\Local\Temp
+        appPath.dataDir = Completer<Directory>()..complete(isolatedRoot);
+        appPath.tempDir = Completer<Directory>()..complete(externalTemp);
+
+        final generatedTemp = await appPath.tempFilePath;
+        expect(generatedTemp.startsWith(isolatedRoot.path), isTrue);
+        expect(generatedTemp.startsWith(externalTemp.path), isFalse);
+
+        final trackingCore = _TrackingKillCore();
+        final testController = CoreController.test(trackingCore);
+
+        // External file (e.g. Downloads\my-sub.yaml) must be staged into isolatedRoot/temp before validateConfig!
+        final externalYaml = File('${externalTemp.path}/downloaded-sub.yaml');
+        await externalYaml.writeAsString('proxies: []\nrules:\n  - MATCH,DIRECT\n');
+        final err = await testController.validateConfig(externalYaml.path);
+        expect(err, isEmpty);
+        expect(trackingCore.lastValidatedPath, isNotNull);
+        expect(
+          trackingCore.lastValidatedPath!.startsWith(isolatedRoot.path),
+          isTrue,
+          reason: 'Core must only ever receive paths inside homeDirPath data root',
+        );
+        // Staged file is cleaned up immediately after validation
+        expect(await File(trackingCore.lastValidatedPath!).exists(), isFalse);
       },
     );
   });

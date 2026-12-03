@@ -9,6 +9,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:path/path.dart';
 
 class CoreController {
@@ -99,6 +100,24 @@ class CoreController {
   FutureOr<bool> get isInit => _interface.isInit;
 
   Future<String> validateConfig(String path) async {
+    final srcFile = File(path);
+    if (await srcFile.exists()) {
+      final homeDir = p.normalize(await appPath.homeDirPath);
+      final targetPath = p.normalize(path);
+      final insideHome =
+          p.equals(homeDir, targetPath) || p.isWithin(homeDir, targetPath);
+      if (!insideHome) {
+        final stagedPath = await appPath.tempFilePath;
+        final stagedFile = File(stagedPath);
+        try {
+          await stagedFile.parent.create(recursive: true);
+          await srcFile.copy(stagedPath);
+          return await _interface.validateConfig(stagedPath);
+        } finally {
+          await stagedFile.safeDelete();
+        }
+      }
+    }
     final res = await _interface.validateConfig(path);
     return res;
   }
@@ -106,10 +125,12 @@ class CoreController {
   Future<String> validateConfigWithData(String data) async {
     final path = await appPath.tempFilePath;
     final file = File(path);
-    await file.safeWriteAsString(data);
-    final res = await _interface.validateConfig(path);
-    await File(path).safeDelete();
-    return res;
+    try {
+      await file.safeWriteAsString(data);
+      return await _interface.validateConfig(path);
+    } finally {
+      await file.safeDelete();
+    }
   }
 
   Future<String> updateConfig(UpdateParams updateParams) async {

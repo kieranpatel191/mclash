@@ -313,6 +313,54 @@ class _MclashMasterConnectionHeroState
   }) async {
     if (isStart) {
       if (activeMode == mode) return;
+      if (mode == BeginnerHomeMode.daily &&
+          activeMode == BeginnerHomeMode.deep &&
+          ref.read(aiShieldLiveSummaryProvider).enabled) {
+        final theme = _MclashTheme.of(context);
+        final downgrade = await showDialog<bool>(
+          context: context,
+          builder: (dCtx) => AlertDialog(
+            backgroundColor: theme.backgroundAlt,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: theme.glow.withValues(alpha: 0.28)),
+            ),
+            title: Text(
+              'AI 护航建议保持「深度代理」',
+              style: TextStyle(
+                color: theme.ink,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Text(
+                '切回「日常代理」会关闭虚拟网卡（TUN），届时未手动配置代理的 Claude 桌面端、Cursor 子进程与命令行工具可能无法连接或直连泄露真实 IP。\n\n确定仍要关闭虚拟网卡并切回日常代理吗？',
+                style: TextStyle(color: theme.soft, fontSize: 13, height: 1.55),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dCtx).pop(true),
+                child: Text('仍切回日常代理', style: TextStyle(color: theme.muted)),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: theme.aqua,
+                  foregroundColor: const Color(0xFF062028),
+                ),
+                onPressed: () => Navigator.of(dCtx).pop(false),
+                child: const Text(
+                  '保持深度代理（推荐）',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        );
+        if (downgrade != true || !context.mounted) return;
+      }
       // 不在此处提前 release SmartProxy：applyMode 内部会先捕获 previousSmart，
       // 以便用户在权限弹窗或密码框点「取消」时完整恢复原日常模式的自动容灾守护。
       await ref.read(beginnerHomeControllerProvider).applyMode(context, mode);
@@ -401,11 +449,19 @@ class _MclashMasterConnectionHeroState
     final theme = _MclashTheme.of(context);
     final isStart = ref.watch(isStartProvider);
     final activeMode = ref.watch(beginnerActiveModeProvider);
-    final effectiveMode = activeMode ?? _idleSelectedMode;
+    final preferredModeName = ref.watch(
+      beginnerHomeProvider.select((s) => s.preferredMode),
+    );
+    final persistedIdleMode = preferredModeName == 'deep'
+        ? BeginnerHomeMode.deep
+        : BeginnerHomeMode.daily;
+    final effectiveMode = activeMode ?? persistedIdleMode;
 
     // 同步用户最近运行过的真实档位，断开后保持在同一档位记忆。
     if (activeMode != null && _idleSelectedMode != activeMode) {
       _idleSelectedMode = activeMode;
+    } else if (activeMode == null && _idleSelectedMode != persistedIdleMode) {
+      _idleSelectedMode = persistedIdleMode;
     }
 
     final profileId = ref.watch(currentProfileIdProvider)?.toString();
@@ -484,15 +540,19 @@ class _MclashMasterConnectionHeroState
     );
     final exitIsCn =
         networkDetection.ipInfo?.countryCode.toUpperCase() == 'CN';
-    final isCustomActive = isStart && activeMode == null;
+    final isStandaloneProfile =
+        ref.watch(currentProfileProvider)?.label == 'AI 独立代理底座';
+    final isCustomActive = isStart && activeMode == null && !isStandaloneProfile;
     final standaloneAiRunning =
         isStart &&
-        activeMode == null &&
+        (activeMode == null || isStandaloneProfile) &&
         aiOn &&
         currentRoutingMode == Mode.rule;
     final headline = isStart
         ? (standaloneAiRunning
-              ? 'AI 独立专线守护中 · 普通网页保持原速直连'
+              ? (activeMode == BeginnerHomeMode.deep
+                    ? 'AI 独立专线守护中（深度 TUN 已接管）· 普通网页原速直连'
+                    : 'AI 独立专线守护中 · 普通网页保持原速直连')
               : (hasIssue
                     ? '当前节点响应异常，建议点下方换一条线路'
                     : (currentRoutingMode == Mode.direct || exitIsCn
@@ -1279,9 +1339,9 @@ class _AiShieldBoosterCardState extends ConsumerState<_AiShieldBoosterCard>
                         children: [
                           Expanded(
                             child: MorewaterHoverPopover(
-                              title: '独立防封专口 (127.0.0.1:${summary.dedicatedPort})',
+                              title: 'AI 护航专线（自动启用深度代理 TUN + :${summary.dedicatedPort}）',
                               message:
-                                  '锁定纯净海外住宅家宽 + 断线熔断防漏，即使未开启上方总代理也可独立守护 Claude / ChatGPT / Cursor。',
+                                  '开启后自动激活虚拟网卡（深度代理 TUN）与 :${summary.dedicatedPort} 专口，全机接管 Claude / ChatGPT / Cursor 与终端工具，杜绝真实 IP 与 DNS 泄露。',
                               child: Row(
                                 children: [
                                   MorewaterShieldGlyph(

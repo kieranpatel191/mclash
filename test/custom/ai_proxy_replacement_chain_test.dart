@@ -98,6 +98,15 @@ class _TrackingSetupAction extends SetupAction {
   @override
   Future<bool> updateStatus(bool isStart, {bool isInit = false}) async {
     updateStatusCalls++;
+    if (shouldFailApply && isStart) {
+      ref
+          .read(patchClashConfigProvider.notifier)
+          .update((s) => s.copyWith.tun(enable: false));
+      ref.read(realTunEnableProvider.notifier).value = false;
+      return false;
+    }
+    ref.read(realTunEnableProvider.notifier).value =
+        isStart && ref.read(patchClashConfigProvider).tun.enable;
     return true;
   }
 

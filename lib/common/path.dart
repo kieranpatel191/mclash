@@ -11,6 +11,7 @@ class AppPath {
   Completer<Directory> downloadDir = Completer();
   Completer<Directory> tempDir = Completer();
   Completer<Directory> cacheDir = Completer();
+  bool _cleanedScopedTemp = false;
   late String appDirPath;
 
   AppPath._internal() {
@@ -76,9 +77,39 @@ class AppPath {
     return join(mHomeDirPath, 'restore');
   }
 
+  /// 应用数据根目录内的安全临时目录（`<homeDirPath>/temp`）。
+  /// Windows 特权服务（`MclashHelperService`）与 macOS/Linux 特权 Helper 严格限制内核仅可读取
+  /// `homeDirPath`（data root）内部文件；统一在此暂存临时配置可彻底杜绝跨盘/跨目录 `escapes data root` 报错。
+  Future<String> get scopedTempDirPath async {
+    final mHomeDirPath = await homeDirPath;
+    final dir = Directory(join(mHomeDirPath, 'temp'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    if (!_cleanedScopedTemp) {
+      _cleanedScopedTemp = true;
+      unawaited(_sweepStaleScopedTempFiles(dir));
+    }
+    return dir.path;
+  }
+
+  Future<void> _sweepStaleScopedTempFiles(Directory dir) async {
+    try {
+      final cutoff = DateTime.now().subtract(const Duration(hours: 2));
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          final stat = await entity.stat();
+          if (stat.modified.isBefore(cutoff)) {
+            await entity.safeDelete();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<String> get tempFilePath async {
-    final mTempDir = await tempDir.future;
-    return join(mTempDir.path, 'temp${utils.id}');
+    final scopedDir = await scopedTempDirPath;
+    return join(scopedDir, 'temp${utils.id}');
   }
 
   Future<String> get lockFilePath async {
@@ -145,8 +176,7 @@ class AppPath {
   }
 
   Future<String> get tempPath async {
-    final directory = await tempDir.future;
-    return directory.path;
+    return scopedTempDirPath;
   }
 }
 

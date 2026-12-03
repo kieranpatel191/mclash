@@ -1,6 +1,8 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -36,9 +38,12 @@ class TUNItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
-    final enable = ref.watch(
-      patchClashConfigProvider.select((state) => state.tun.enable),
-    );
+    final isStart = ref.watch(isStartProvider);
+    final enable = isStart
+        ? ref.watch(realTunEnableProvider)
+        : ref.watch(
+            patchClashConfigProvider.select((state) => state.tun.enable),
+          );
 
     return ListItem.switchItem(
       title: Text(appLocalizations.tun),
@@ -46,9 +51,37 @@ class TUNItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: enable,
         onChanged: (value) async {
+          if (!value && ref.read(aiShieldLiveSummaryProvider).enabled) {
+            final confirmed = await globalState.showMessage(
+              title: '关闭虚拟网卡将降低 AI 护航防漏等级',
+              message: const TextSpan(
+                text:
+                    'AI 护航依赖虚拟网卡（深度代理 TUN）全机拦截 Claude、Cursor 与命令行工具以杜绝真实 IP 泄露。\n\n确定仍要关闭虚拟网卡吗？',
+              ),
+              confirmText: '仍关闭虚拟网卡',
+              cancelText: '保持开启（推荐）',
+            );
+            if (confirmed != true) return;
+          }
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.tun(enable: value));
+          ref
+              .read(beginnerHomeProvider.notifier)
+              .update(
+                (state) =>
+                    state.copyWith(preferredMode: value ? 'deep' : 'daily'),
+              );
+          if (value) {
+            ref
+                .read(networkSettingProvider.notifier)
+                .update((state) => state.copyWith(systemProxy: false));
+          } else if (ref.read(isStartProvider) &&
+              !ref.read(networkSettingProvider).systemProxy) {
+            ref
+                .read(networkSettingProvider.notifier)
+                .update((state) => state.copyWith(systemProxy: true));
+          }
         },
       ),
     );
@@ -122,6 +155,11 @@ class SystemProxyItem extends ConsumerWidget {
           ref
               .read(networkSettingProvider.notifier)
               .update((state) => state.copyWith(systemProxy: value));
+          if (value && !ref.read(realTunEnableProvider)) {
+            ref
+                .read(beginnerHomeProvider.notifier)
+                .update((state) => state.copyWith(preferredMode: 'daily'));
+          }
         },
       ),
     );

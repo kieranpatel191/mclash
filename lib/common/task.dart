@@ -226,35 +226,39 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   if (rawConfig['profile'] == null) {
     rawConfig['profile'] = {};
   }
-  if (rawConfig['proxy-providers'] != null) {
-    final proxyProviders = rawConfig['proxy-providers'] as Map;
-    for (final key in proxyProviders.keys) {
-      final proxyProvider = proxyProviders[key];
-      if (proxyProvider['type'] != 'http') {
-        continue;
+  if (rawConfig['proxy-providers'] is Map) {
+    final proxyProviders = Map<String, dynamic>.from(
+      rawConfig['proxy-providers'] as Map,
+    );
+    for (final key in proxyProviders.keys.toList()) {
+      final rawProv = proxyProviders[key];
+      if (rawProv is! Map) continue;
+      final proxyProvider = Map<String, dynamic>.from(rawProv);
+      final type = proxyProvider['type']?.toString().trim().toLowerCase();
+      final url = proxyProvider['url']?.toString();
+      if (type == 'http' && url != null && url.isNotEmpty) {
+        proxyProvider['path'] = getProvidersFilePathInner('proxies', url);
       }
-      if (proxyProvider['url'] != null) {
-        proxyProvider['path'] = getProvidersFilePathInner(
-          'proxies',
-          proxyProvider['url'],
-        );
-      }
+      proxyProviders[key.toString()] = proxyProvider;
     }
+    rawConfig['proxy-providers'] = proxyProviders;
   }
-  if (rawConfig['rule-providers'] != null) {
-    final ruleProviders = rawConfig['rule-providers'] as Map;
-    for (final key in ruleProviders.keys) {
-      final ruleProvider = ruleProviders[key];
-      if (ruleProvider['type'] != 'http') {
-        continue;
+  if (rawConfig['rule-providers'] is Map) {
+    final ruleProviders = Map<String, dynamic>.from(
+      rawConfig['rule-providers'] as Map,
+    );
+    for (final key in ruleProviders.keys.toList()) {
+      final rawProv = ruleProviders[key];
+      if (rawProv is! Map) continue;
+      final ruleProvider = Map<String, dynamic>.from(rawProv);
+      final type = ruleProvider['type']?.toString().trim().toLowerCase();
+      final url = ruleProvider['url']?.toString();
+      if (type == 'http' && url != null && url.isNotEmpty) {
+        ruleProvider['path'] = getProvidersFilePathInner('rules', url);
       }
-      if (ruleProvider['url'] != null) {
-        ruleProvider['path'] = getProvidersFilePathInner(
-          'rules',
-          ruleProvider['url'],
-        );
-      }
+      ruleProviders[key.toString()] = ruleProvider;
     }
+    rawConfig['rule-providers'] = ruleProviders;
   }
   rawConfig['profile']['store-selected'] = false;
   rawConfig['geox-url'] = realPatchConfig.geoXUrl.toJson();
@@ -285,7 +289,8 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
       rawConfig['dns']['nameserver-policy'][entry.key] =
           entry.value.splitByMultipleSeparators;
     }
-  } else if (realPatchConfig.tun.enable) {
+  }
+  if (realPatchConfig.tun.enable) {
     // 深度代理(TUN)防污染兜底：即使未开启 overrideDns，若机场订阅漏写 enhanced-mode 或配成 redir-host，
     // 仍强制升级为 fake-ip 并补齐基础解析器与白名单，防止全机 DNS 抢答污染与 4096 映射表溢出断流。
     final dnsMap = Map<String, dynamic>.from(rawConfig['dns'] as Map);

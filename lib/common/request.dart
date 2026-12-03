@@ -8,6 +8,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/models/mclash_release.dart';
+import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -32,14 +33,91 @@ class Request {
     );
   }
 
+  Future<Response<Uint8List>> _fetchBytesWithProxyRule(
+    String url,
+    String Function(Uri) proxyResolver,
+  ) async {
+    final dioInstance = Dio();
+    try {
+      dioInstance.httpClientAdapter = IOHttpClientAdapter(
+        createHttpClient: () {
+          final client = HttpClient();
+          client.connectionTimeout = const Duration(seconds: 12);
+          client.findProxy = (Uri uri) {
+            client.userAgent = globalState.ua;
+            return proxyResolver(uri);
+          };
+          return client;
+        },
+      );
+      return await dioInstance.get<Uint8List>(
+        url,
+        options: Options(
+          responseType: ResponseType.bytes,
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 25),
+        ),
+      );
+    } finally {
+      dioInstance.close(force: true);
+    }
+  }
+
   Future<Response<Uint8List>> getFileResponseForUrl(String url) async {
+    final cleanUrl = url.trim();
     try {
       return await _clashDio.get<Uint8List>(
-        url,
-        options: Options(responseType: ResponseType.bytes),
+        cleanUrl,
+        options: Options(
+          responseType: ResponseType.bytes,
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 25),
+        ),
       );
     } catch (e) {
-      commonPrint.log('getFileResponseForUrl error ${e.toString()}');
+      commonPrint.log('getFileResponseForUrl primary error ${e.toString()}');
+      final isHttpStatusError =
+          e is DioException && e.type == DioExceptionType.badResponse;
+      if (!isHttpStatusError) {
+        final uri = Uri.tryParse(cleanUrl);
+        if (uri != null &&
+            uri.host != localhost &&
+            uri.host != '127.0.0.1' &&
+            uri.host != '::1') {
+          var isStarted = false;
+          try {
+            isStarted = globalState.container.read(isStartProvider);
+          } catch (_) {}
+
+          // 多环境自适应兜底：
+          // 1) 若当前 Mclash 已启动但旧节点失效导致走代理超时，自动回退本机 DIRECT 再试一次；
+          // 2) 若当前 Mclash 未启动且直连拉取海外订阅被阻断，自动尝试系统环境变量代理（如正在运行的外部梯子）。
+          final fallbackRules = <String Function(Uri)>[
+            if (isStarted)
+              (_) => 'DIRECT'
+            else ...[
+              (u) {
+                final envProxy = HttpClient.findProxyFromEnvironment(u);
+                return envProxy.isNotEmpty ? envProxy : 'DIRECT';
+              },
+            ],
+          ];
+          for (final rule in fallbackRules) {
+            final probeRule = rule(uri);
+            if (!isStarted && probeRule == 'DIRECT') continue;
+            try {
+              commonPrint.log(
+                'getFileResponseForUrl retrying via fallback route ($probeRule)',
+              );
+              return await _fetchBytesWithProxyRule(cleanUrl, rule);
+            } catch (retryErr) {
+              commonPrint.log(
+                'getFileResponseForUrl fallback ($probeRule) error $retryErr',
+              );
+            }
+          }
+        }
+      }
       if (e is DioException) {
         if (e.type == DioExceptionType.unknown) {
           throw currentAppLocalizations.unknownNetworkError;

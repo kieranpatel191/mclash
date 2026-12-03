@@ -4,7 +4,7 @@
   <p><strong>深渊静谧 · 跨平台极简智能代理与 AI 纯净专线护航工作台</strong></p>
   <p>
     <a href="https://mclash.morewater.top/">官方网站 (mclash.morewater.top)</a> ·
-    <a href="https://github.com/kieranpatel191/mclash/releases/latest">最新发行版 v0.9.15</a> ·
+    <a href="https://github.com/kieranpatel191/mclash/releases/latest">最新发行版 v0.9.16</a> ·
     <a href="docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md">AI Agent 接入与配置全指南</a> ·
     <a href="docs/zh-CN/README.md">L0–L3 工程文档中心</a> ·
     <a href="docs/zh-CN/ARCHITECTURE.zh-CN.md">系统架构速查</a> ·
@@ -18,9 +18,9 @@
 
 **Mclash** 是面向 macOS（Apple Silicon / Intel）、Windows 10/11（x64）、Linux 与 Android 打造的下一代智能网络代理与 **AI Agent 纯净专线护航客户端**。项目基于定制加固版 **`mihomo v1.19.34-mclash.1`** 内核（`sing-tun v0.4.29`）与 Flutter / Rust FFI 构建，将复杂的网络工程防线收敛为非技术用户一眼看懂的极简操作台，同时为 Claude Code、Codex CLI、Cursor、Antigravity 及自研 AI Agent 提供开箱即用的数据面隔离专口与控制面 JSON CLI。
 
-- **当前正式版本**：`v0.9.15+2026120301`（线上发行标签 `v0.9.15-2026120301`）
+- **当前正式版本**：`v0.9.16+2026120302`（线上发行标签 `v0.9.16-2026120302`）
 - **代理内核基线**：`mihomo v1.19.34-mclash.1`（锁定树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`）
-- **自动化验证基线**：Flutter 单元/组件/真实内核 IPC 测试 **`553 / 553` 全绿** · `plugins/proxy` 测试全绿 · Go 内核双架构与 Windows 交叉编译全绿 · Rust 守护服务与 IPC 单测全绿
+- **自动化验证基线**：Flutter 单元/组件/真实内核 IPC 测试 **`556 / 556` 全绿** · `plugins/proxy` 测试全绿 · Go 内核双架构与 Windows 交叉编译全绿 · Rust 守护服务与 IPC 单测全绿
 
 <p align="center">
   <img src="website/assets/media/showcase-cockpit.jpg" alt="Mclash 极简连接驾驶舱" width="92%" />

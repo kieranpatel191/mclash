@@ -15,9 +15,9 @@ class FlClashHttpOverrides extends HttpOverrides {
     final suspend = ref.read(suspendProvider);
     commonPrint.log('find $url proxy: $isStart');
     if (!isStart || suspend) return 'DIRECT';
-    final mixedPort = ref.read(
-      patchClashConfigProvider.select((state) => state.mixedPort),
-    );
+    final mixedPort =
+        ref.read(transientMixedPortOverrideProvider) ??
+        ref.read(patchClashConfigProvider.select((state) => state.mixedPort));
     return 'PROXY localhost:$mixedPort';
   }
 
