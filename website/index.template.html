@@ -10,14 +10,9 @@
 <body data-page="home" data-asset-rev="$asset_rev">
 $header
 <main id="main">
-  <!-- SCREEN 1: Widescreen Autoplay Cinema Stage with Editorial Breathing Room -->
+  <!-- SCREEN 1: Widescreen Autoplay Cinema Stage + Sculpted Bilingual Manifesto Below -->
   <section class="film-hero" id="film-hero" aria-labelledby="film-hero-title">
     <div class="film-hero-inner">
-      <div class="film-hero-head">
-        <h2 class="film-hero-title" id="film-hero-title">更简单地连接世界</h2>
-        <p class="film-hero-en" lang="en">Connect the world, effortlessly.</p>
-      </div>
-
       <div class="film-stage" id="film-stage" data-muted="true">
         <div class="film-viewport">
           <video id="hero-autoplay-video" autoplay muted loop playsinline preload="auto" poster="/assets/media/mclash-intro-poster.jpg?v=$asset_rev">
@@ -46,6 +41,42 @@ $header
             <button type="button" class="film-tool-btn" id="film-play-toggle" aria-label="暂停或继续播放" title="暂停 / 播放"><i data-lucide="pause"></i></button>
             <button type="button" class="film-tool-btn" id="film-fullscreen-btn" aria-label="全屏观看导览视频" title="全屏观看"><i data-lucide="maximize-2"></i></button>
           </div>
+        </div>
+      </div>
+
+      <div class="film-manifesto">
+        <div class="manifesto-ornament-top" aria-hidden="true">
+          <span class="manifesto-plumb"></span>
+          <span class="manifesto-crest">
+            <svg viewBox="0 0 36 36" fill="none">
+              <circle cx="18" cy="18" r="15.5" stroke="#b9ccca" stroke-width="1"/>
+              <circle cx="18" cy="18" r="11.5" stroke="#d5e2e0" stroke-width="0.75" stroke-dasharray="2 2"/>
+              <path d="M9.5 18.5C11.8 15.2 14.2 15.2 16.5 18.5C18.8 21.8 21.2 21.8 23.5 18.5C24.7 16.8 25.8 16.2 26.8 16.8" stroke="#076a8b" stroke-width="1.75" stroke-linecap="round"/>
+            </svg>
+          </span>
+        </div>
+
+        <p class="manifesto-overtitle mono"><span class="hairline-wing"></span>MOREWATER · EFFORTLESS FLOW<span class="hairline-wing"></span></p>
+        <h2 class="film-hero-title" id="film-hero-title">更简单地连接世界</h2>
+        <p class="film-hero-en" lang="en">Connect the world, <em>effortlessly.</em></p>
+
+        <div class="manifesto-horizon" aria-hidden="true">
+          <svg viewBox="0 0 560 28" fill="none">
+            <path d="M8 10V18M4 14H12" stroke="#9bb2b0" stroke-width="1"/>
+            <line x1="20" y1="14" x2="212" y2="14" stroke="#cedbd9" stroke-width="1"/>
+            <path d="M220 14C232 14 238 7 250 7C262 7 268 21 280 21C292 21 298 7 310 7C322 7 328 14 340 14" stroke="#076a8b" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="280" cy="13.5" r="2.5" fill="#19634e"/>
+            <line x1="348" y1="14" x2="540" y2="14" stroke="#cedbd9" stroke-width="1"/>
+            <path d="M552 10V18M548 14H556" stroke="#9bb2b0" stroke-width="1"/>
+          </svg>
+        </div>
+
+        <div class="manifesto-pillars">
+          <span>一屏极简水体舱</span>
+          <i class="manifesto-dot" aria-hidden="true"></i>
+          <span>:27890 纯净防封专口</span>
+          <i class="manifesto-dot" aria-hidden="true"></i>
+          <span>60,000+ 国内护网银</span>
         </div>
       </div>
     </div>
