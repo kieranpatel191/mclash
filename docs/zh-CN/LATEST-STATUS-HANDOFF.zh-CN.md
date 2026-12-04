@@ -9,8 +9,8 @@
 | **客户端版本** | `pubspec.yaml`：`0.9.21+2026120406` · `website/VERSION`：`0.9.21-2026120406` |
 | **代理内核基线** | `mihomo v1.19.34-mclash.1`（提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`，`sing-tun v0.4.29`） |
 | **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.21-2026120406` |
-| **公证与校验制品摘要** | `macos-arm64.dmg`：`2966e4325a7023b4c21c8ead82c7cd9b39c38dfcde50c30836f19e1f4be5fd8f`<br/>`macos-x64.dmg`：`71783d1c60c8fb6a3447b3df4b5a89229a6eabafaf63b5134fdf5b588c99a48c`<br/>`windows-x64-setup.exe`：`2761644d98b0ca74a246cd7b17a3c12b2d7231c4e543046178b074412e59efd2`<br/>`windows-x64-portable.zip`：`452b3a7b9c9963c30f6cbbb7bb0331417d38b17e8506b10bab43ba6b2a67962d` |
-| **自动化验证矩阵** | Flutter 根工程 **`569 / 569`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿（共 **`579 / 579`**）；`ai-exit-guard` `78 / 78` 全绿；Go `darwin/arm64`、`darwin/amd64`、`windows/amd64` 与 `linux/amd64` 编译单测全绿；Rust `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI（含 `doctor / fix-env`）与 `mclash_agent_config.dart` Schema 校验通过 |
+| **公证与校验制品摘要** | `macos-arm64.dmg`：`3117e62a9432fcb3ac4ecc6241b0c02123e361ea6dd99dea499443277a5f630a`<br/>`macos-x64.dmg`：`a38eb14e4ba5b368a1be7bcdb4db4acb5863eb419056ee5f9a373d3f26515c57`<br/>`windows-x64-setup.exe`：`23cb63e826a844fa78cca86283983eb436974453bdcae12436185b648f690160`<br/>`windows-x64-portable.zip`：`eea6869aba351ad89bf1ce9614ce3d29379aab9a818ac588fcfac6a7b21afba3` |
+| **自动化验证矩阵** | Flutter 根工程 **`578 / 578`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿（共 **`588 / 588`**）；`ai-exit-guard` `78 / 78` 全绿；Go `darwin/arm64`、`darwin/amd64`、`windows/amd64` 与 `linux/amd64` 编译单测全绿；Rust `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI（含 `doctor / fix-env`）与 `mclash_agent_config.dart` Schema 校验通过 |
 
 ## 2. `0.9.7 → 0.9.20` 已闭环关键能力里程碑
 
