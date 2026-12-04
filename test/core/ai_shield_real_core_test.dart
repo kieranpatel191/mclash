@@ -670,6 +670,34 @@ void main() {
         reason: 'Traffic must exit through the authenticated residential SOCKS5 server',
       );
 
+      // 6c) Soft-open mode (`strictFailClosed: false`) with a subscription proxy-group (`🚀 节点选择`):
+      // Verifies Mihomo outboundgroup/parser.go:81 accepts `empty-fallback` (leaf node, never proxy-group)
+      // while keeping `🚀 节点选择` as the tail fallback inside `proxies`.
+      final ppvpnJson =
+          jsonDecode(await profileFile.readAsString()) as Map<String, dynamic>;
+      (ppvpnJson['proxy-groups'] as List).insert(0, {
+        'name': '🚀 节点选择',
+        'type': 'select',
+        'proxies': ['Real-TCP-Relay-Node'],
+      });
+      await profileFile.writeAsString(jsonEncode(ppvpnJson));
+      container
+          .read(beginnerHomeProvider.notifier)
+          .update(
+            (s) => s.copyWith(
+              aiShield: s.aiShield.copyWith(strictFailClosed: false),
+            ),
+          );
+      expect(
+        await setup.applyProfileChecked(force: true, silence: true),
+        isTrue,
+        reason:
+            'Real Mihomo core must load Mclash-AI-Ingress when strictFailClosed is false alongside 🚀 节点选择 group',
+      );
+      final softOpenRes = await probe(aiPort, 'chatgpt.com');
+      expect(softOpenRes['status'], 200);
+      expect(softOpenRes['body'], 'NEW_RESIDENTIAL_ISP_EXIT');
+
       // Long-running stop/restart listener hygiene check (verifies Go stopListeners()
       // closes inboundListeners so AI Shield dedicatedPort never leaks on Stop/Suspend).
       expect(await core.stopListener(), isTrue);

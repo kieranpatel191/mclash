@@ -144,8 +144,12 @@ class CommonAction extends _$CommonAction {
 @Riverpod(keepAlive: true)
 class SetupAction extends _$SetupAction {
   final CoreController? _injectedCore;
+  final System? _systemOverride;
   CoreController get _core => _injectedCore ?? coreController;
-  SetupAction({CoreController? core}) : _injectedCore = core;
+  System get _system => _systemOverride ?? system;
+  SetupAction({CoreController? core, System? systemOverride})
+    : _injectedCore = core,
+      _systemOverride = systemOverride;
 
   Timer? _updateTimer;
   DateTime? startTime;
@@ -164,9 +168,12 @@ class SetupAction extends _$SetupAction {
   Mode? _appliedOutboundMode;
   Mode? _stagingAiOutboundMode;
   bool _appliedAiDedicatedIngress = false;
+  String? _lastSetupError;
   int _runGeneration = 0;
   int _modeGeneration = 0;
   Future<void> _listenerTail = Future.value();
+
+  String? get lastSetupError => _lastSetupError;
 
   void setRunIntent(bool start) {
     _desiredStart = start;
@@ -1147,7 +1154,13 @@ class SetupAction extends _$SetupAction {
     final realTunEnable = ref.read(realTunEnableProvider);
     if (enableTun != realTunEnable && realTunEnable == false) {
       if (_inPrivilegeEscalation) {
-        // Prevent recursive restart loops if privileged helper fell back to bundled core.
+        // 特权提权重启期间，restartAfterAuthorization() 内层的 _setupConfig 会先于
+        // realTunEnableProvider 置位而再次进入此处：若特权核心已就绪且完成授权，直接放行写配置并起虚拟网卡；
+        // 仅在特权核心启动失败回退到普通包内核心时阻断，防止无限递归重启死循环。
+        if (!_core.needsPrivilegedRestartForTun &&
+            await _system.checkIsAdmin()) {
+          return (allowed: true, tunEnable: enableTun, restarted: null);
+        }
         ref
             .read(patchClashConfigProvider.notifier)
             .update((state) => state.copyWith.tun(enable: false));
@@ -1155,7 +1168,7 @@ class SetupAction extends _$SetupAction {
       }
       _core.preparePrivilegedAttempt();
       final neededPrivilegedRestart = _core.needsPrivilegedRestartForTun;
-      final code = await system.authorizeCore();
+      final code = await _system.authorizeCore();
       if (code == AuthorizeCode.success ||
           (code == AuthorizeCode.none && neededPrivilegedRestart)) {
         _needsAdminRestart = true;
@@ -1181,10 +1194,11 @@ class SetupAction extends _$SetupAction {
               final applied = await ref
                   .read(coreActionProvider.notifier)
                   .restartAfterAuthorization();
+              final mustHaveActiveTun = wasRunningDaily || _desiredStart;
               final tunReady =
                   applied &&
                   !_core.needsPrivilegedRestartForTun &&
-                  (!wasRunningDaily || ref.read(realTunEnableProvider));
+                  (!mustHaveActiveTun || ref.read(realTunEnableProvider));
               if (!tunReady) {
                 final detail = _core.lastPrivilegedStartError;
                 commonPrint.log(
@@ -1272,6 +1286,7 @@ class SetupAction extends _$SetupAction {
           mapEquals(priorSelected, currentSelected);
     }
     if (!res.allowed || !isCurrent()) return false;
+    _lastSetupError = null;
     final realPatchConfig = patchConfig.copyWith.tun(enable: res.tunEnable);
     final setupState = await ref.read(setupStateProvider(profile?.id).future);
     if (!isCurrent()) return false;
@@ -1312,6 +1327,11 @@ class SetupAction extends _$SetupAction {
             preloadInvoke: preloadInvoke,
           );
           if (message.isNotEmpty && !message.endsWith('is empty')) {
+            _lastSetupError = message;
+            commonPrint.log(
+              '[SETUP] 核心配置加载失败 (${profile?.label ?? profile?.id}): $message',
+              logLevel: LogLevel.error,
+            );
             throw message;
           }
           if (!isCurrent()) return false;

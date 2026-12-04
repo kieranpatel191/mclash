@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:fl_clash/common/system.dart';
 import 'package:fl_clash/common/task.dart';
 import 'package:fl_clash/common/function.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -9,6 +11,8 @@ import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/state.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:fl_clash/core/controller.dart';
@@ -94,6 +98,122 @@ void main() {
     expect(container.read(runTimeProvider), isNull);
     expect(container.read(realTunEnableProvider), isFalse);
   });
+
+  test(
+    'cold-start TUN privilege escalation succeeds on first attempt when helper activates during restart',
+    () async {
+      registerFallbackValue(const SetupParams(selectedMap: {}, testUrl: ''));
+      final tempHome = await Directory.systemTemp.createTemp(
+        'mclash_cold_tun_test_',
+      );
+      addTearDown(() => tempHome.delete(recursive: true));
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (_) async => tempHome.path,
+          );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/path_provider'),
+              null,
+            );
+      });
+      globalState.lastConfigMd5 = null;
+
+      var helperInstalled = false;
+      var privilegedProcessActive = false;
+      var authPrompts = 0;
+
+      final completed = Completer<void>()..complete();
+      final backend = _CoreBackend();
+      when(() => backend.completer).thenReturn(completed);
+      when(() => backend.preparePrivilegedAttempt()).thenReturn(null);
+      when(
+        () => backend.needsPrivilegedRestartForTun,
+      ).thenAnswer((_) => !privilegedProcessActive);
+      when(() => backend.lastPrivilegedStartError).thenReturn(null);
+      when(() => backend.shutdown(any())).thenAnswer((_) async {
+        if (helperInstalled) {
+          privilegedProcessActive = true;
+        }
+        return true;
+      });
+      when(() => backend.preload()).thenAnswer((_) async => '');
+      when(() => backend.isInit).thenAnswer((_) async => true);
+      when(() => backend.setupConfig(any())).thenAnswer((_) async => '');
+      when(() => backend.startListener()).thenAnswer((_) async => true);
+      when(() => backend.stopListener()).thenAnswer((_) async => true);
+
+      final core = CoreController.test(backend);
+      addTearDown(CoreController.resetInstance);
+      final mockSystem = System.test(
+        () async {
+          authPrompts++;
+          helperInstalled = true;
+          return AuthorizeCode.success;
+        },
+        checkIsAdmin: () async => helperInstalled,
+      );
+      final setup = _InMemoryTunSetup(
+        core: core,
+        systemOverride: mockSystem,
+      );
+      final coreAction = CoreAction(core: core);
+      const profile = Profile(
+        id: 1,
+        label: 'PPVPN.yaml',
+        autoUpdateDuration: Duration(days: 1),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          setupActionProvider.overrideWith(() => setup),
+          coreActionProvider.overrideWith(() => coreAction),
+          commonActionProvider.overrideWith(_QuietCommon.new),
+          proxiesActionProvider.overrideWith(_NoopProxiesAction.new),
+          providersProvider.overrideWith(_NoopProviders.new),
+          profilesProvider.overrideWith(() => _TestProfiles([profile])),
+          currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+          setupStateProvider(profile.id).overrideWith(
+            (_) async => const SetupState(
+              profileId: 1,
+              profileLastUpdateDate: null,
+              overwriteType: OverwriteType.standard,
+              addedRules: [],
+              proxyGroups: [],
+              rules: [],
+              script: null,
+              overrideDns: false,
+              dns: Dns(),
+            ),
+          ),
+          suspendProvider.overrideWith((_) => false),
+          initProvider.overrideWithBuild((_, _) => true),
+        ],
+      );
+      addTearDown(() {
+        setup.clearRuntime();
+        container.dispose();
+      });
+      globalState.container = container;
+      container.read(setupActionProvider);
+      container.read(coreActionProvider);
+      container.listen(realTunEnableProvider, (_, _) {});
+      container.listen(patchClashConfigProvider, (_, _) {});
+
+      container
+          .read(patchClashConfigProvider.notifier)
+          .update((s) => s.copyWith.tun(enable: true));
+
+      final started = await setup.updateStatus(true);
+      expect(started, isTrue);
+      expect(authPrompts, 1);
+      expect(privilegedProcessActive, isTrue);
+      expect(setup.isStart, isTrue);
+      expect(container.read(patchClashConfigProvider).tun.enable, isTrue);
+      expect(container.read(realTunEnableProvider), isTrue);
+    },
+  );
 
   for (final stopDuringRestart in [false, true]) {
     test(
@@ -466,4 +586,31 @@ class _TestProfiles extends Profiles {
     }
     state = next;
   }
+}
+
+class _InMemoryTunSetup extends SetupAction {
+  _InMemoryTunSetup({super.core, super.systemOverride});
+
+  @override
+  Future<PreparedProfile> getProfile({
+    required SetupState setupState,
+    required PatchClashConfig patchConfig,
+  }) async {
+    final yaml = 'tun:\n  enable: ${patchConfig.tun.enable}\n';
+    return PreparedProfile(yaml, 'md5-${patchConfig.tun.enable}');
+  }
+}
+
+class _NoopProxiesAction extends ProxiesAction {
+  @override
+  void build() {}
+  @override
+  Future<void> updateGroups() async {}
+}
+
+class _NoopProviders extends Providers {
+  @override
+  List<ExternalProvider> build() => const [];
+  @override
+  Future<void> syncProviders() async {}
 }

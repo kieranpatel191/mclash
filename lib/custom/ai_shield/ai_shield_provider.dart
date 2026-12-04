@@ -2115,9 +2115,14 @@ class AiShieldController {
                   ref.read(patchClashConfigProvider).tun.enable &&
                   ref.read(realTunEnableProvider);
               if (_disposed || !tunReady) {
+                final setupErr = ref
+                    .read(setupActionProvider.notifier)
+                    .lastSetupError;
                 await rollbackAiTunActivation();
                 globalState.showNotifier(
-                  '虚拟网卡（深度代理 TUN）未能完成授权或启动，AI 护航已安全取消以避免泄漏',
+                  (setupErr != null && setupErr.isNotEmpty)
+                      ? '订阅配置加载未通过，AI 护航已安全取消：$setupErr'
+                      : '虚拟网卡（深度代理 TUN）未能完成授权或启动，AI 护航已安全取消以避免泄漏',
                 );
                 return false;
               }
@@ -2125,6 +2130,30 @@ class AiShieldController {
                 ref
                     .read(networkSettingProvider.notifier)
                     .update((s) => s.copyWith(systemProxy: false));
+              }
+              if (deepTarget == null && !isStandaloneProfile) {
+                final postLoadCandidate = _pickDefaultAiCandidate();
+                if (postLoadCandidate != null) {
+                  deepTarget = BeginnerProxyTarget(
+                    groupName: postLoadCandidate.groupName,
+                    proxyName: postLoadCandidate.proxyName,
+                    type: BeginnerProxyTargetType.autoCountry,
+                    countryCode: postLoadCandidate.countryCode,
+                  );
+                  homeCtrl.saveTarget(BeginnerHomeMode.deep, deepTarget);
+                  ref
+                      .read(profilesActionProvider.notifier)
+                      .updateCurrentSelectedMap(
+                        deepTarget.groupName,
+                        deepTarget.proxyName,
+                      );
+                  unawaited(
+                    ref.read(proxiesActionProvider.notifier).changeProxy(
+                      groupName: deepTarget.groupName,
+                      proxyName: deepTarget.proxyName,
+                    ),
+                  );
+                }
               }
               if (deepTarget != null) {
                 smartController.activate(SmartProxyPolicy.deep, deepTarget);
@@ -2275,7 +2304,9 @@ class AiShieldController {
     );
     _invalidateInFlightAudit();
     runtimeNotifier.resetQuarantine();
-    if (ref.read(aiShieldConfigProvider).emergencyKillSwitch) {
+    final wasKillSwitchActive =
+        ref.read(aiShieldConfigProvider).emergencyKillSwitch;
+    if (wasKillSwitchActive) {
       ref.read(beginnerHomeProvider.notifier).update(
         (s) => s.copyWith(
           aiShield: s.aiShield.copyWith(
@@ -2314,7 +2345,11 @@ class AiShieldController {
       globalState.showNotifier('AI 护航出口已切换至 ${candidate.proxyName}');
       if (ref.read(aiShieldConfigProvider).autoVerifyPurityOnSwitch &&
           ref.read(isStartProvider)) {
-        unawaited(runAuditAndEnforceGate());
+        unawaited(
+          runAuditAndEnforceGate(
+            suppressSandboxAutoCutoff: wasKillSwitchActive,
+          ),
+        );
       }
     } finally {
       if (!_disposed) runtimeNotifier.setBusy(false);
@@ -2389,7 +2424,9 @@ class AiShieldController {
   }
 
   /// 执行完整 12 项全链路风控体检（6 域同出口 + 匿名 IP 纯净度透视 + 4 项内核沙盒实测 + 100 权重环境归因）。
-  Future<AiShieldAuditReport?> runAuditAndEnforceGate() async {
+  Future<AiShieldAuditReport?> runAuditAndEnforceGate({
+    bool suppressSandboxAutoCutoff = false,
+  }) async {
     final runtime = ref.read(aiShieldRuntimeProvider);
     if (runtime.isAuditing && _inFlightAuditGeneration == _auditGeneration) {
       return runtime.latestReport;
@@ -2429,9 +2466,25 @@ class AiShieldController {
           bridge.queryStatus(port: cfg.dedicatedPort, everydayPort: everydayPort),
           bridge.auditSandbox(port: cfg.dedicatedPort, everydayPort: everydayPort),
         ]);
+        final snap = results[0] as AiHostProtectionSnapshot?;
+        var sb = results[1] as AiSandboxAuditSnapshot?;
+        // 若命令行 Seatbelt 沙盒处于开启态但历史 .sb 规则过期或探针异常，先自动重同步一次自愈，避免误拉闸。
+        if (!isStale() &&
+            sb != null &&
+            sb.sandboxEnabled &&
+            (!sb.sandboxInstalled || sb.failCount > 0)) {
+          await bridge.syncSandbox(
+            port: cfg.dedicatedPort,
+            everydayPort: everydayPort,
+          );
+          if (!isStale()) {
+            sb = await bridge.auditSandbox(
+              port: cfg.dedicatedPort,
+              everydayPort: everydayPort,
+            );
+          }
+        }
         if (!isStale()) {
-          final snap = results[0] as AiHostProtectionSnapshot?;
-          final sb = results[1] as AiSandboxAuditSnapshot?;
           if (snap != null) runtimeNotifier.recordHostSnapshot(snap);
           if (sb != null) runtimeNotifier.recordSandboxAudit(sb);
         }
@@ -2469,13 +2522,29 @@ class AiShieldController {
       final directModeLeak =
           hostTakeoverActive &&
           ref.read(patchClashConfigProvider).mode == Mode.direct;
+      final currentSandboxAudit = ref.read(aiShieldRuntimeProvider).sandboxAudit;
       final autoLeakReason = latestCfg.strictFailClosed
           ? detectAutoLeakCutoffReason(
               report: report,
-              sandboxAudit: ref.read(aiShieldRuntimeProvider).sandboxAudit,
+              sandboxAudit: suppressSandboxAutoCutoff
+                  ? null
+                  : currentSandboxAudit,
               tunDirectLeak: directModeLeak,
             )
           : null;
+
+      if (suppressSandboxAutoCutoff &&
+          autoLeakReason == null &&
+          latestCfg.strictFailClosed &&
+          currentSandboxAudit != null &&
+          currentSandboxAudit.sandboxEnabled &&
+          currentSandboxAudit.failCount > 0) {
+        runtimeNotifier.pushEvent(
+          severity: 'warn',
+          title: '已恢复 AI 联网 · 命令行沙盒待检查',
+          detail: '专口与出口 IP 核验正常，已抑制沙盒探针重复拉闸；可在「应用与启动」页重同步或关闭命令行沙盒。',
+        );
+      }
 
       if (autoLeakReason != null &&
           !latestCfg.emergencyKillSwitch &&
@@ -2679,7 +2748,7 @@ class AiShieldController {
         if (!_disposed) runtimeNotifier.setBusy(false);
       }
       if (ref.read(aiShieldConfigProvider).autoVerifyPurityOnSwitch) {
-        unawaited(runAuditAndEnforceGate());
+        unawaited(runAuditAndEnforceGate(suppressSandboxAutoCutoff: true));
       }
     } else if (lane == null || !lane.enable) {
       await enableAiShield(context: context);
@@ -3399,7 +3468,11 @@ rules:
         '已替换 AI 代理：${entry.name}（${delayVal}ms）',
       );
       if (ref.read(aiShieldConfigProvider).autoVerifyPurityOnSwitch) {
-        unawaited(runAuditAndEnforceGate());
+        unawaited(
+          runAuditAndEnforceGate(
+            suppressSandboxAutoCutoff: snapshotAiShield.emergencyKillSwitch,
+          ),
+        );
       }
       return (
         ok: true,

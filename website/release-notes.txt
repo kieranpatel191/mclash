@@ -1,4 +1,4 @@
-0.9.18：新增应用内双阶段 SHA-256 进度更新中心、零依赖 mclash-agent 一键自动部署 CLI 与 57 秒糖糖原声导览教程（macOS Apple Silicon / Intel + Windows x64 四包同发）。
-1. 应用内 SHA-256 校验更新中心与版本状态胶囊：新手首页顶栏、底部状态栏及「工具 → 关于」页同步展示当前版本号与新版本小蓝点提醒；支持在应用内带实时进度条下载对应系统架构安装包，执行落盘与拉起安装器前双阶段 SHA-256 完整性防篡改校验，并可随时开关启动自动检查更新。
-2. 零依赖 mclash-agent 全自动部署与控制 CLI：新增仅依赖系统 Python 3 标准库、免 Flutter/Dart 与免 SSH 的跨平台统一控制入口 tools/mclash-agent（并随 macOS 公证包内置于 Contents/Resources/tools/mclash-agent），支持一键验签安装 Mclash、导入订阅或静态家宽、自动优选合规美/日/新节点、启动 AI 护航与 127.0.0.1:27890 连通核验。
-3. 双首屏剧场导览与全链路体验焕新：官网首屏上线 57 秒真实界面有声导览自动预演（糖糖语音）并完整保留经典五擎动态二屏；开启 AI 护航自动原子晋升虚拟网卡（TUN）并双向同步网络面板，跨环境 <homeDir>/temp 沙盒导入根除路径越界报错。
+0.9.19：彻底根治 AI 护航熔断保护无限重入循环、修复关闭断网保护时的 Mihomo 策略组解析拒绝及冷启动首次 TUN 提权回滚问题（macOS Apple Silicon / Intel + Windows x64 四包同发）。
+1. 根治 macOS Seatbelt 符号链接旁路导致的熔断循环：补齐 `/private/var/run/mDNSResponder` 真实内核套接字路径封堵与旧版 `.sb` 沙盒配置自动热升级，并在点击「1 秒恢复联网 / 一键换新恢复」时自动自愈重同步沙盒，彻底消除健康家宽节点下的 DNS 误报死循环。
+2. 修复关闭自动断网保护时的 Mihomo `empty-fallback` 兼容性：遵循 Mihomo `outboundgroup/parser.go` 规范，将主策略组降级严格限定在 `proxies` 尾部而将 `empty-fallback` 锁定为真实叶子节点或 `REJECT`，解决切换订阅或点击「恢复护航」时因配置加载失败导致的假回滚。
+3. 修复冷启动首次虚拟网卡（TUN）提权衔接与错误透传：打通特权 Helper 首次授权重启内层 `_requestAdmin` 放行链路，并在冷启动开启护航时自动回填默认深度代理节点、精准区分订阅校验异常与虚拟网卡授权失败提示。

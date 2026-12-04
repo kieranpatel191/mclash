@@ -1358,6 +1358,67 @@ void main() {
           (g) => g is Map && g['name'] == softRes.groupName,
         ) as Map;
         expect(softAiGroup['proxies'], ['PROXY']);
+        expect(
+          softAiGroup['empty-fallback'],
+          'US-Clean-01',
+          reason:
+              'Mihomo parser.go:81 forbids proxy-groups in empty-fallback; must resolve to leaf proxy or REJECT',
+        );
+
+        // 1c. Pinned leaf node with strictFailClosed: false keeps proxy-group in proxies tail while pinning empty-fallback to leaf
+        final pinnedSoftGroups = <dynamic>[
+          {
+            'name': '🚀 节点选择',
+            'type': 'select',
+            'proxies': ['🇺🇸洛杉矶家宽 IP ①'],
+          },
+        ];
+        final pinnedSoftRes = injectAiShieldConfig(
+          aiLane: const ProxyLane(
+            scene: LaneScene.ai,
+            enable: true,
+            target: BeginnerProxyTarget(
+              groupName: '🚀 节点选择',
+              proxyName: '🇺🇸洛杉矶家宽 IP ①',
+              countryCode: 'US',
+            ),
+          ),
+          shieldConfig: const AiShieldConfig(strictFailClosed: false),
+          outboundMode: Mode.rule,
+          rawConfig: <String, dynamic>{
+            'proxies': [
+              {'name': '🇺🇸洛杉矶家宽 IP ①', 'type': 'ss'},
+            ],
+            'proxy-groups': pinnedSoftGroups,
+          },
+          ruleProviders: <String, dynamic>{},
+          groups: pinnedSoftGroups,
+          validProxyNames: {'🇺🇸洛杉矶家宽 IP ①', '🚀 节点选择'},
+          verifiedBackupProxies: const [],
+          providerPathBuilder: (t, u) => '/tmp/$t',
+        );
+        final pinnedSoftGroup = pinnedSoftGroups.firstWhere(
+          (g) => g is Map && g['name'] == pinnedSoftRes.groupName,
+        ) as Map;
+        expect(pinnedSoftGroup['proxies'], ['🇺🇸洛杉矶家宽 IP ①', '🚀 节点选择']);
+        expect(pinnedSoftGroup['empty-fallback'], '🇺🇸洛杉矶家宽 IP ①');
+        expect(
+          () => assertAiShieldInvariants(
+            rawConfig: const <String, dynamic>{},
+            groups: [
+              ...pinnedSoftGroups.where((g) => (g as Map)['name'] != pinnedSoftRes.groupName),
+              {
+                ...pinnedSoftGroup,
+                'empty-fallback': '🚀 节点选择',
+              },
+            ],
+            groupName: pinnedSoftRes.groupName,
+            dedicatedIngressEnabled: false,
+            expectedPort: 27890,
+            strictFailClosed: false,
+          ),
+          throwsStateError,
+        );
 
         // 2. Deterministic IP & DNS leak detector covers HK/CN leak, cross-country split, direct_dns fail, and TUN direct leak
         expect(
@@ -1821,5 +1882,151 @@ void main() {
         expect(container.read(patchClashConfigProvider).mode, Mode.rule);
       },
     );
+
+    test(
+      'disengageEmergencyKillSwitch self-heals stale sandbox & suppresses infinite re-cutoff loop on healthy US exit',
+      () async {
+        var syncCalls = 0;
+        final stubbornSandboxBridge = _StubbornSandboxHostBridge(
+          onSync: () => syncCalls++,
+        );
+        final fakeSetup = _FakeSetupAction();
+        final trackingCore = _TrackingKillCore();
+        final container = ProviderContainer(
+          overrides: [
+            aiHostProtectionBridgeProvider.overrideWithValue(
+              stubbornSandboxBridge,
+            ),
+            aiShieldCoreProvider.overrideWithValue(
+              CoreController.test(trackingCore),
+            ),
+            isStartProvider.overrideWith((_) => true),
+            setupActionProvider.overrideWith(() => fakeSetup),
+            currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+            profilesProvider.overrideWith(_TestProfiles.new),
+            groupsProvider.overrideWithBuild(
+              (_, _) => const [
+                Group(
+                  name: 'Mclash-AI-Ingress',
+                  type: GroupType.Fallback,
+                  now: 'US-Clean-01',
+                  all: [
+                    Proxy(name: 'US-Clean-01', type: 'ss'),
+                    Proxy(name: 'REJECT', type: 'Reject'),
+                  ],
+                ),
+              ],
+            ),
+            aiShieldAuditServiceProvider.overrideWithValue(
+              AiShieldAuditService(
+                portProbe: (_, _) async => true,
+                httpGet: (uri, {required proxyPort, required timeout}) async {
+                  if (uri.host == 'api.ipapi.is') {
+                    return (
+                      statusCode: 200,
+                      body:
+                          '{"location": {"country_code": "US"}, "is_datacenter": false}',
+                      latencyMs: 32,
+                    );
+                  }
+                  return (
+                    statusCode: 200,
+                    body: 'ip=198.51.100.25\nloc=US\ncolo=LAX\n',
+                    latencyMs: 28,
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+        addTearDown(() {
+          container.dispose();
+          CoreController.resetInstance();
+        });
+
+        container.read(beginnerHomeProvider.notifier).update(
+          (s) => s.copyWith(
+            profiles: const {
+              '1': BeginnerProfilePreset(
+                lanes: [
+                  ProxyLane(
+                    scene: LaneScene.ai,
+                    enable: true,
+                    target: BeginnerProxyTarget(
+                      groupName: 'PROXY',
+                      proxyName: 'US-Clean-01',
+                      countryCode: 'US',
+                    ),
+                  ),
+                ],
+              ),
+            },
+            aiShield: s.aiShield.copyWith(
+              strictFailClosed: true,
+              autoVerifyPurityOnSwitch: true,
+              emergencyKillSwitch: true,
+              killSwitchReason: '检测到本机 DNS 直连旁路泄露（防本机 DNS 泄露未通过）',
+            ),
+          ),
+        );
+
+        final ok = await container
+            .read(aiShieldControllerProvider)
+            .disengageEmergencyKillSwitch();
+        expect(ok, isTrue);
+        // Allow post-disengage unawaited audit to complete.
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(syncCalls, greaterThanOrEqualTo(1));
+        expect(
+          container.read(aiShieldConfigProvider).emergencyKillSwitch,
+          isFalse,
+        );
+      },
+    );
   });
+}
+
+class _StubbornSandboxHostBridge extends Phase1HostProtectionBridge {
+  final void Function() onSync;
+  const _StubbornSandboxHostBridge({required this.onSync});
+
+  @override
+  bool get isSidecarAvailable => true;
+
+  @override
+  Future<AiHostActionOutcome> syncSandbox({
+    required int port,
+    int everydayPort = 7890,
+    bool? enable,
+    bool? allowLocalhostDev,
+  }) async {
+    onSync();
+    return const AiHostActionOutcome(ok: true, title: 'synced', detail: 'ok');
+  }
+
+  @override
+  Future<AiSandboxAuditSnapshot?> auditSandbox({
+    required int port,
+    int everydayPort = 7890,
+  }) async {
+    return AiSandboxAuditSnapshot(
+      checkedAt: DateTime(2026, 12, 4),
+      sandboxEnabled: true,
+      sandboxInstalled: true,
+      allowLocalhostDev: true,
+      passCount: 3,
+      warnCount: 0,
+      failCount: 1,
+      summary: '1 fail',
+      checks: const [
+        AiSandboxCheckItem(
+          id: 'sandboxDNSBlock',
+          title: '防本机 DNS 泄露',
+          state: 'fail',
+          headline: '本地 DNS 未封锁',
+          detail: 'mDNSResponder allowed',
+        ),
+      ],
+    );
+  }
 }

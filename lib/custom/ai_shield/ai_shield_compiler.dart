@@ -395,6 +395,26 @@ AiShieldCompileResult injectAiShieldConfig({
   }
 
   final fallbackTail = strictCutoff ? 'REJECT' : resolveSoftOpenFallback();
+  // Mihomo outboundgroup/parser.go:81 严禁在 empty-fallback 中填写任何 proxy-group 名称
+  //（仅允许 proxies 叶子节点或内置 REJECT）；策略组降级仅能放在 proxies 列表末尾，empty-fallback 必须锁定叶子或 REJECT。
+  String resolveEmptyFallbackLeaf() {
+    if (strictCutoff) return 'REJECT';
+    if (leafProxyNames.contains(fallbackTail) &&
+        !existingGroupNames.contains(fallbackTail) &&
+        !_kCompilerReservedNames.contains(fallbackTail.toUpperCase())) {
+      return fallbackTail;
+    }
+    for (final leaf in selectableAiMembers) {
+      if (leafProxyNames.contains(leaf) &&
+          !existingGroupNames.contains(leaf) &&
+          !_isMetadataPseudoNodeName(leaf)) {
+        return leaf;
+      }
+    }
+    return 'REJECT';
+  }
+
+  final emptyFallbackLeaf = resolveEmptyFallbackLeaf();
 
   if (shieldConfig.emergencyKillSwitch) {
     isCircuitBroken = true;
@@ -416,7 +436,7 @@ AiShieldCompileResult injectAiShieldConfig({
       'name': groupName,
       'type': 'fallback',
       'disable-udp': true,
-      'empty-fallback': fallbackTail,
+      'empty-fallback': emptyFallbackLeaf,
       'url': kAiShieldHealthUrl,
       'interval': 300,
       'lazy': false,
@@ -442,7 +462,7 @@ AiShieldCompileResult injectAiShieldConfig({
       'name': groupName,
       'type': 'fallback',
       'disable-udp': true,
-      'empty-fallback': fallbackTail,
+      'empty-fallback': emptyFallbackLeaf,
       'url': kAiShieldHealthUrl,
       'interval': 300,
       'lazy': false,
@@ -469,7 +489,7 @@ AiShieldCompileResult injectAiShieldConfig({
       'name': groupName,
       'type': 'select',
       'disable-udp': true,
-      'empty-fallback': fallbackTail,
+      'empty-fallback': emptyFallbackLeaf,
       'proxies': <String>[fallbackTail],
     };
   }
@@ -785,7 +805,21 @@ void assertAiShieldInvariants({
   if (targetGroup['disable-udp'] != true) {
     throw StateError('AI 护航安全校验失败：$groupName 未强制禁用 UDP');
   }
-  if (strictFailClosed && targetGroup['empty-fallback'] != 'REJECT') {
+  final allGroupNames = <String>{
+    for (final item in groups)
+      if (item is Map && item['name'] is String)
+        (item['name'] as String).trim(),
+  };
+  final emptyFallback = targetGroup['empty-fallback']?.toString().trim() ?? '';
+  if (emptyFallback.isEmpty ||
+      allGroupNames.contains(emptyFallback) ||
+      emptyFallback == 'DIRECT' ||
+      emptyFallback == 'COMPATIBLE') {
+    throw StateError(
+      'AI 护航安全校验失败：$groupName empty-fallback("$emptyFallback") 严禁为策略组或 DIRECT/COMPATIBLE',
+    );
+  }
+  if (strictFailClosed && emptyFallback != 'REJECT') {
     throw StateError('AI 护航安全校验失败：$groupName empty-fallback 必须为 REJECT');
   }
   if (targetGroup['include-all'] == true ||
