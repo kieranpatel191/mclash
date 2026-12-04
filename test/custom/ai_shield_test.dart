@@ -468,6 +468,16 @@ void main() {
       final info = await detector.inspect(port: 27890, ownedByMclash: true);
       expect(info.hasConflict, isFalse);
     });
+
+    test('bind failure without any listener is not treated as external conflict (TIME_WAIT)', () async {
+      final detector = AiShieldConflictDetector(
+        tcpProbe: (_, _) async => false,
+        canBindPort: (_) async => false,
+      );
+      final info = await detector.inspect(port: 7890, ownedByMclash: false);
+      expect(info.hasConflict, isFalse);
+      expect(info.ownerLabel, isEmpty);
+    });
   });
 
   group('AiShieldController Decisions A3 & A4', () {
