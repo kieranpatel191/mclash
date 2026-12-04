@@ -1,6 +1,6 @@
 # Mclash 阶段版本台账与完整可回滚手册
 
-**更新日期**：2026-12-04 · **当前生效版本**：`0.9.17+2026120401`（线上发行号 `v0.9.17-2026120401`）
+**更新日期**：2026-12-04 · **当前生效版本**：`0.9.19+2026120403`（线上发行号 `v0.9.19-2026120403`）
 
 本文档是 Mclash 全生命周期各阶段版本的**可重放锚点与无损回滚总入口**。任何后续大版本迭代前，均须在此登记新的 Git Tag、内核树哈希与制品摘要。
 
@@ -10,7 +10,9 @@
 
 | 阶段标签 (Git Tag / Release) | 客户端版本 | 内核版本 / 提交 / 树哈希 | 验证基线与定位 | 对应制品与 SHA-256 摘要 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v0.9.17-2026120401`** *(当前线上正式版)* | `0.9.17+2026120401` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`570/570` 测试全绿**；全栈 TLS/SSRF/NTFS 重解析点与特权入站安全加固、全入口原子 TUN 切换回滚、AI 护航重入锁与 SQLite 批量索引提速 | `macos-arm64.dmg` (`dbd2abfc...`)<br/>`macos-x64.dmg` (`8f24a413...`)<br/>`windows-x64-setup.exe` (`472976a6...`)<br/>`windows-x64-portable.zip` (`86304899...`) |
+| **`v0.9.19-2026120403`** *(当前线上正式版)* | `0.9.19+2026120403` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`575/575` 测试全绿**；根治 Seatbelt `/private/var/run/mDNSResponder` 熔断死循环、修复 `strictFailClosed=false` 下 Mihomo `empty-fallback` 策略组拒绝及冷启动首次 TUN 提权回滚 | `macos-arm64.dmg` (`72c05e84...`)<br/>`macos-x64.dmg` (`f98a8c48...`)<br/>`windows-x64-setup.exe` (`de5d9d98...`)<br/>`windows-x64-portable.zip` (`404494dc...`) |
+| **`v0.9.18-2026120402`** *(上一稳定锚点)* | `0.9.18+2026120402` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`573/573` 测试全绿**；应用内双阶段 SHA-256 更新中心、零依赖 `mclash-agent` CLI 与官网 57 秒有声首屏升级 | `macos-arm64.dmg` (`5cfebd3e...`)<br/>`macos-x64.dmg` (`1b2b71ed...`)<br/>`windows-x64-setup.exe` (`d4c1847e...`)<br/>`windows-x64-portable.zip` (`3a6c654a...`) |
+| **`v0.9.17-2026120401`** | `0.9.17+2026120401` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`570/570` 测试全绿**；全栈 TLS/SSRF/NTFS 重解析点与特权入站安全加固、全入口原子 TUN 切换回滚、AI 护航重入锁与 SQLite 批量索引提速 | `macos-arm64.dmg` (`dbd2abfc...`)<br/>`macos-x64.dmg` (`8f24a413...`)<br/>`windows-x64-setup.exe` (`472976a6...`)<br/>`windows-x64-portable.zip` (`86304899...`) |
 | **`v0.9.16-2026120302`** *(上一稳定锚点)* | `0.9.16+2026120302` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`566/566` 测试全绿**；开启 AI 护航自动联动深度代理（TUN）双向同步、跨电脑首次导入订阅零越界修复（根除 `escapes data root`）与 `ULMO` 高密 DMG 封装 | `macos-arm64.dmg` (`1bf5827d...`)<br/>`macos-x64.dmg` (`e16c6c6d...`)<br/>`windows-x64-setup.exe` (`9acecf88...`)<br/>`windows-x64-portable.zip` (`6f0ded43...`) |
 | **`v0.9.15-2026120301`** | `0.9.15+2026120301` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`563/563` 测试全绿**；AI 护航四大正交板块、独享家宽两跳中转、三师协同双栈防漏加固与 AI Agent 接入文档体系 | `macos-arm64.dmg` (`6a2afb0b...`)<br/>`macos-x64.dmg` (`cefabffb...`)<br/>`windows-x64-setup.exe` (`30c7fa07...`)<br/>`windows-x64-portable.zip` (`f6adb073...`) |
 | **`v0.9.7-2026120102`** | `0.9.7+2026120102` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`538/538` 测试全绿**；四维独立 Swarm 零包袱安全/并发/AI 护航/跨端精修收口，双平台四包公证上线 `mclash.morewater.top` | `macos-arm64.dmg` (`050e6942...`)<br/>`macos-x64.dmg` (`7c161551...`)<br/>`windows-x64-setup.exe` (`8f78f4e3...`)<br/>`windows-x64-portable.zip` (`9e12e5e9...`) |
