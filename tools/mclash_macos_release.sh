@@ -117,34 +117,27 @@ codesign_retry() {
 notary_submit_reliable() {
   local file_path="$1"
   local attempt
-  for attempt in 1 2 3; do
-    echo "Submitting $(basename "$file_path") to Apple Notary (attempt $attempt/3)..."
-    if python3 - "$file_path" "$NOTARY_PROFILE" "$NOTARY_TIMEOUT" "$attempt" <<'PY'
-import os, re, socket, subprocess, sys
-path, profile, timeout_str, attempt = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+  for attempt in 1 2 3 4 5 6 7 8; do
+    local s3_flag="--no-s3-acceleration"
+    if [[ $((attempt % 4)) -eq 0 ]]; then
+      s3_flag="--s3-acceleration"
+    fi
+    echo "Submitting $(basename "$file_path") to Apple Notary (attempt $attempt/8, $s3_flag)..."
+    if python3 - "$file_path" "$NOTARY_PROFILE" "$NOTARY_TIMEOUT" "$s3_flag" <<'PY'
+import os, re, subprocess, sys
+path, profile, timeout_str, s3_flag = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 m = re.match(r"^(\d+)([smh]?)$", timeout_str.strip())
 mult = {"s": 1, "m": 60, "h": 3600, "": 1}
 py_timeout = (int(m.group(1)) * mult[m.group(2)] + 60) if m else 1860
 env = dict(os.environ)
-proxy_alive = False
-try:
-    with socket.create_connection(("127.0.0.1", 7890), timeout=0.5):
-        proxy_alive = True
-except OSError:
-    pass
-if proxy_alive and attempt != 3:
-    env["HTTPS_PROXY"] = "http://127.0.0.1:7890"
-    env["HTTP_PROXY"] = "http://127.0.0.1:7890"
-    env["https_proxy"] = "http://127.0.0.1:7890"
-    env["http_proxy"] = "http://127.0.0.1:7890"
-else:
-    for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
-        env.pop(k, None)
+for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+    env.pop(k, None)
 try:
     proc = subprocess.run(
         [
             "xcrun", "notarytool", "submit", path,
             "--keychain-profile", profile,
+            s3_flag,
             "--wait",
             "--timeout", timeout_str,
         ],
@@ -330,18 +323,6 @@ notarize_and_package_flavor() {
   assert_bundle_architectures "$staged_app" "$flavor"
   sign_app_bundle "$staged_app"
 
-  local zip_path="$OUT_DIR/Mclash-$version-macos-$flavor.zip"
-  rm -f "$zip_path"
-  COPYFILE_DISABLE=1 ditto -c -k --norsrc --keepParent "$staged_app" "$zip_path"
-
-  if [[ "$SKIP_NOTARY" != "1" ]]; then
-    echo "Submitting $flavor app zip for notarization..."
-    notary_submit_reliable "$zip_path"
-    xcrun stapler staple "$staged_app"
-    xcrun stapler validate "$staged_app"
-    spctl -a -vv --type execute "$staged_app"
-  fi
-
   local dmg_staging="$stage_root/dmg-root"
   local dmg_path="$OUT_DIR/Mclash-$version-macos-$flavor.dmg"
   rm -rf "$dmg_staging" "$dmg_path"
@@ -352,17 +333,23 @@ notarize_and_package_flavor() {
     -volname "Mclash" \
     -srcfolder "$dmg_staging" \
     -ov \
-    -format UDZO \
+    -format ULMO \
     "$dmg_path" >/dev/null
   codesign_retry --force "$(ts_flag)" --sign "$IDENTITY" "$dmg_path"
 
   if [[ "$SKIP_NOTARY" != "1" ]]; then
-    echo "Submitting $flavor DMG for notarization..."
+    echo "Submitting $flavor DMG (outer container + inner Mclash.app) for notarization..."
     notary_submit_reliable "$dmg_path"
     xcrun stapler staple "$dmg_path"
     xcrun stapler validate "$dmg_path"
     spctl -a -vv --type open --context context:primary-signature "$dmg_path"
+    xcrun stapler staple "$staged_app" || true
+    spctl -a -vv --type execute "$staged_app"
   fi
+
+  local zip_path="$OUT_DIR/Mclash-$version-macos-$flavor.zip"
+  rm -f "$zip_path"
+  COPYFILE_DISABLE=1 ditto -c -k --norsrc --keepParent "$staged_app" "$zip_path"
 
   rm -rf "$dmg_staging"
   echo "Completed $flavor artifact: $dmg_path"
