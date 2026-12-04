@@ -1,14 +1,14 @@
 # Mclash 当前状态与交接卡 · 2026-12-04
 
-当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.20+2026120404`**（线上发行号与 Release 标签 `v0.9.20-2026120404`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
+当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.21+2026120406`**（线上发行号与 Release 标签 `v0.9.21-2026120406`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
 
 ## 1. 版本与内核权威核对表
 
-| 项目 | 当前权威值（`0.9.20+2026120404` 正式版） |
+| 项目 | 当前权威值（`0.9.21+2026120406` 正式版） |
 | :--- | :--- |
-| **客户端版本** | `pubspec.yaml`：`0.9.20+2026120404` · `website/VERSION`：`0.9.20-2026120404` |
+| **客户端版本** | `pubspec.yaml`：`0.9.21+2026120406` · `website/VERSION`：`0.9.21-2026120406` |
 | **代理内核基线** | `mihomo v1.19.34-mclash.1`（提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`，`sing-tun v0.4.29`） |
-| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.20-2026120404` |
+| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.21-2026120406` |
 | **公证与校验制品摘要** | `macos-arm64.dmg`：`2966e4325a7023b4c21c8ead82c7cd9b39c38dfcde50c30836f19e1f4be5fd8f`<br/>`macos-x64.dmg`：`71783d1c60c8fb6a3447b3df4b5a89229a6eabafaf63b5134fdf5b588c99a48c`<br/>`windows-x64-setup.exe`：`2761644d98b0ca74a246cd7b17a3c12b2d7231c4e543046178b074412e59efd2`<br/>`windows-x64-portable.zip`：`452b3a7b9c9963c30f6cbbb7bb0331417d38b17e8506b10bab43ba6b2a67962d` |
 | **自动化验证矩阵** | Flutter 根工程 **`569 / 569`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿（共 **`579 / 579`**）；`ai-exit-guard` `78 / 78` 全绿；Go `darwin/arm64`、`darwin/amd64`、`windows/amd64` 与 `linux/amd64` 编译单测全绿；Rust `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI（含 `doctor / fix-env`）与 `mclash_agent_config.dart` Schema 校验通过 |
 
@@ -38,3 +38,8 @@
    - 自动清洗订阅未挂代理的海外被封 DoH 并补齐国内高速 DNS、放行三大运营商公网 IPv6 段（`2408::/2409::/240e::`）与微信/火山方舟 `fake-ip-filter` 豁免，实现淘宝、小红书、B 站、微信图片与 `Stype` 满速直连且 AI 零泄露；
    - 合入并加固 PR `#1`（根除 `TIME_WAIT` 与自家 Helper 导致的 `:7890` 漂移），消除机场跨合规国分流误拉闸，补齐 Codex `.openai.org` 鉴权域并解除 `codex` 嵌套沙盒冲突；
    - 新增复用首次授权（免二次输密码）的系统自动时区锁与多国时区一键切换、AI 多国出口继承与胶囊秒切、Claude 卡片内联云端隐私闭环及跨机 `mclash-agent doctor / fix-env` 一键诊断修复。
+9. **Windows TUN `gvisor` + 三层防火墙放行、全系 AI Agent 精准域名收口、单家宽硬锁与跨版本覆盖升级自愈（`0.9.21`）**：
+   - Windows 默认升级 `TunStack.gvisor` 并在 Inno Setup、PowerShell 提权与 `MclashHelperService` 三层幂等注册 `FlClashCore.exe` 入出站防火墙放行规则，根治公用网络下 WFP 拦截导致 `198.18.0.x` 虚拟网卡超时；
+   - 补齐 Antigravity（`daily-cloudcode-pa.googleapis.com` / `antigravity.google` / `oauth2.googleapis.com`）、Codex Azure/LiveKit/Statsig/Arkose（置顶于 `microsoft,DIRECT` 之前）、Claude 与 Cursor 完整域名矩阵，剥离 `fake-ip-filter` 父域通配穿透，共享 `.mrs` 规则缓存并修复 `.cn` 子串误判；
+   - 默认锁死单家宽唯一出口（`allowSameCountryFailover: false`），重构熔断 12s 启动宽限期、180s 巡检二次确认防抖、仅精准断开 AI 连接与 `killswitch-history.jsonl` 持久化溯源；
+   - 新增跨版本覆盖安装无损自愈引擎（`UpgradeSelfHeal` 自动清理污染 `cache.db` 与残损 `.mrs` 并恢复安全开关）、启动前 `:7890` + `:27890` + 外部虚拟网卡冲突避让盾、空转 `clash-verge-service` 误报过滤及全界面通俗代理术语收敛。

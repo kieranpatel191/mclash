@@ -448,9 +448,18 @@ if (-not \$inProgramFiles) {
 \$startMode = if (\$inProgramFiles) { 'auto' } else { 'demand' }
 \$binArg = 'binPath= "' + \$helper.Replace('"', '') + '"'
 \$startArg = 'start= ' + \$startMode
+if (Test-Path -LiteralPath \$core) {
+  & netsh.exe advfirewall firewall delete rule name='Mclash Core' 2>\$null | Out-Null
+  & netsh.exe advfirewall firewall add rule name='Mclash Core' dir=in action=allow program=\$core enable=yes profile=any | Out-Null
+  & netsh.exe advfirewall firewall add rule name='Mclash Core' dir=out action=allow program=\$core enable=yes profile=any | Out-Null
+}
+& sc.exe stop FlClashHelperService 2>\$null | Out-Null
+& taskkill.exe /F /IM 'FlClashHelperService.exe' 2>\$null | Out-Null
+& sc.exe delete FlClashHelperService 2>\$null | Out-Null
 if (${serviceAlreadyPresent ? r'$true' : r'$false'}) {
   & sc.exe stop \$svc | Out-Null
   & taskkill.exe /F /IM (\$svc + '.exe') 2>\$null | Out-Null
+  Start-Sleep -Milliseconds 300
   & sc.exe config \$svc \$binArg \$startArg | Out-Null
 } else {
   & sc.exe create \$svc \$binArg \$startArg | Out-Null

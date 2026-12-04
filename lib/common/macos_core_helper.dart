@@ -80,6 +80,9 @@ class MacosCoreHelper {
     final target = _quote(helperPath);
     final source = _quote(bundledPath);
     final requirement = _quote(signatureRequirement);
+    final stopOrphanLine = helperPath == installedPath
+        ? '/usr/bin/pkill -TERM -x com.follow.mclash.core 2>/dev/null || true\n'
+        : '';
     return '''set -eu
 umask 077
 test ! -L $directory
@@ -97,7 +100,7 @@ trap '/bin/rm -f "\$tmp/core"; /bin/rmdir "\$tmp"' EXIT
 /usr/bin/codesign --verify --strict -R $requirement "\$tmp/core"
 /usr/sbin/chown root:wheel "\$tmp/core"
 /bin/chmod 4755 "\$tmp/core"
-/bin/mv -f "\$tmp/core" $target
+$stopOrphanLine/bin/mv -f "\$tmp/core" $target
 ''';
   }
 }

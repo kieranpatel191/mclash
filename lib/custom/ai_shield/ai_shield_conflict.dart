@@ -122,19 +122,62 @@ class AiShieldConflictDetector {
         }
       } catch (_) {}
 
+      if (Platform.isMacOS && lsofCommandName.isEmpty) {
+        try {
+          final ns = await _runProcess('/usr/sbin/netstat', [
+            '-anv',
+            '-p',
+            'tcp',
+          ]);
+          for (final rawLine in ns.stdout.toString().split('\n')) {
+            if (!rawLine.contains('LISTEN') || !rawLine.contains('.$port ')) {
+              continue;
+            }
+            final procMatch = RegExp(
+              r'\s([A-Za-z0-9_.\-]+):\d+\s',
+            ).firstMatch(rawLine);
+            final procName = procMatch?.group(1)?.trim() ?? '';
+            if (procName.isEmpty) continue;
+            final lowerProc = procName.toLowerCase();
+            if (lowerProc.startsWith('com.follow.mclas') ||
+                lowerProc == 'flclashcore') {
+              if (!_hasCustomProbes) {
+                return AiPortConflictInfo(
+                  hasConflict: false,
+                  port: port,
+                  ownerLabel: '',
+                  hasClashVerge: false,
+                  hasExternalGuardProcess: false,
+                  suggestedBackupPort: backupPort,
+                );
+              }
+            } else {
+              lsofCommandName = procName;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
       try {
         final ps = await _runProcess('/usr/bin/pgrep', [
           '-fl',
           'verge-mihomo|clash-verge|Clash Verge|ai-exit-guard|SSAFE',
         ]);
-        final out = ps.stdout.toString();
-        if (out.contains('verge-mihomo') ||
-            out.contains('clash-verge') ||
-            out.contains('Clash Verge')) {
-          hasClashVerge = true;
-        }
-        if (out.contains('ai-exit-guard') || out.contains('SSAFE')) {
-          hasExternalGuard = true;
+        for (final rawLine in ps.stdout.toString().split('\n')) {
+          final lineLower = rawLine.trim().toLowerCase();
+          if (lineLower.isEmpty || lineLower.contains('clash-verge-service')) {
+            continue;
+          }
+          if (lineLower.contains('verge-mihomo') ||
+              lineLower.contains('clash-verge') ||
+              lineLower.contains('clash verge')) {
+            hasClashVerge = true;
+          }
+          if (lineLower.contains('ai-exit-guard') ||
+              rawLine.contains('SSAFE')) {
+            hasExternalGuard = true;
+          }
         }
       } catch (_) {}
 

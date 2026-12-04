@@ -532,31 +532,11 @@ class SetupAction extends _$SetupAction {
               .update((s) => s.copyWith(systemProxy: true));
         }
       }
-      // 启动前自动检测主混合端口（如默认 :7890）是否已被其他梯子（如 Clash Verge）占用：
-      // 若已被外部进程占用，自动分配空闲端口（如 :7892）避让，防止绑定失败且误将系统代理导流进其他软件。
-      if (!wasStarted &&
-          !Platform.environment.containsKey('FLUTTER_TEST') &&
-          ref.read(transientMixedPortOverrideProvider) == null) {
-        final configuredMixed = ref.read(patchClashConfigProvider).mixedPort;
-        final mainConflict = await AiShieldConflictDetector().inspect(
-          port: configuredMixed,
-          ownedByMclash: _core.isPrivilegedHelperActive && isStart,
-        );
-        if (mainConflict.hasConflict) {
-          final aiPort = ref.read(beginnerHomeProvider).aiShield.dedicatedPort;
-          final freeMixed = await HostProxyEnvironmentScanner()
-              .findCleanMixedPort(exclude: {configuredMixed, aiPort});
-          ref
-              .read(transientMixedPortOverrideProvider.notifier)
-              .setOverride(freeMixed);
-          commonPrint.log(
-            '[APP] 检测到主端口 :$configuredMixed 已被「${mainConflict.ownerLabel}」占用，已自动避让至空闲端口 :$freeMixed 启动',
-            logLevel: LogLevel.warning,
-          );
-          globalState.showNotifier(
-            '端口 :$configuredMixed 已被${mainConflict.ownerLabel}占用，已自动避让至 :$freeMixed 启动',
-          );
-        }
+      // 启动前自动检测主混合端口（:7890）、AI 专口（:27890）以及外部虚拟网卡（198.18.0.x）：
+      // 若本机已运行 Clash Verge 等其他代理客户端，自动避让冲突端口并优雅降级至无冲突并存模式，
+      // 杜绝双虚拟网卡抢路由断网或监听器 bind 冲突导致启动失败。
+      if (!wasStarted && !Platform.environment.containsKey('FLUTTER_TEST')) {
+        await reconcileStartupHostConflicts();
       }
       final applied = await applyProfileChecked(force: true, silence: !isInit);
       if (!applied || !_desiredStart) {
@@ -575,12 +555,111 @@ class SetupAction extends _$SetupAction {
     } else {
       await handleStop();
       ref.read(transientMixedPortOverrideProvider.notifier).setOverride(null);
+      ref.read(transientAiPortOverrideProvider.notifier).setOverride(null);
       _core.resetTraffic();
       ref.read(trafficsProvider.notifier).clear();
       ref.read(totalTrafficProvider.notifier).value = const Traffic();
       ref.read(runTimeProvider.notifier).value = null;
       ref.read(checkIpNumProvider.notifier).add();
       return true;
+    }
+  }
+
+  @visibleForTesting
+  Future<void> reconcileStartupHostConflicts({
+    AiShieldConflictDetector? detector,
+    Future<String?> Function({required bool mclashTunActive})?
+        externalTunDetector,
+    Future<int> Function({required Set<int> exclude})? cleanMixedPortFinder,
+  }) async {
+    final conflictDetector = detector ?? AiShieldConflictDetector();
+    var hasExternalMainConflict = false;
+    final homeProps = ref.read(beginnerHomeProvider);
+    final configuredAiPort = homeProps.aiShield.dedicatedPort;
+
+    if (ref.read(transientMixedPortOverrideProvider) == null) {
+      final configuredMixed = ref.read(patchClashConfigProvider).mixedPort;
+      final mainConflict = await conflictDetector.inspect(
+        port: configuredMixed,
+        ownedByMclash: _core.isPrivilegedHelperActive && isStart,
+      );
+      if (mainConflict.hasConflict) {
+        hasExternalMainConflict = true;
+        final findCleanMixed =
+            cleanMixedPortFinder ??
+            HostProxyEnvironmentScanner().findCleanMixedPort;
+        final freeMixed = await findCleanMixed(
+          exclude: {configuredMixed, configuredAiPort},
+        );
+        ref
+            .read(transientMixedPortOverrideProvider.notifier)
+            .setOverride(freeMixed);
+        commonPrint.log(
+          '[APP] 检测到主端口 :$configuredMixed 已被「${mainConflict.ownerLabel}」占用，已自动避让至空闲端口 :$freeMixed 启动',
+          logLevel: LogLevel.warning,
+        );
+        globalState.showNotifier(
+          '端口 :$configuredMixed 已被${mainConflict.ownerLabel}占用，已自动避让至 :$freeMixed 启动',
+        );
+      }
+    }
+
+    final pid = ref.read(currentProfileIdProvider);
+    final aiLaneActive =
+        pid != null &&
+        (homeProps.profiles['$pid']?.lanes.any(
+              (l) => l.scene == LaneScene.ai && l.enable,
+            ) ??
+            false);
+    if (aiLaneActive &&
+        homeProps.aiShield.dedicatedIngressEnabled &&
+        ref.read(transientAiPortOverrideProvider) == null) {
+      final aiConflict = await conflictDetector.inspect(
+        port: configuredAiPort,
+        ownedByMclash: _core.isPrivilegedHelperActive && isStart,
+      );
+      if (aiConflict.hasConflict) {
+        final freeAiPort = aiConflict.suggestedBackupPort;
+        ref
+            .read(transientAiPortOverrideProvider.notifier)
+            .setOverride(freeAiPort);
+        ref.read(aiShieldRuntimeProvider.notifier).recordActivePort(freeAiPort);
+        commonPrint.log(
+          '[AI-SHIELD] 检测到 AI 专口 :$configuredAiPort 已被「${aiConflict.ownerLabel}」占用，已自动避让至空闲专口 :$freeAiPort 启动',
+          logLevel: LogLevel.warning,
+        );
+        globalState.showNotifier(
+          'AI 专口 :$configuredAiPort 已被${aiConflict.ownerLabel}占用，已自动避让至 :$freeAiPort 启动',
+        );
+      }
+    }
+
+    if (ref.read(patchClashConfigProvider).tun.enable &&
+        !ref.read(realTunEnableProvider)) {
+      final detectTun =
+          externalTunDetector ??
+          AiShieldConflictDetector.detectExternalTunConflict;
+      final externalTun = await detectTun(mclashTunActive: false);
+      if (externalTun != null) {
+        // 仅在本次运行会话降级 tun.enable，保留 preferredMode='deep'，以便关闭外部软件后自动恢复深度代理。
+        ref
+            .read(patchClashConfigProvider.notifier)
+            .update((s) => s.copyWith.tun(enable: false));
+        if (!hasExternalMainConflict &&
+            ref.read(patchClashConfigProvider).mode == Mode.rule &&
+            !isStandaloneAiBootstrapProfile()) {
+          ref
+              .read(networkSettingProvider.notifier)
+              .update((s) => s.copyWith(systemProxy: true));
+        }
+        commonPrint.log(
+          '[TUN] 启动前检测到外部活动虚拟网卡 ($externalTun)，本次自动降级为无冲突并存模式运行（保留 preferredMode=${homeProps.preferredMode}）',
+          logLevel: LogLevel.warning,
+        );
+        globalState.showNotifier(
+          '检测到其他代理虚拟网卡（$externalTun）运行中，本次已自动以并存模式启动；关闭对方 TUN 后重开即可恢复深度代理',
+        );
+      }
     }
   }
 
@@ -1072,7 +1151,11 @@ class SetupAction extends _$SetupAction {
       rules.addAll(setupState.rules);
     }
     final mixedPortOverride = ref.read(transientMixedPortOverrideProvider);
+    final aiPortOverride = ref.read(transientAiPortOverrideProvider);
     final beginnerHome = ref.read(beginnerHomeProvider);
+    final effectiveAiShield = aiPortOverride != null
+        ? beginnerHome.aiShield.copyWith(dedicatedPort: aiPortOverride)
+        : beginnerHome.aiShield;
     final realPatchConfig = patchConfig.copyWith(
       mode: _stagingAiOutboundMode ?? patchConfig.mode,
       mixedPort: mixedPortOverride ?? patchConfig.mixedPort,
@@ -1121,7 +1204,7 @@ class SetupAction extends _$SetupAction {
         addedRules: addedRules,
         defaultUA: defaultUA,
         lanes: lanes,
-        aiShield: beginnerHome.aiShield,
+        aiShield: effectiveAiShield,
         aiShieldVerifiedBackupProxies: aiBackups,
         preferredRelayProxy: preferredRelay,
         defaultTunDnsMode: system.isMacOS

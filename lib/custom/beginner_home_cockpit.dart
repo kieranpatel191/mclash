@@ -239,16 +239,20 @@ class _MclashMinimalTopBar extends ConsumerWidget {
           ],
           const SizedBox(width: 6),
           MorewaterHoverPopover(
-            title: '五跳水脉与端口冲突声呐',
-            message: '自动检测本机代理端口占用、外部虚拟网卡与 AI 出口健康状态，异常时支持一键无损疏通。',
+            title: '代理链路与端口冲突检测',
+            message: '自动检测本机代理端口占用、虚拟网卡状态与 AI 出口连通性，发现异常可一键自动修复。',
             preferBelow: true,
             targetAnchor: Alignment.bottomRight,
             followerAnchor: Alignment.topRight,
             child: MorewaterStateCapsule(
               key: const ValueKey('home-top-diagnostics-pill'),
               label: hasAnyDiagAlert
-                  ? '待疏通'
-                  : (isCompactTopBar ? '体检' : '水脉畅通'),
+                  ? '待处理'
+                  : (isCompactTopBar
+                        ? '状态'
+                        : (coreStatus == CoreStatus.connected
+                              ? '代理正常'
+                              : '连接检测')),
               tone: hasAnyDiagAlert
                   ? MorewaterCapsuleTone.warn
                   : (coreStatus == CoreStatus.connected

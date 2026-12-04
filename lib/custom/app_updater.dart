@@ -509,8 +509,8 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
     if (ok) {
       globalState.showNotifier(
         Platform.isMacOS
-            ? 'SHA-256 校验通过 · 已挂载 DMG 安装包，拖入 Applications 覆盖即可完成升级'
-            : 'SHA-256 校验通过 · 已启动安装程序，按提示完成覆盖升级即可',
+            ? 'SHA-256 校验通过 · 已挂载 DMG：请先退出当前 Mclash（菜单栏图标右键退出），再拖入 Applications 覆盖安装'
+            : 'SHA-256 校验通过 · 已启动覆盖升级程序（自动清理旧残留缓存并保留全部订阅）',
       );
     }
     return ok;
@@ -772,7 +772,7 @@ class AppUpdateCenterPanel extends ConsumerWidget {
                 ),
               ] else ...[
                 Text(
-                  '当前客户端与官方稳定通道保持同步。升级覆盖安装时，所有订阅配置、节点测速记录与 AI 护航策略均物理隔离保留，不会丢失。',
+                  '当前客户端与官方稳定通道保持同步。升级覆盖安装时，所有订阅配置、节点测速记录与 AI 护航策略均物理隔离保留，并会在首次启动时自动自愈清理历史 Fake-IP 脏缓存。',
                   style: TextStyle(color: theme.soft, fontSize: 12.8, height: 1.5),
                 ),
               ],

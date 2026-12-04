@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
@@ -828,14 +829,15 @@ void main() {
 
       await tester.tap(find.text('三层防线与选线 ›'));
       await tester.pumpAndSettle();
-      expect(find.text('‹ 返回实时总汇'), findsOneWidget);
+      expect(find.text('‹ 返回护航主页'), findsOneWidget);
       expect(find.text('驾驶舱总览'), findsOneWidget);
       expect(find.text('纯净度与 IP 体检'), findsOneWidget);
       expect(find.text('三层防线与选线'), findsOneWidget);
       expect(find.text('AI 应用与启动'), findsOneWidget);
       expect(find.text('四层遥测静默'), findsOneWidget);
       expect(find.text('动态日志与快照'), findsOneWidget);
-      expect(find.text('同国高洁净备线自动接替'), findsOneWidget);
+      expect(find.text('同国高洁净备线自动接替'), findsNothing);
+      expect(find.textContaining('严格单点锁定'), findsOneWidget);
       expect(find.textContaining(':27890'), findsWidgets);
 
       // Redline #2: Zero occurrence of "SSAFE" anywhere in UI text!
@@ -2315,7 +2317,462 @@ void main() {
         expect(List<String>.from(brokenDns['fake-ip-filter'] as List), isNot(contains('+.chatgpt.com')));
       },
     );
+
+    test(
+      'v0.9.21 Windows TUN promotes legacy mixed stack to gvisor and registers firewall allow rules',
+      () {
+        const legacyTun = Tun(enable: true, stack: TunStack.mixed);
+        final winRealTun = legacyTun.getRealTun(
+          RouteMode.config,
+          isWindowsOverride: true,
+        );
+        expect(winRealTun.stack, TunStack.gvisor);
+        expect(winRealTun.autoRoute, isTrue);
+        expect(winRealTun.strictRoute, isTrue);
+
+        // Explicit system stack chosen by an advanced user is preserved.
+        const explicitSystemTun = Tun(enable: true, stack: TunStack.system);
+        expect(
+          explicitSystemTun
+              .getRealTun(RouteMode.config, isWindowsOverride: true)
+              .stack,
+          TunStack.system,
+        );
+
+        final ps = Windows.buildWindowsServiceRegistrationPowerShell(
+          serviceName: appHelperService,
+          helperExePath: r'C:\Program Files\Mclash\MclashHelperService.exe',
+          coreExePath: r'C:\Program Files\Mclash\FlClashCore.exe',
+          serviceAlreadyPresent: false,
+        );
+        expect(ps, contains("netsh.exe advfirewall firewall add rule name='Mclash Core' dir=in action=allow"));
+        expect(ps, contains("netsh.exe advfirewall firewall add rule name='Mclash Core' dir=out action=allow"));
+      },
+    );
+
+    test(
+      'v0.9.21 full Agent domain matrix routes Antigravity/OAuth/Turnstile/Codex/Cursor via Mclash-AI-Ingress even on MATCH,DIRECT bootstrap and strips parent fake-ip-filter wildcards',
+      () async {
+        final prepared = await makeRealProfileTask(
+          MakeRealProfileState(
+            profilesPath: '/tmp/profiles',
+            profileId: 99,
+            rawConfig: {
+              'mixed-port': 7890,
+              'mode': 'rule',
+              'dns': {
+                'enable': true,
+                'enhanced-mode': 'fake-ip',
+                'fake-ip-filter': [
+                  '+.googleapis.com',
+                  'geosite:google',
+                  'geosite:openai',
+                  '+.lan',
+                ],
+                'nameserver': ['https://doh.pub/dns-query'],
+              },
+              'proxies': [
+                {
+                  'name': 'US-Resi-01',
+                  'type': 'socks5',
+                  'server': '198.51.100.10',
+                  'port': 1080,
+                },
+              ],
+              'proxy-groups': [
+                {
+                  'name': 'PROXY',
+                  'type': 'select',
+                  'proxies': ['DIRECT'],
+                },
+              ],
+              'rule-providers': {
+                'gemini': {
+                  'type': 'http',
+                  'behavior': 'classical',
+                  'url': 'https://example.com/ruleset/gemini.yaml',
+                  'path': './ruleset/gemini.yaml',
+                },
+              },
+              'rules': ['RULE-SET,microsoft,DIRECT', 'MATCH,DIRECT'],
+            },
+            realPatchConfig: const PatchClashConfig(
+              mode: Mode.rule,
+              tun: Tun(enable: true),
+            ),
+            overrideDns: false,
+            appendSystemDns: false,
+            proxyGroups: const [],
+            rules: const [],
+            addedRules: [
+              Rule.parse('DOMAIN-SUFFIX,cncf.io,PROXY'),
+            ],
+            defaultUA: 'FlClash',
+            lanes: const [
+              ProxyLane(
+                scene: LaneScene.ai,
+                enable: true,
+                target: BeginnerProxyTarget(
+                  groupName: 'Mclash-AI-Ingress',
+                  proxyName: 'US-Resi-01',
+                  countryCode: 'US',
+                ),
+              ),
+            ],
+            aiShield: const AiShieldConfig(),
+          ),
+        );
+
+        final doc = loadYaml(prepared.yaml) as YamlMap;
+        final rules = List<String>.from(doc['rules'] as List);
+        for (final host in const [
+          'daily-cloudcode-pa.googleapis.com',
+          'cloudcode-pa.googleapis.com',
+          'autopush-cloudcode-pa.googleapis.com',
+          'antigravity-pa.googleapis.com',
+          'cloudaicompanion.googleapis.com',
+          'aiplatform.googleapis.com',
+          'oauth2.googleapis.com',
+          'accounts.google.com',
+          'anthropic.auth0.com',
+          'challenges.cloudflare.com',
+          'chatgpt.site',
+          'chatgpt-team.site',
+          'chatgpt.livekit.cloud',
+          'oaisidekickupdates.blob.core.windows.net',
+          'openaiapi-site.azureedge.net',
+          'cursorapi.com',
+          'windsurf.com',
+          'githubcopilot.com',
+          'copilot-proxy.githubusercontent.com',
+          'api.statsig.com',
+          'events.statsigapi.net',
+          'featuregates.org',
+          'stripe.com',
+        ]) {
+          final aiIdx = rules.indexOf('DOMAIN-SUFFIX,$host,Mclash-AI-Ingress');
+          final msIdx = rules.indexOf('RULE-SET,microsoft,DIRECT');
+          expect(
+            aiIdx,
+            greaterThanOrEqualTo(0),
+            reason: '$host must route to Mclash-AI-Ingress above MATCH,DIRECT',
+          );
+          expect(
+            aiIdx,
+            lessThan(msIdx),
+            reason: '$host must precede RULE-SET,microsoft,DIRECT',
+          );
+        }
+        // Subscription's existing gemini rule-provider is automatically elevated to Mclash-AI-Ingress
+        expect(rules, contains('RULE-SET,gemini,Mclash-AI-Ingress'));
+        // Broad non-AI Google domains must NOT be sucked into metered residential AI proxy
+        expect(rules, isNot(contains('DOMAIN-SUFFIX,youtube.com,Mclash-AI-Ingress')));
+        expect(rules, isNot(contains('DOMAIN-SUFFIX,google.com,Mclash-AI-Ingress')));
+        // Windows .exe telemetry process blocks must exist
+        expect(
+          rules,
+          contains(
+            'AND,((DOMAIN,play.googleapis.com),(PROCESS-NAME,language_server_windows_x64.exe)),REJECT',
+          ),
+        );
+        expect(
+          rules,
+          contains(
+            'AND,((DOMAIN,play.googleapis.com),(PROCESS-NAME,Antigravity.exe)),REJECT',
+          ),
+        );
+        // cncf.io custom rule must NOT accidentally delete DOMAIN-SUFFIX,cn,DIRECT
+        expect(rules, contains('DOMAIN-SUFFIX,cn,DIRECT'));
+
+        // Parent wildcards +.googleapis.com and geosite:google must be stripped from fake-ip-filter
+        final dns = doc['dns'] as YamlMap;
+        final fakeFilter = List<String>.from(dns['fake-ip-filter'] as List);
+        expect(fakeFilter, isNot(contains('+.googleapis.com')));
+        expect(fakeFilter, isNot(contains('geosite:google')));
+        expect(fakeFilter, isNot(contains('geosite:openai')));
+        expect(fakeFilter, contains('+.lan'));
+      },
+    );
+
+    test(
+      'v0.9.21 residential same-IP sibling priority & grade isolation prevents 38.114.x.x datacenter drift',
+      () {
+        final container = ProviderContainer(
+          overrides: [
+            currentProfileIdProvider.overrideWithValue(1),
+            smartProxyCandidatesProvider('US').overrideWith(
+              (_) => const [
+                SmartProxyCandidate(
+                  profileId: '1',
+                  groupName: '🇺🇸洛杉矶家宽 IP ①',
+                  proxyName: '🇺🇸洛杉矶家宽 IP 108.241.85.47 ①',
+                  countryCode: 'US',
+                ),
+                SmartProxyCandidate(
+                  profileId: '1',
+                  groupName: '🇺🇸洛杉矶家宽 IP ①',
+                  proxyName: '🇺🇸洛杉矶家宽 IP 108.241.85.47 ②',
+                  countryCode: 'US',
+                ),
+                SmartProxyCandidate(
+                  profileId: '1',
+                  groupName: '🇺🇸洛杉矶家宽 IP ②',
+                  proxyName: '🇺🇸洛杉矶家宽 IP 108.241.85.47 ③',
+                  countryCode: 'US',
+                ),
+                SmartProxyCandidate(
+                  profileId: '1',
+                  groupName: '🇺🇸洛杉矶原生 IP ①',
+                  proxyName: '🇺🇸洛杉矶原生 IP 38.114.89.22 ①',
+                  countryCode: 'US',
+                ),
+                SmartProxyCandidate(
+                  profileId: '1',
+                  groupName: '🇺🇸洛杉矶原生 IP ①',
+                  proxyName: '🇺🇸洛杉矶原生 IP 38.114.90.122 ②',
+                  countryCode: 'US',
+                ),
+              ],
+            ),
+            beginnerHomeProvider.overrideWithValue(
+              const BeginnerHomeProps(
+                aiShield: AiShieldConfig(allowSameCountryFailover: true),
+                profiles: {
+                  '1': BeginnerProfilePreset(
+                    lanes: [
+                      ProxyLane(
+                        scene: LaneScene.ai,
+                        enable: true,
+                        target: BeginnerProxyTarget(
+                          groupName: '🇺🇸洛杉矶家宽 IP ①',
+                          proxyName: '🇺🇸洛杉矶家宽 IP 108.241.85.47 ①',
+                          countryCode: 'US',
+                        ),
+                      ),
+                    ],
+                  ),
+                },
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final backups = container.read(aiShieldVerifiedBackupsProvider(1));
+        expect(
+          backups,
+          equals([
+            '🇺🇸洛杉矶家宽 IP 108.241.85.47 ②',
+            '🇺🇸洛杉矶家宽 IP 108.241.85.47 ③',
+          ]),
+        );
+        expect(backups, isNot(contains('🇺🇸洛杉矶原生 IP 38.114.89.22 ①')));
+        expect(backups, isNot(contains('🇺🇸洛杉矶原生 IP 38.114.90.122 ②')));
+      },
+    );
+
+    test(
+      'v0.9.21 startup grace avoids false circuitBroken, 2-strike absorbs single probe blip, and kill-switch closes only AI sockets',
+      () async {
+        final selectiveCore = _SelectiveKillCore();
+        final testCore = CoreController.test(selectiveCore);
+        final fakeSetup = _FakeSetupAction();
+        var auditCallCount = 0;
+
+        final container = ProviderContainer(
+          overrides: [
+            aiShieldCoreProvider.overrideWithValue(testCore),
+            currentProfileIdProvider.overrideWithValue(1),
+            profilesProvider.overrideWith(_TestProfiles.new),
+            runTimeProvider.overrideWithValue(1000),
+            setupActionProvider.overrideWith(() => fakeSetup),
+            groupsProvider.overrideWithValue(const []),
+            aiShieldAuditServiceProvider.overrideWithValue(
+              AiShieldAuditService(
+                httpGet: (uri, {required proxyPort, required timeout}) async {
+                  if (uri.host == 'api.ipapi.is') {
+                    auditCallCount++;
+                    // Probe #1 returns transient restricted HK; Probe #2 (retry) returns clean US!
+                    final isTransientBlip = auditCallCount == 1;
+                    return (
+                      statusCode: 200,
+                      body: isTransientBlip
+                          ? '{"location": {"country_code": "HK"}, "is_datacenter": false}'
+                          : '{"location": {"country_code": "US"}, "is_datacenter": false}',
+                      latencyMs: 25,
+                    );
+                  }
+                  return (
+                    statusCode: 200,
+                    body: 'ip=198.51.100.8\nloc=US\ncolo=LAX\n',
+                    latencyMs: 20,
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+        addTearDown(() {
+          CoreController.resetInstance();
+          container.dispose();
+        });
+
+        container.read(beginnerHomeProvider.notifier).update(
+          (s) => s.copyWith(
+            profiles: const {
+              '1': BeginnerProfilePreset(
+                lanes: [
+                  ProxyLane(
+                    scene: LaneScene.ai,
+                    enable: true,
+                    target: BeginnerProxyTarget(
+                      groupName: 'PROXY',
+                      proxyName: 'US-Clean-01',
+                      countryCode: 'US',
+                    ),
+                  ),
+                ],
+              ),
+            },
+          ),
+        );
+
+        // 1) During startup/reload grace window when groupsProvider is still empty, status stays starting (not circuitBroken)
+        container.read(aiShieldRuntimeProvider.notifier).markTransitionGrace();
+        expect(
+          container.read(aiShieldLiveSummaryProvider).status,
+          AiShieldChannelStatus.starting,
+        );
+
+        // 2) Single transient restricted-region probe blip is absorbed on 2nd confirmation probe
+        await container.read(aiShieldControllerProvider).runAuditAndEnforceGate();
+        expect(auditCallCount, 2);
+        expect(container.read(aiShieldConfigProvider).emergencyKillSwitch, isFalse);
+
+        // 3) Manual engageEmergencyKillSwitch surgically closes ONLY AI connections, sparing WeChat & SSH
+        await container.read(aiShieldControllerProvider).engageEmergencyKillSwitch();
+        expect(container.read(aiShieldConfigProvider).emergencyKillSwitch, isTrue);
+        expect(selectiveCore.globalCloseAllCalls, 0);
+        expect(
+          selectiveCore.closedConnectionIds,
+          unorderedEquals(['conn-ai-claude', 'conn-ai-antigravity']),
+        );
+        expect(selectiveCore.closedConnectionIds, isNot(contains('conn-wechat')));
+        expect(selectiveCore.closedConnectionIds, isNot(contains('conn-ssh')));
+      },
+    );
   });
+}
+
+class _SelectiveKillCore extends CoreHandlerInterface {
+  int globalCloseAllCalls = 0;
+  final List<String> closedConnectionIds = <String>[];
+
+  @override
+  Future<String> getConnections() async {
+    return jsonEncode({
+      'connections': [
+        {
+          'id': 'conn-ai-claude',
+          'upload': 100,
+          'download': 200,
+          'start': '2026-12-04T08:00:00Z',
+          'chains': ['US-Clean-01', 'Mclash-AI-Ingress'],
+          'rule': 'DomainSuffix',
+          'rulePayload': 'claude.ai',
+          'metadata': {
+            'uid': 501,
+            'network': 'tcp',
+            'sourceIP': '127.0.0.1',
+            'sourcePort': '51001',
+            'destinationIP': '198.18.0.20',
+            'destinationPort': '443',
+            'host': 'claude.ai',
+            'process': 'Claude',
+            'remoteDestination': '',
+          },
+        },
+        {
+          'id': 'conn-ai-antigravity',
+          'upload': 120,
+          'download': 300,
+          'start': '2026-12-04T08:00:01Z',
+          'chains': ['DIRECT'],
+          'rule': 'Match',
+          'rulePayload': '',
+          'metadata': {
+            'uid': 501,
+            'network': 'tcp',
+            'sourceIP': '198.18.0.1',
+            'sourcePort': '51002',
+            'destinationIP': '198.18.0.76',
+            'destinationPort': '443',
+            'host': 'daily-cloudcode-pa.googleapis.com',
+            'process': 'language_server_windows_x64.exe',
+            'remoteDestination': '',
+          },
+        },
+        {
+          'id': 'conn-wechat',
+          'upload': 50,
+          'download': 500,
+          'start': '2026-12-04T08:00:02Z',
+          'chains': ['DIRECT'],
+          'rule': 'DomainSuffix',
+          'rulePayload': 'weixin.qq.com',
+          'metadata': {
+            'uid': 501,
+            'network': 'tcp',
+            'sourceIP': '198.18.0.1',
+            'sourcePort': '51003',
+            'destinationIP': '183.3.226.35',
+            'destinationPort': '443',
+            'host': 'mmsns.qpic.cn',
+            'process': 'WeChat',
+            'remoteDestination': '',
+          },
+        },
+        {
+          'id': 'conn-ssh',
+          'upload': 40,
+          'download': 40,
+          'start': '2026-12-04T08:00:03Z',
+          'chains': ['PROXY'],
+          'rule': 'Match',
+          'rulePayload': '',
+          'metadata': {
+            'uid': 501,
+            'network': 'tcp',
+            'sourceIP': '198.18.0.1',
+            'sourcePort': '51004',
+            'destinationIP': '203.0.113.99',
+            'destinationPort': '22',
+            'host': '',
+            'process': 'ssh',
+            'remoteDestination': '',
+          },
+        },
+      ],
+    });
+  }
+
+  @override
+  Future<bool> closeConnection(String id) async {
+    closedConnectionIds.add(id);
+    return true;
+  }
+
+  @override
+  Future<bool> closeConnections() async {
+    globalCloseAllCalls++;
+    return true;
+  }
+
+  @override
+  Future<String> validateConfig(String path) async => '';
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _StubbornSandboxHostBridge extends Phase1HostProtectionBridge {

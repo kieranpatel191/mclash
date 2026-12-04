@@ -479,36 +479,20 @@ class AiDefenseChannelsTab extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '节点故障时的容灾策略（均严格禁止跨国与禁止退回本地网络）',
+                '单家宽防漂移容灾策略（永远锁定唯一出口 IP，禁止切备线或退回本地网络）',
                 style: TextStyle(color: theme.muted, fontSize: 10.5),
               ),
               const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: _segmentPill(
-                      theme: theme,
-                      active: !cfg.allowSameCountryFailover,
-                      label: '严格单点锁定（断线即熔断）',
-                      onTap: () => ctrl.updateShieldConfig(
+              _segmentPill(
+                theme: theme,
+                active: true,
+                label: '严格单点锁定（掉线即 REJECT 熔断 · 零 IP 漂移）',
+                onTap: cfg.allowSameCountryFailover
+                    ? () => ctrl.updateShieldConfig(
                         (s) => s.copyWith(allowSameCountryFailover: false),
                         context: context,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _segmentPill(
-                      theme: theme,
-                      active: cfg.allowSameCountryFailover,
-                      label: '同国高洁净备线自动接替',
-                      onTap: () => ctrl.updateShieldConfig(
-                        (s) => s.copyWith(allowSameCountryFailover: true),
-                        context: context,
-                      ),
-                    ),
-                  ),
-                ],
+                      )
+                    : () {},
               ),
             ],
           ),

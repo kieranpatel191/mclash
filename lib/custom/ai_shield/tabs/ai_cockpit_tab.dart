@@ -56,8 +56,10 @@ class _AiCockpitTabState extends ConsumerState<AiCockpitTab> {
     final host = runtime.hostSnapshot;
 
     // 当自动断网保护跳闸时，通过监听状态跃迁将工作区切换至「③ 自动断网保护」，保持 build() 纯声明式无状态突变。
+    // 仅当真正触发手动/防漏紧急拉闸（emergencyKillSwitch == true）时才自动展开板块 ③；
+    // 普通节点探活超时绝不自动跳到「自动断网保护总开关」，杜绝诱导用户误关防漏总保险丝！
     ref.listen<bool>(
-      aiCockpitComputedProvider.select((s) => s.circuitTripped),
+      aiShieldLiveSummaryProvider.select((s) => s.emergencyKillSwitch),
       (prev, next) {
         if (next && prev != true && mounted) {
           setState(() {
@@ -67,6 +69,9 @@ class _AiCockpitTabState extends ConsumerState<AiCockpitTab> {
         } else if (!next && _wasTripped && mounted) {
           setState(() {
             _wasTripped = false;
+            if (_selectedNode == AiMasterStageNode.killSwitch) {
+              _selectedNode = null;
+            }
           });
         }
       },
@@ -699,15 +704,10 @@ class _ActivePillarWorkspace extends ConsumerWidget {
               left: '终端与桌面端防直连穿透',
               right: '专口 + 顶层规则双锁',
             ),
-          _toggleRow(
-            title: '同国高洁净备线自动接替（默认关闭以严格锁单 IP）',
-            enabled: cfg.allowSameCountryFailover,
-            onTap: () => ctrl.updateShieldConfig(
-              (c) => c.copyWith(
-                allowSameCountryFailover: !c.allowSameCountryFailover,
-              ),
-              context: context,
-            ),
+          _kvRow(
+            left: '单家宽唯一出口防漂移策略',
+            right: '严格单点锁定 · 宁断勿漂移',
+            rightColor: theme.aqua,
           ),
         ],
       ),

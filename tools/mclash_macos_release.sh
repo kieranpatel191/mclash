@@ -269,43 +269,51 @@ assert_bundle_architectures() {
 
 sign_app_bundle() {
   local app_bundle="$1"
-  xattr -cr "$app_bundle"
-  sign_embedded_helper_archives "$app_bundle"
+  (
+    set -euo pipefail
+    xattr -cr "$app_bundle"
+    sign_embedded_helper_archives "$app_bundle"
 
-  echo "Signing nested code in $app_bundle..."
-  if [[ -d "$app_bundle/Contents/Frameworks" ]]; then
-    while IFS= read -r -d '' framework; do
-      sign_code "$framework"
-    done < <(find "$app_bundle/Contents/Frameworks" -type d -name '*.framework' -print0)
-  fi
-  while IFS= read -r -d '' bundle; do
-    sign_code "$bundle"
-  done < <(find "$app_bundle/Contents" -type d -name '*.bundle' -print0)
+    echo "Signing nested code in $app_bundle..."
+    if [[ -d "$app_bundle/Contents/Frameworks" ]]; then
+      while IFS= read -r -d '' framework; do
+        sign_code "$framework"
+      done < <(find "$app_bundle/Contents/Frameworks" -type d -name '*.framework' -print0)
+    fi
+    while IFS= read -r -d '' bundle; do
+      sign_code "$bundle"
+    done < <(find "$app_bundle/Contents" -type d -name '*.bundle' -print0)
 
-  if [[ -x "$app_bundle/Contents/MacOS/FlClashCore" ]]; then
-    codesign_retry --force "$(ts_flag)" --options runtime \
-      --identifier com.follow.mclash.core --sign "$IDENTITY" \
-      "$app_bundle/Contents/MacOS/FlClashCore"
-    dart tools/mclash_helper_policy_smoke.dart "$app_bundle/Contents/MacOS/FlClashCore"
-  fi
-  if [[ -x "$app_bundle/Contents/Helpers/ssafe-engine" ]]; then
-    codesign_retry --force "$(ts_flag)" --options runtime \
-      --identifier com.follow.mclash.host-engine --sign "$IDENTITY" \
-      "$app_bundle/Contents/Helpers/ssafe-engine"
-  fi
-  python3 tools/mclash_build_manifest.py "$app_bundle"
+    if [[ -x "$app_bundle/Contents/MacOS/FlClashCore" ]]; then
+      codesign_retry --force "$(ts_flag)" --options runtime \
+        --identifier com.follow.mclash.core --sign "$IDENTITY" \
+        "$app_bundle/Contents/MacOS/FlClashCore"
+      dart tools/mclash_helper_policy_smoke.dart "$app_bundle/Contents/MacOS/FlClashCore"
+    fi
+    if [[ -x "$app_bundle/Contents/Helpers/ssafe-engine" ]]; then
+      codesign_retry --force "$(ts_flag)" --options runtime \
+        --identifier com.follow.mclash.host-engine --sign "$IDENTITY" \
+        "$app_bundle/Contents/Helpers/ssafe-engine"
+    fi
+    python3 tools/mclash_build_manifest.py "$app_bundle"
 
-  echo "Signing outer app bundle ($app_bundle)..."
-  codesign_retry \
-    --force \
-    "$(ts_flag)" \
-    --options runtime \
-    --entitlements "$ENTITLEMENTS" \
-    --sign "$IDENTITY" \
-    "$app_bundle"
+    echo "Signing outer app bundle ($app_bundle)..."
+    codesign_retry \
+      --force \
+      "$(ts_flag)" \
+      --options runtime \
+      --entitlements "$ENTITLEMENTS" \
+      --sign "$IDENTITY" \
+      "$app_bundle"
 
-  echo "Verifying app signature ($app_bundle)..."
-  codesign --verify --deep --strict --verbose=2 "$app_bundle"
+    echo "Verifying app signature ($app_bundle)..."
+    codesign --verify --deep --strict --verbose=2 "$app_bundle"
+  ) || {
+    local rc=$?
+    echo "[SIGN-GUARD] Failed to seal/verify $app_bundle (exit=$rc); purging unsealed bundle so it can never be installed." >&2
+    rm -rf "$app_bundle"
+    return "$rc"
+  }
 }
 
 notarize_and_package_flavor() {

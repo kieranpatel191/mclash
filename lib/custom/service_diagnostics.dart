@@ -620,7 +620,7 @@ class _ServiceDiagnosticsModalShell extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  '深海水脉体检 · 端口声呐',
+                                  '代理连接诊断 · 端口冲突检测',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -632,7 +632,7 @@ class _ServiceDiagnosticsModalShell extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '五跳水脉流向实时声呐 · 本机其他梯子进程与端口冲突一键避让',
+                                  '本地到出口全链路状态检测 · 本机其他代理软件与端口冲突一键避让',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -831,6 +831,7 @@ class _ServiceDiagnosticsBodyState
     }
     if (radar.aiPortConflict != null) {
       final newAiPort = radar.suggestedFreeAiPort;
+      ref.read(transientAiPortOverrideProvider.notifier).setOverride(null);
       ref
           .read(beginnerHomeProvider.notifier)
           .update(
@@ -852,7 +853,7 @@ class _ServiceDiagnosticsBodyState
           .read(setupActionProvider.notifier)
           .applyProfile(force: true, silence: true);
     }
-    globalState.showNotifier('已自动避让冲突端口并疏通代理环境');
+    globalState.showNotifier('已自动避让冲突端口并修复代理环境');
     await _refreshSnapshot();
   }
 
@@ -926,8 +927,8 @@ class _ServiceDiagnosticsBodyState
           _MorewaterSegmentedTabs(
             activeIndex: _activePane,
             labels: [
-              '五跳水脉',
-              radarIssueCount > 0 ? '端口声呐 ($radarIssueCount项冲突)' : '端口声呐',
+              '代理链路',
+              radarIssueCount > 0 ? '端口检测 ($radarIssueCount项冲突)' : '端口检测',
               serviceLogBuffer.problemCount > 0
                   ? '事件日志 (${serviceLogBuffer.problemCount})'
                   : '事件日志',
@@ -945,7 +946,7 @@ class _ServiceDiagnosticsBodyState
             children: [
               MorewaterStateCapsule(
                 key: const ValueKey('diag-rescan-radar-btn'),
-                label: _loadingSnapshot ? '声呐扫描中…' : '重新扫描',
+                label: _loadingSnapshot ? '正在检测…' : '重新检测',
                 tone: _loadingSnapshot
                     ? MorewaterCapsuleTone.active
                     : MorewaterCapsuleTone.idle,
@@ -1143,7 +1144,7 @@ class _ServiceDiagnosticsBodyState
                       child: Center(
                         child: Text(
                           _filter == DiagnosticLogFilter.problems
-                              ? '当前没有错误或告警记录，五跳水脉运行平稳'
+                              ? '当前没有错误或告警记录，代理链路运行正常'
                               : '当前筛选下暂无事件日志',
                           style: TextStyle(
                             color: theme.muted,
@@ -1269,7 +1270,7 @@ class _ServiceDiagnosticsBodyState
               : '尚未添加机场订阅或独立家宽 IP。您可以导入机场订阅，或直接粘贴单条家宽 IP 开启 AI 护航。');
 
     return _LedgerRowData(
-      stepLabel: '第 1 跳 · 代理内核与线路底座',
+      stepLabel: '1 · 代理内核与订阅线路',
       badge: statusBadge,
       state: severity,
       summary: summary,
@@ -1372,7 +1373,7 @@ class _ServiceDiagnosticsBodyState
     }
 
     return _LedgerRowData(
-      stepLabel: '第 2 跳 · 全机网络接管与虚拟网卡 (TUN)',
+      stepLabel: '2 · 系统代理与虚拟网卡 (TUN)',
       badge: badge,
       state: state,
       summary: summary,
@@ -1445,7 +1446,7 @@ class _ServiceDiagnosticsBodyState
     required bool tunBypassIntranet,
   }) {
     return _LedgerRowData(
-      stepLabel: '第 3 跳 · 企业内网 / 异地组网 / 开发工具兼容保护',
+      stepLabel: '3 · 局域网与开发工具直连保护',
       badge: null,
       state: tunBypassIntranet ? _HopState.ok : _HopState.warn,
       summary: tunBypassIntranet
@@ -1480,7 +1481,7 @@ class _ServiceDiagnosticsBodyState
   }) {
     if (!aiSummary.enabled) {
       return _LedgerRowData(
-        stepLabel: '第 4 跳 · AI 护航独立专口与前置跳板',
+        stepLabel: '4 · AI 独立专口与前置中转',
         badge: '按需未开启',
         state: _HopState.idle,
         summary:
@@ -1511,7 +1512,7 @@ class _ServiceDiagnosticsBodyState
       final conflict = aiRuntime.lastConflict;
       final backupPort = conflict?.suggestedBackupPort ?? 27891;
       return _LedgerRowData(
-        stepLabel: '第 4 跳 · AI 护航独立专口与前置跳板',
+        stepLabel: '4 · AI 独立专口与前置中转',
         badge: '专口 :${aiSummary.dedicatedPort} 被占用',
         state: _HopState.bad,
         summary:
@@ -1541,8 +1542,8 @@ class _ServiceDiagnosticsBodyState
     if (aiSummary.relayChainDead && aiSummary.activeCustomProxy != null) {
       final custom = aiSummary.activeCustomProxy!;
       return _LedgerRowData(
-        stepLabel: '第 4 跳 · AI 护航独立专口与前置跳板',
-        badge: '前置日常梯子跳板不通',
+        stepLabel: '4 · AI 独立专口与前置中转',
+        badge: '前置日常代理节点不通',
         state: _HopState.bad,
         summary:
             '您的独立家宽「${custom.name}」配置了经由日常梯子前置中转，但当前订阅里的日常节点全部不可用。请先换一条能通的日常节点，或一键改用本机直连重测。',
@@ -1576,7 +1577,7 @@ class _ServiceDiagnosticsBodyState
         ? '订阅节点直出'
         : (custom.relayViaDailyProxy ? '两跳中转（日常梯子 → 独立家宽）' : '独立代理本机直连');
     return _LedgerRowData(
-      stepLabel: '第 4 跳 · AI 护航独立专口与前置跳板',
+      stepLabel: '4 · AI 独立专口与前置中转',
       badge: '专口 :${aiSummary.dedicatedPort} 正常',
       state: _HopState.ok,
       summary:
@@ -1590,8 +1591,8 @@ class _ServiceDiagnosticsBodyState
   }) {
     if (!aiSummary.enabled) {
       return const _LedgerRowData(
-        stepLabel: '第 5 跳 · AI 出口纯净度与防封熔断闸门',
-        badge: '待命',
+        stepLabel: '5 · AI 出口地区与断网保护',
+        badge: '未开启',
         state: _HopState.idle,
         summary:
             '开启 AI 护航后，系统将自动核验出口地区合规性（拦截香港/大陆/俄等受限区）并在旧 IP 失效时自动拉闸防漏。',
@@ -1602,7 +1603,7 @@ class _ServiceDiagnosticsBodyState
     final purity = aiSummary.purity;
     if (aiSummary.emergencyKillSwitch) {
       return _LedgerRowData(
-        stepLabel: '第 5 跳 · AI 出口纯净度与防封熔断闸门',
+        stepLabel: '5 · AI 出口地区与断网保护',
         badge: '防封断网保护中 (可一键恢复)',
         state: _HopState.warn,
         summary: aiSummary.isManualKillSwitch
@@ -1626,7 +1627,7 @@ class _ServiceDiagnosticsBodyState
     }
     if (isBroken) {
       return _LedgerRowData(
-        stepLabel: '第 5 跳 · AI 出口纯净度与防封熔断闸门',
+        stepLabel: '5 · AI 出口地区与断网保护',
         badge: '防漏熔断保护中 (待换新代理)',
         state: _HopState.bad,
         summary:
@@ -1651,7 +1652,7 @@ class _ServiceDiagnosticsBodyState
         ? '纯净度评级 ${purity.tier.label} (${purity.score ?? "-"}分 · ${purity.lineTypeLabel})'
         : '尚未执行深度纯净度体检';
     return _LedgerRowData(
-      stepLabel: '第 5 跳 · AI 出口纯净度与防封熔断闸门',
+      stepLabel: '5 · AI 出口地区与断网保护',
       badge: '守护中 · ${aiSummary.exitCountry ?? "合规地区"}',
       state: _HopState.ok,
       summary:
@@ -1757,7 +1758,7 @@ class _ServiceDiagnosticsBodyState
             children: [
               if (issues > 0 && canAutoFix)
                 MorewaterPrimaryCta(
-                  label: '一键避让并疏通',
+                  label: '一键自动避让',
                   height: 32,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   onTap: () => _autoResolveAllRadarConflicts(
@@ -1767,7 +1768,7 @@ class _ServiceDiagnosticsBodyState
                 ),
               MorewaterMicroPill(
                 key: const ValueKey('diag-open-radar-tab-btn'),
-                label: issues > 0 ? '端口声呐详情 ›' : '查看本机活跃端口 ›',
+                label: issues > 0 ? '查看冲突端口 ›' : '查看本机活跃端口 ›',
                 accentColor: accent,
                 onTap: () => setState(() => _activePane = 1),
               ),
@@ -1845,7 +1846,7 @@ class _ServiceDiagnosticsBodyState
 
     return [
       _LedgerRowData(
-        stepLabel: '雷达 1 · 端口冲突检测与本机活跃代理端口',
+        stepLabel: '检测 1 · 端口冲突检测与本机活跃代理端口',
         badge: (mainConflict != null || aiConflict != null)
             ? '存在端口冲突'
             : '活跃 ${radar.activePorts.length} 个端口',
@@ -1895,6 +1896,9 @@ class _ServiceDiagnosticsBodyState
               onTap: () async {
                 final newAiPort = radar.suggestedFreeAiPort;
                 ref
+                    .read(transientAiPortOverrideProvider.notifier)
+                    .setOverride(null);
+                ref
                     .read(beginnerHomeProvider.notifier)
                     .update(
                       (s) => s.copyWith(
@@ -1914,9 +1918,9 @@ class _ServiceDiagnosticsBodyState
         ],
       ),
       _LedgerRowData(
-        stepLabel: '雷达 2 · 本机其他梯子 / 组网 VPN 进程识别',
+        stepLabel: '检测 2 · 本机其他代理 / VPN 软件识别',
         badge: radar.detectedClients.isEmpty
-            ? '无其他梯子'
+            ? '无其他代理软件'
             : '发现 ${radar.detectedClients.length} 款软件',
         state: radar.externalTunAdapter != null ? _HopState.warn : _HopState.ok,
         summary: radar.externalTunAdapter != null
@@ -1924,7 +1928,7 @@ class _ServiceDiagnosticsBodyState
             : clientSummary,
       ),
       _LedgerRowData(
-        stepLabel: '雷达 3 · 操作系统全局代理与“死代理断网”检测',
+        stepLabel: '检测 3 · 系统代理设置与残留断网检测',
         badge: sysProxy.summaryLabel,
         state: sysProxyState,
         summary: radar.residualStaticDns.isNotEmpty
@@ -1968,7 +1972,7 @@ class _ServiceDiagnosticsBodyState
         ],
       ),
       _LedgerRowData(
-        stepLabel: '雷达 4 · 终端命令行代理环境变量 (~/.zshrc) 检测',
+        stepLabel: '检测 4 · 终端命令行代理环境变量 (~/.zshrc) 检测',
         badge: shellEnv.summaryLabel,
         state: shellState,
         summary: shellEnv.detailExplanation,
@@ -2155,11 +2159,11 @@ class _HydroSonarWaterStage extends StatefulWidget {
 class _HydroSonarWaterStageState extends State<_HydroSonarWaterStage>
     with SingleTickerProviderStateMixin {
   static const List<String> _buoyTitles = [
-    '1 · 内核底座',
-    '2 · 网络接管',
-    '3 · 内网豁免',
+    '1 · 代理内核',
+    '2 · 代理模式',
+    '3 · 局域网直连',
     '4 · AI 专口',
-    '5 · 出口闸门',
+    '5 · 出口保护',
   ];
 
   late final AnimationController _ctrl;
@@ -2199,10 +2203,10 @@ class _HydroSonarWaterStageState extends State<_HydroSonarWaterStage>
   }
 
   String _shortStateWord(_HopState s) => switch (s) {
-    _HopState.ok => '畅通',
-    _HopState.warn => '待疏通',
-    _HopState.bad => '阻断',
-    _HopState.idle => '待命',
+    _HopState.ok => '正常',
+    _HopState.warn => '待处理',
+    _HopState.bad => '异常',
+    _HopState.idle => '未开启',
   };
 
   @override

@@ -19,6 +19,8 @@ Primary customization surface:
 - `lib/custom/smart_proxy/` — same-country smart selection, failover scoring, probe planning, and recommendation logic.
 - `lib/models/config.dart` — `BeginnerHomeProps`, `BeginnerProxyTarget`, and `AiShieldConfig` config models.
 - `lib/database/smart_proxy_probe_records.dart` — local-only probe history for smart proxy scoring (`idx_probe_created_at` indexed).
+- `lib/custom/upgrade_self_heal.dart` — one-time build-upgrade self-heal (flushes stale Fake-IP `cache.db`, `<16B` corrupted `.mrs` files, and stuck kill-switch/TUN flags while preserving SQLite profiles).
+- `tools/mclash-agent` — zero-dependency Python 3 stdlib CLI (`schema`, `status`, `install`, `bootstrap`, `config`, `doctor`, `fix-env`) bundled inside macOS app and repo for Claude Code, Codex, Antigravity, and Cursor agents.
 - `tools/mclash_agent_config.dart` — dry-run-first local JSON/plist config CLI with schema & region/port validation for Codex or other agents.
 
 Important product rules:
@@ -35,7 +37,8 @@ Important product rules:
   do not inject a duplicate group. Confirm the effective selection and mode, await the current profile's
   `selectedMap` persistence, and honor connection-reset preferences before reporting success.
 - Switching from `日常代理` to `深度代理` (TUN) must be atomic (`SetupAction.setTunEnabledAtomically` + `withStatusTransaction`): keep active `systemProxy` enabled until TUN authorization and listener startup succeed (`realTunEnable == true`), then disable `systemProxy` and re-claim `SmartProxyPolicy.deep` ownership; on cancellation or failure, roll back to the active daily state without dropping connectivity.
-- Enabling `AI 护航` promotes to `深度代理` (TUN) + `Mode.rule` by default (unless an external TUN conflict leads the user to choose `:27890` coexistence mode), and `LaneScene.ai` is strictly Fail-Closed (`REJECT` + `rcode://refused` when `strictFailClosed` / `emergencyKillSwitch` is active; never `DIRECT`).
+- Enabling `AI 护航` promotes to `深度代理` (TUN) + `Mode.rule` by default (unless an external TUN conflict leads the user/startup shield to run in coexistence mode), locks strictly to a single exit (`allowSameCountryFailover: false` enforced by default; `[pinnedNode, 'REJECT']`), and `LaneScene.ai` is strictly Fail-Closed (`REJECT` + `rcode://refused` when `strictFailClosed` / `emergencyKillSwitch` is active; never `DIRECT`).
+- On Windows, TUN defaults to `TunStack.gvisor` (`Config.realFromJson` & `TunExt.getRealTun` auto-promote legacy `mixed` -> `gvisor` to avoid WFP Winsock inbound drops on Public networks), with idempotent `FlClashCore.exe` inbound/outbound Windows Firewall rules registered by installer, UAC script, and `MclashHelperService`.
 - Temporary files passed to the Go core (`appPath.tempDir` / `CoreController.validateConfig`) must reside under `<homeDirPath>/temp` so `os.Root` (`core/data_scope.go`) accepts them across macOS, Windows, and Linux.
 - On macOS, TUN DNS uses `mihomo v1.19.34+` native `SCDynamicStore` (`tun.dns-mode: "native"`), never `networksetup -setdnsservers` mutations, and `CoreController.init` grants inherited APFS user ACLs on `homeDirPath` before starting a setuid-root helper.
 - App branding is `Mclash`; the logo source is the morewater circle + blue wave mark. Keep app icons, in-app logo, and
@@ -45,7 +48,7 @@ Project documentation follows a **4-tier Progressive Disclosure (`L0 → L3`)** 
 
 - **L0 Hub & Handoff**:
   - `docs/zh-CN/README.md` — master progressive-disclosure index (start here).
-  - `docs/zh-CN/LATEST-STATUS-HANDOFF.zh-CN.md` — current `0.9.18+2026120402` baseline, hashes, and verification status.
+  - `docs/zh-CN/LATEST-STATUS-HANDOFF.zh-CN.md` — current `0.9.21+2026120406` baseline, hashes, and verification status.
   - `docs/zh-CN/ROLLBACK-AND-RELEASES.zh-CN.md` — stage Git tags, artifact hashes, and 1-command rollback recipes.
 - **L1 Canonical Specs (Single Source of Truth)**:
   - `docs/zh-CN/PRD.zh-CN.md` — canonical Product Requirements Document.

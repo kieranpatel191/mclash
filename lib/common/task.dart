@@ -265,10 +265,17 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   final appendSystemDns = data.appendSystemDns;
   final defaultUA = data.defaultUA;
   String getProvidersFilePathInner(String type, String url) {
+    // 官方静态规则集（如 MetaCubeX category-ai-!cn.mrs）跨订阅共享同一缓存路径，
+    // 切换订阅或初始化「AI 独立代理底座」时 0 冷启动空窗、0 重复家宽流量消耗（仍在 homeDirPath 安全域内）。
+    final isSharedOfficialRuleset =
+        type == 'rules' &&
+        url.startsWith(
+          'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/',
+        );
     return join(
       profilesPath,
       'providers',
-      profileId.toString(),
+      isSharedOfficialRuleset ? 'shared' : profileId.toString(),
       type,
       url.toMd5(),
     );
@@ -735,13 +742,29 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
       const essentialDomesticExact = <String>[
         'openspeech.bytedance.com',
       ];
-      final userExplicitRulesLower = <String>{
-        for (final r in addedRules) r.rawValue.toLowerCase(),
+      String normalizeRuleDomain(String raw) => raw
+          .trim()
+          .toLowerCase()
+          .replaceFirst(RegExp(r'^(?:\+\.|\*\.|\.)+'), '')
+          .replaceFirst(RegExp(r'\.+$'), '');
+      final userExplicitDomains = <String>{
+        for (final r in addedRules)
+          if (r.content != null && r.content!.trim().isNotEmpty)
+            normalizeRuleDomain(r.content!),
         for (final lane in lanes)
-          for (final d in lane.extraDomains) d.trim().toLowerCase(),
-      };
-      bool isUserOverridden(String domain) =>
-          userExplicitRulesLower.any((entry) => entry.contains(domain));
+          for (final d in lane.extraDomains)
+            if (d.trim().isNotEmpty) normalizeRuleDomain(d),
+      }..remove('');
+      bool isUserOverridden(String domain) {
+        final target = normalizeRuleDomain(domain);
+        if (target.isEmpty) return false;
+        return userExplicitDomains.any(
+          (host) =>
+              host == target ||
+              host.endsWith('.$target') ||
+              target.endsWith('.$host'),
+        );
+      }
       for (final suffix in essentialDomesticSuffixes) {
         if (!isUserOverridden(suffix)) {
           essentialDomesticRules.add('DOMAIN-SUFFIX,$suffix,DIRECT');

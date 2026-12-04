@@ -177,6 +177,7 @@ void main() {
           .update(
             (cfg) => cfg.copyWith(
               mixedPort: mixedPort,
+              logLevel: LogLevel.error,
               findProcessMode: FindProcessMode.off,
               dns: const Dns(
                 enable: false,
@@ -237,6 +238,25 @@ void main() {
       expect(authRes['status'], 200);
       expect(authRes['body'], 'AI_EXIT');
 
+      // v0.9.21: Antigravity Cloud Code, Google OAuth, Turnstile, Codex Desktop & Copilot domains
+      // on general mixedPort MUST ALSO route to AI_EXIT (never MAIN_PROXY or DIRECT)
+      for (final agentHost in const [
+        'daily-cloudcode-pa.googleapis.com',
+        'oauth2.googleapis.com',
+        'anthropic.auth0.com',
+        'challenges.cloudflare.com',
+        'chatgpt.site',
+        'api.githubcopilot.com',
+      ]) {
+        final agentRes = await probe(mixedPort, agentHost);
+        expect(agentRes['status'], 200, reason: '$agentHost failed');
+        expect(
+          agentRes['body'],
+          'AI_EXIT',
+          reason: '$agentHost must route through Mclash-AI-Ingress',
+        );
+      }
+
       // General non-AI IP traffic on mixedPort hits IP-CIDR -> DIRECT
       final directRes = await probe(mixedPort, '127.0.0.1');
       expect(directRes['status'], 200);
@@ -265,7 +285,8 @@ void main() {
 
       // Browser Google Play on general mixedPort is NOT globally blocked when not from IDE process
       final browserPlay = await probe(mixedPort, 'play.googleapis.com');
-      expect(browserPlay['status'], 200);
+      final debugStats = await backend.request('fixtureStats');
+      expect(browserPlay['status'], 200, reason: 'browserPlay=$browserPlay stats=$debugStats');
       expect(browserPlay['body'], 'MAIN_PROXY');
 
       // 3) Decision A2: Switching client to Mode.direct reloads listener to hard proxy Mclash-AI-Ingress

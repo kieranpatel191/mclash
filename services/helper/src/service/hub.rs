@@ -427,6 +427,96 @@ static PROCESS_OP_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 static AUTH_SECRET: Lazy<String> = Lazy::new(init_or_generate_auth_secret);
 #[cfg(target_os = "windows")]
 static CORE_JOB: Lazy<Option<win_sec::KillOnCloseJob>> = Lazy::new(win_sec::KillOnCloseJob::new);
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+static FIREWALL_ALLOWLISTED_CORE: Lazy<Mutex<Option<PathBuf>>> = Lazy::new(|| Mutex::new(None));
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn strip_windows_verbatim_prefix(raw: &str) -> String {
+    raw.strip_prefix(r"\\?\").unwrap_or(raw).to_string()
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn build_firewall_rule_commands(core_path: &Path) -> Vec<Vec<String>> {
+    let clean_prog = format!("program={}", strip_windows_verbatim_prefix(&core_path.to_string_lossy()));
+    vec![
+        vec![
+            "advfirewall".to_string(),
+            "firewall".to_string(),
+            "delete".to_string(),
+            "rule".to_string(),
+            "name=Mclash Core".to_string(),
+        ],
+        vec![
+            "advfirewall".to_string(),
+            "firewall".to_string(),
+            "add".to_string(),
+            "rule".to_string(),
+            "name=Mclash Core".to_string(),
+            "dir=in".to_string(),
+            "action=allow".to_string(),
+            clean_prog.clone(),
+            "enable=yes".to_string(),
+            "profile=any".to_string(),
+        ],
+        vec![
+            "advfirewall".to_string(),
+            "firewall".to_string(),
+            "add".to_string(),
+            "rule".to_string(),
+            "name=Mclash Core".to_string(),
+            "dir=out".to_string(),
+            "action=allow".to_string(),
+            clean_prog,
+            "enable=yes".to_string(),
+            "profile=any".to_string(),
+        ],
+    ]
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_core_firewall_rules(verified_path: &Path) {
+    {
+        let guard = FIREWALL_ALLOWLISTED_CORE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.as_deref() == Some(verified_path) {
+            return;
+        }
+    }
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let netsh = PathBuf::from(sys_root).join("System32").join("netsh.exe");
+    let mut all_ok = true;
+    for (idx, args) in build_firewall_rule_commands(verified_path).into_iter().enumerate() {
+        let mut fw_cmd = Command::new(&netsh);
+        fw_cmd
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        match fw_cmd.status() {
+            Ok(st) if idx == 0 || st.success() => {}
+            Ok(st) => {
+                all_ok = false;
+                log_message(format!(
+                    "[firewall] netsh rule step {} exited with {:?}",
+                    idx,
+                    st.code()
+                ));
+            }
+            Err(e) => {
+                all_ok = false;
+                log_message(format!("[firewall] failed to run netsh step {}: {}", idx, e));
+            }
+        }
+    }
+    if all_ok {
+        let mut guard = FIREWALL_ALLOWLISTED_CORE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(verified_path.to_path_buf());
+    }
+}
 
 fn stop_locked(process: &mut Option<std::process::Child>) {
     if let Some(mut child) = process.take() {
@@ -497,6 +587,9 @@ fn start_sync(start_params: StartParams) -> String {
 
     let mut process = PROCESS.lock().unwrap_or_else(|e| e.into_inner());
     stop_locked(&mut process);
+
+    #[cfg(target_os = "windows")]
+    ensure_core_firewall_rules(&verified_path);
 
     let mut cmd = Command::new(&verified_path);
     cmd.stderr(Stdio::piped()).arg(&start_params.arg);
@@ -674,5 +767,29 @@ mod tests {
         assert!(!constant_time_eq("abcdef012345", "abcdef012346"));
         assert!(!constant_time_eq("abcdef012345", "short"));
         assert!(!constant_time_eq("", ""));
+    }
+
+    #[test]
+    fn builds_clean_windows_firewall_commands_without_verbatim_prefix() {
+        let _ = strip_windows_verbatim_prefix(r"C:\Program Files\Mclash\FlClashCore.exe");
+        let cmds = build_firewall_rule_commands(Path::new(
+            r"\\?\C:\Program Files\Mclash\FlClashCore.exe",
+        ));
+        assert_eq!(cmds.len(), 3);
+        assert_eq!(
+            cmds[1],
+            vec![
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                "name=Mclash Core",
+                "dir=in",
+                "action=allow",
+                r"program=C:\Program Files\Mclash\FlClashCore.exe",
+                "enable=yes",
+                "profile=any",
+            ]
+        );
     }
 }

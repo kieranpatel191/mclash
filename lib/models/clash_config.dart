@@ -286,14 +286,26 @@ abstract class Tun with _$Tun {
 }
 
 extension TunExt on Tun {
-  Tun getRealTun(RouteMode routeMode, {bool bypassDesktopIntranet = false}) {
+  Tun getRealTun(
+    RouteMode routeMode, {
+    bool bypassDesktopIntranet = false,
+    bool? isWindowsOverride,
+  }) {
+    final onWindows = isWindowsOverride ?? system.isWindows;
+    // Windows 下 Wintun 虚拟网卡默认归属 Public（未识别公用网络），且 FlClashCore.exe 运行在 Session 0 服务态；
+    // 旧默认 `mixed` 栈将 TCP 交由 Winsock 系统栈回环监听，极易被公用网络防火墙或第三方安全软件静默丢弃 SYN 包
+    //（表现为 Fake-IP 198.18.0.x:443 connectex 21s 超时）。自动提升为用户态 `gvisor` 栈可直接从 Wintun
+    // 环形缓冲区完成 TCP 握手，彻底免疫 WFP / 杀软入站拦截（高级用户若显式选择 `system` 仍予以保留）。
+    final effectiveStack =
+        (onWindows && stack == TunStack.mixed) ? TunStack.gvisor : stack;
     final mRouteAddress = routeMode == RouteMode.bypassPrivate
         ? defaultBypassPrivateRouteAddress
         : routeAddress;
     final shouldExcludeDesktopIntranet =
         routeMode == RouteMode.bypassPrivate || bypassDesktopIntranet;
-    return switch (system.isDesktop) {
+    return switch (system.isDesktop || onWindows) {
       true => copyWith(
+        stack: effectiveStack,
         autoRoute: true,
         strictRoute: true,
         routeAddress: const [],
@@ -305,6 +317,7 @@ extension TunExt on Tun {
             : routeExcludeAddress,
       ),
       false => copyWith(
+        stack: effectiveStack,
         autoRoute: mRouteAddress.isEmpty ? true : false,
         routeAddress: mRouteAddress,
       ),

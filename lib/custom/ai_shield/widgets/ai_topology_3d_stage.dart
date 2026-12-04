@@ -144,7 +144,7 @@ class AiTopology3dStage extends StatelessWidget {
     final installedAppsCount =
         host != null && host!.installedCount > 0 ? host!.installedCount : 4;
     final p1State = active
-        ? '核心主业 · 导通'
+        ? '专线运行中'
         : (broken ? '已保护拦截' : '待开启');
     final p1Val = enabled
         ? '$runningAppsCount 款软件走专口'

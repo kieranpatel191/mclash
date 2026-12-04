@@ -17,6 +17,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'common/common.dart';
 import 'custom/core_startup_guard.dart';
 import 'custom/service_diagnostics.dart';
+import 'custom/upgrade_self_heal.dart';
 import 'database/database.dart';
 import 'enum/enum.dart';
 import 'l10n/l10n.dart';
@@ -86,7 +87,7 @@ class GlobalState {
     final appStateOverrides = buildAppStateOverrides(appState);
     packageInfo = await PackageInfo.fromPlatform();
     final configMap = await preferences.getConfigMap();
-    final config = await migration.migrationIfNeeded(
+    var config = await migration.migrationIfNeeded(
       configMap,
       sync: (data) async {
         final newConfigMap = data.configMap;
@@ -104,6 +105,35 @@ class GlobalState {
         return config;
       },
     );
+    try {
+      final currentBuild = UpgradeSelfHeal.parseBuildNumber(
+        packageInfo.buildNumber.isNotEmpty
+            ? packageInfo.buildNumber
+            : packageInfo.version,
+      );
+      final lastHealedBuild = await preferences.getSelfHealedBuild();
+      final homeDir = await appPath.homeDirPath;
+      final selfHeal = await UpgradeSelfHeal.runIfNeeded(
+        currentBuildNumber: currentBuild,
+        lastSelfHealedBuild: lastHealedBuild,
+        hasPersistedConfig: configMap != null,
+        config: config,
+        homeDirPath: homeDir,
+        isWindows: system.isWindows,
+      );
+      config = selfHeal.config;
+      if (selfHeal.configChanged) {
+        await preferences.saveConfig(config);
+      }
+      if (selfHeal.shouldPersistBuild && currentBuild > 0) {
+        await preferences.setSelfHealedBuild(currentBuild);
+      }
+    } catch (e) {
+      commonPrint.log(
+        '[SELF-HEAL] 升级自愈检查跳过: $e',
+        logLevel: LogLevel.warning,
+      );
+    }
     final configOverrides = buildConfigOverrides(config);
     container = ProviderContainer(
       overrides: [...appStateOverrides, ...configOverrides],

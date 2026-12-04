@@ -16,44 +16,190 @@ const List<String> kAiShieldTelemetryDomains = [
 
 const List<String> kAiShieldPlayGoogleProcesses = [
   'language_server',
+  'language_server.exe',
   'language_server_macos_arm',
   'language_server_macos_x64',
+  'language_server_windows_x64.exe',
+  'language_server_windows_arm64.exe',
+  'language_server_linux_x64',
+  'language_server_linux_arm',
   'agy',
+  'agy.exe',
   'Antigravity',
+  'Antigravity.exe',
 ];
 
+/// 开启 AI 护航后无条件进入 `Mclash-AI-Ingress` 的全系 AI 客户端核心 API 与流式控制面域名
+///（即使关闭了浏览器登录同出口开关，或是处于 `MATCH,DIRECT` 独立家宽底座下，也 100% 受护不漏直连）。
+const List<String> kAiShieldCoreAgentDomains = [
+  // Anthropic / Claude Code / Claude Desktop / claude.ai
+  'anthropic.com',
+  'claude.ai',
+  'claude.com',
+  'claudeusercontent.com',
+  'claude.gg',
+  // OpenAI / Codex CLI / ChatGPT Desktop & Azure/LiveKit 专属存储（必须排在 RULE-SET,microsoft,DIRECT 之前！）
+  'openai.com',
+  'openai.org',
+  'auth.api.openai.org',
+  'api.openai.org',
+  'chatgpt.com',
+  'chatgpt.site',
+  'chatgpt-team.site',
+  'chatgpt.livekit.cloud',
+  'oaistatic.com',
+  'oaiusercontent.com',
+  'oaisidekickupdates.blob.core.windows.net',
+  'openaicomproductionae4b.blob.core.windows.net',
+  'openaicom-api-bdcpf8c6d2e9atf6.z01.azurefd.net',
+  'production-openaicom-storage.azureedge.net',
+  'openaiapi-site.azureedge.net',
+  'sora.com',
+  // Google Antigravity / Cloud Code / Gemini CLI / AI Studio (不含泛 google.com / youtube.com)
+  'antigravity.google',
+  'antigravity-unleash.goog',
+  'antigravity-pa.googleapis.com',
+  'antigravity.googleapis.com',
+  'cloudcode-pa.googleapis.com',
+  'daily-cloudcode-pa.googleapis.com',
+  'autopush-cloudcode-pa.googleapis.com',
+  'cloudaicompanion.googleapis.com',
+  'aisandbox-pa.googleapis.com',
+  'aiplatform.googleapis.com',
+  'oauth2.googleapis.com',
+  'generativelanguage.googleapis.com',
+  'alkalimakersuite-pa.clients6.google.com',
+  'alkalicore-pa.clients6.google.com',
+  'makersuite.google.com',
+  'aistudio.google.com',
+  'gemini.google.com',
+  'ai.google.dev',
+  'deepmind.google',
+  'notebooklm.google.com',
+  // Cursor / Windsurf / Codeium / GitHub Copilot
+  'cursor.com',
+  'cursor.sh',
+  'cursorapi.com',
+  'cursor-cdn.com',
+  'windsurf.com',
+  'windsurf.ai',
+  'codeium.com',
+  'codeiumdata.com',
+  'exafunction.com',
+  'githubcopilot.com',
+  'copilot-proxy.githubusercontent.com',
+  // Perplexity / xAI
+  'perplexity.ai',
+  'x.ai',
+  'grok.com',
+];
+
+/// 浏览器 OAuth 登录鉴权、Turnstile/Arkose 人机验证与 Feature Flag 门控伴随域（仅收口 AI 专属租户，零误伤通用网站）。
 const List<String> kAiShieldBrowserAuthDomains = [
   'anthropic.com',
   'claude.ai',
   'claude.com',
   'claudeusercontent.com',
   'claude.gg',
+  'anthropic.auth0.com',
+  'statsig.anthropic.com',
   'auth.openai.com',
   'auth0.openai.com',
+  'openai.auth0.com',
+  'auth0.com',
   'openai.org',
   'auth.api.openai.org',
   'api.openai.org',
   'chatgpt.com',
+  'chatgpt.site',
+  'chatgpt-team.site',
+  'chatgpt.livekit.cloud',
   'openai.com',
+  'accounts.google.com',
+  'oauth2.googleapis.com',
+  'cursor.us.auth0.com',
+  'cdn.auth0.com',
+  'challenges.cloudflare.com',
+  'arkoselabs.com',
+  'openai-api.arkoselabs.com',
+  'client-api.arkoselabs.com',
+  'statsigcdn.com',
+  'api.statsig.com',
+  'events.statsigapi.net',
+  'statsigapi.net',
+  'featuregates.org',
+  'featureassets.org',
+  'prodregistryv2.org',
+  'cdn.usefathom.com',
+  'sentry.io',
+  'browser-intake-datadoghq.com',
+  'stripe.com',
 ];
 
 const List<String> kAiShieldBootstrapDomains = [
   '+.openai.com',
   '+.openai.org',
   '+.chatgpt.com',
+  '+.chatgpt.site',
+  '+.chatgpt-team.site',
+  '+.chatgpt.livekit.cloud',
   '+.oaistatic.com',
   '+.oaiusercontent.com',
+  '+.oaisidekickupdates.blob.core.windows.net',
+  '+.openaicomproductionae4b.blob.core.windows.net',
+  '+.openaicom-api-bdcpf8c6d2e9atf6.z01.azurefd.net',
+  '+.production-openaicom-storage.azureedge.net',
+  '+.openaiapi-site.azureedge.net',
+  '+.sora.com',
   '+.anthropic.com',
   '+.claude.ai',
   '+.claude.com',
+  '+.claudeusercontent.com',
+  '+.claude.gg',
+  '+.antigravity.google',
+  '+.antigravity-unleash.goog',
+  '+.antigravity-pa.googleapis.com',
+  '+.antigravity.googleapis.com',
+  '+.cloudcode-pa.googleapis.com',
+  '+.daily-cloudcode-pa.googleapis.com',
+  '+.autopush-cloudcode-pa.googleapis.com',
+  '+.cloudaicompanion.googleapis.com',
+  '+.aisandbox-pa.googleapis.com',
+  '+.aiplatform.googleapis.com',
+  '+.oauth2.googleapis.com',
+  '+.accounts.google.com',
   '+.gemini.google.com',
   '+.generativelanguage.googleapis.com',
+  '+.alkalimakersuite-pa.clients6.google.com',
+  '+.alkalicore-pa.clients6.google.com',
+  '+.makersuite.google.com',
   '+.aistudio.google.com',
+  '+.ai.google.dev',
+  '+.deepmind.google',
+  '+.notebooklm.google.com',
   '+.perplexity.ai',
   '+.x.ai',
   '+.grok.com',
   '+.cursor.sh',
   '+.cursor.com',
+  '+.cursorapi.com',
+  '+.cursor-cdn.com',
+  '+.windsurf.com',
+  '+.windsurf.ai',
+  '+.codeium.com',
+  '+.codeiumdata.com',
+  '+.exafunction.com',
+  '+.githubcopilot.com',
+  '+.copilot-proxy.githubusercontent.com',
+  '+.anthropic.auth0.com',
+  '+.openai.auth0.com',
+  '+.auth0.openai.com',
+  '+.cursor.us.auth0.com',
+  '+.challenges.cloudflare.com',
+  '+.arkoselabs.com',
+  '+.statsigcdn.com',
+  '+.api.statsig.com',
+  '+.featuregates.org',
 ];
 
 class AiShieldCompileResult {
@@ -569,6 +715,7 @@ AiShieldCompileResult injectAiShieldConfig({
       final normalizedCustomHosts = customServerDomains.map(bareDomain).toSet()
         ..remove('');
       final normalizedAiDomains = <String>{
+        ...kAiShieldCoreAgentDomains.map(bareDomain),
         ...kAiShieldBootstrapDomains.map(bareDomain),
         if (shieldConfig.pinBrowserAuthDomains || isCircuitBroken)
           ...kAiShieldBrowserAuthDomains.map(bareDomain),
@@ -633,6 +780,7 @@ AiShieldCompileResult injectAiShieldConfig({
       if (dnsMap['enhanced-mode']?.toString().toLowerCase() == 'fake-ip' &&
           dnsMap['fake-ip-filter'] is List) {
         final protectedSuffixes = <String>{
+          ...kAiShieldCoreAgentDomains.map(bareDomain),
           ...kAiShieldBootstrapDomains.map(bareDomain),
           ...kAiShieldBrowserAuthDomains.map(bareDomain),
           ...aiLane.extraDomains.map(bareDomain),
@@ -644,6 +792,10 @@ AiShieldCompileResult injectAiShieldConfig({
           '*.*',
           'geosite:geolocation-!cn',
           'geosite:gfw',
+          'geosite:google',
+          'geosite:openai',
+          'geosite:anthropic',
+          'geosite:category-ai-!cn',
           '+.ai',
           '*.ai',
         };
@@ -652,8 +804,16 @@ AiShieldCompileResult injectAiShieldConfig({
         ) {
           final rawLower = item.toString().trim().toLowerCase();
           if (dangerousBroadWildcards.contains(rawLower)) return false;
+          if (rawLower.startsWith('geosite:') &&
+              rawLower != 'geosite:cn' &&
+              rawLower != 'geosite:private') {
+            return false;
+          }
           final stripped = bareDomain(rawLower);
-          return !protectedSuffixes.contains(stripped);
+          if (stripped.isEmpty) return true;
+          return !protectedSuffixes.any(
+            (prot) => prot == stripped || prot.endsWith('.$stripped'),
+          );
         }).toList();
       }
       rawConfig['dns'] = dnsMap;
@@ -745,13 +905,18 @@ AiShieldCompileResult injectAiShieldConfig({
     for (final proc in kAiShieldPlayGoogleProcesses) {
       addRule('AND,((DOMAIN,play.googleapis.com),(PROCESS-NAME,$proc)),REJECT');
     }
-    addRule('DOMAIN,dsh-otel-collector.deepseeksvc.com,REJECT');
-    addRule('DOMAIN,ingest.t3.codes,REJECT');
+    for (final domain in kAiShieldTelemetryDomains) {
+      if (domain == 'play.googleapis.com') continue;
+      addRule('DOMAIN,$domain,REJECT');
+    }
   }
 
   // 无论专口是否开启，只要启用了 AI 护航（尤其在深度代理 TUN 全局接管下），
   // 一律显式 REJECT AI 核心域与规则集的 UDP 443 QUIC，促使客户端 0ms 回退受控 TCP 443，
   // 杜绝因策略组 disable-udp: true 导致 QUIC 握手超时卡顿或绕路。
+  for (final domain in kAiShieldCoreAgentDomains) {
+    addRule('AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,$domain)),REJECT');
+  }
   if (shieldConfig.pinBrowserAuthDomains) {
     for (final domain in kAiShieldBrowserAuthDomains) {
       addRule('AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,$domain)),REJECT');
@@ -762,10 +927,23 @@ AiShieldCompileResult injectAiShieldConfig({
     if (trimmed.isEmpty) continue;
     addRule('AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,$trimmed)),REJECT');
   }
+  // 若原订阅自身已定义 openai / claude / gemini 规则集（如 PeakPass 自带 classical 规则集），
+  // 自动在顶层将其提权接管至 Mclash-AI-Ingress 并拦截其 UDP 443 QUIC，防止落回下方日常组发生劈叉。
+  const preExistingAiProviderKeys = <String>['openai', 'claude', 'gemini'];
+  final elevatedExistingProviders = <String>[
+    for (final key in preExistingAiProviderKeys)
+      if (ruleProviders.containsKey(key)) key,
+  ];
+  for (final existingProv in elevatedExistingProviders) {
+    addRule('AND,((NETWORK,UDP),(DST-PORT,443),(RULE-SET,$existingProv)),REJECT');
+  }
   for (final providerName in aiRuleProviderNames) {
     addRule('AND,((NETWORK,UDP),(DST-PORT,443),(RULE-SET,$providerName)),REJECT');
   }
 
+  for (final domain in kAiShieldCoreAgentDomains) {
+    addRule('DOMAIN-SUFFIX,$domain,$groupName');
+  }
   if (shieldConfig.pinBrowserAuthDomains) {
     for (final domain in kAiShieldBrowserAuthDomains) {
       addRule('DOMAIN-SUFFIX,$domain,$groupName');
@@ -778,6 +956,9 @@ AiShieldCompileResult injectAiShieldConfig({
     addRule('DOMAIN-SUFFIX,$trimmed,$groupName');
   }
 
+  for (final existingProv in elevatedExistingProviders) {
+    addRule('RULE-SET,$existingProv,$groupName');
+  }
   for (final providerName in aiRuleProviderNames) {
     addRule('RULE-SET,$providerName,$groupName');
   }

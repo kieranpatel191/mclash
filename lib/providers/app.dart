@@ -26,6 +26,18 @@ final transientMixedPortOverrideProvider =
       TransientMixedPortOverrideNotifier.new,
     );
 
+class TransientAiPortOverrideNotifier extends Notifier<int?> {
+  @override
+  int? build() => null;
+
+  void setOverride(int? port) => state = port;
+}
+
+final transientAiPortOverrideProvider =
+    NotifierProvider<TransientAiPortOverrideNotifier, int?>(
+      TransientAiPortOverrideNotifier.new,
+    );
+
 class InPrivilegeEscalationNotifier extends Notifier<bool> {
   @override
   bool build() => false;

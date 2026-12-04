@@ -96,10 +96,14 @@ begin
   Exec('taskkill', '/im Mclash.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(600);
 
+  Exec('sc', 'stop FlClashHelperService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('sc', 'delete FlClashHelperService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('sc', 'stop MclashHelperService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   if DeleteService then
   begin
     Exec('sc', 'delete MclashHelperService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('netsh', 'advfirewall firewall delete rule name="Mclash Core"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('netsh', 'advfirewall firewall delete rule name="Mclash App"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('schtasks', '/Delete /TN Mclash /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Mclash');
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'Mclash');
@@ -110,12 +114,41 @@ begin
     DelTree(ExpandConstant('{commonappdata}\com.follow.mclash'), True, True, True);
   end;
 
-  Processes := ['Mclash.exe', 'FlClashCore.exe', 'MclashHelperService.exe'];
+  Processes := ['Mclash.exe', 'FlClashCore.exe', 'MclashHelperService.exe', 'FlClashHelperService.exe'];
   for i := 0 to GetArrayLength(Processes)-1 do
   begin
     Exec('taskkill', '/f /im ' + Processes[i], '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
+  if not DeleteService then
+  begin
+    // Cleanly recreate MclashHelperService on overwrite upgrade so SCM never stays stuck
+    // in STOP_PENDING with a stale CORE_SHA256 helper binary.
+    Exec('sc', 'delete MclashHelperService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(350);
+  end;
   ResetUserSystemProxy(DeleteService);
+end;
+
+procedure EnsureMclashFirewallRules();
+var
+  CorePath: String;
+  AppExePath: String;
+  ResultCode: Integer;
+begin
+  CorePath := ExpandConstant('{app}\FlClashCore.exe');
+  AppExePath := ExpandConstant('{app}\{{EXECUTABLE_NAME}}');
+  Exec('netsh', 'advfirewall firewall delete rule name="Mclash Core"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('netsh', 'advfirewall firewall delete rule name="Mclash App"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if FileExists(CorePath) then
+  begin
+    Exec('netsh', 'advfirewall firewall add rule name="Mclash Core" dir=in action=allow program="' + CorePath + '" enable=yes profile=any', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('netsh', 'advfirewall firewall add rule name="Mclash Core" dir=out action=allow program="' + CorePath + '" enable=yes profile=any', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+  if FileExists(AppExePath) then
+  begin
+    Exec('netsh', 'advfirewall firewall add rule name="Mclash App" dir=in action=allow program="' + AppExePath + '" enable=yes profile=any', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('netsh', 'advfirewall firewall add rule name="Mclash App" dir=out action=allow program="' + AppExePath + '" enable=yes profile=any', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
 end;
 
 procedure RegisterAndStartHelperService();
@@ -124,6 +157,7 @@ var
   BinArg: String;
   ResultCode: Integer;
 begin
+  EnsureMclashFirewallRules();
   HelperPath := ExpandConstant('{app}\MclashHelperService.exe');
   if FileExists(HelperPath) then
   begin
@@ -144,6 +178,10 @@ begin
   end
   else if CurStep = ssPostInstall then
   begin
+    // Flush stale Fake-IP cache.db and compiled config.yaml on overwrite upgrade
+    // while keeping user subscriptions (database.sqlite + profiles) intact.
+    DeleteFile(ExpandConstant('{userappdata}\com.follow\mclash\cache.db'));
+    DeleteFile(ExpandConstant('{userappdata}\com.follow\mclash\config.yaml'));
     RegisterAndStartHelperService();
   end;
 end;

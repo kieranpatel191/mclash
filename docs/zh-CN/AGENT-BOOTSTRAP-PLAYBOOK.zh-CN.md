@@ -83,8 +83,9 @@ python3 "$AGENT_CLI" status --json
 
 确认返回 JSON 中：
 - `"running": true`
-- `"dedicatedPortOpen": true`（默认 `27890`）
+- `"dedicatedPortOpen": true`（默认 `27890`；若本机另有代理占用会自动避让并在 `dedicatedPort` 字段返回实际端口）
 - `"aiLaneEnabled": true`
+- `"strictFailClosed": true` 且 `"allowSameCountryFailover": false`（单家宽唯一出口防漂移锁死）
 - `"verifiedAiExitCountry"` 为 `"US"`（或用户指定的合规海外地区，绝非 `"CN"` / `"HK"`）
 
-随后即可将该终端或 Agent 工具接入 `http://127.0.0.1:27890`（务必保留 `NO_PROXY="localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"`）。
+若发现终端仍连不上，可追加执行 `python3 "$AGENT_CLI" doctor --json`（必要时 `fix-env --write`）自动排查并修复 `~/.zshrc` / PowerShell 旧死端口或 `launchctl` 环境变量残留。随后即可将该终端或 Agent 工具接入 `http://127.0.0.1:27890`（务必保留 `NO_PROXY="localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"`）。

@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:convert' show utf8;
-import 'dart:io' show Platform, Process;
+import 'dart:convert' show jsonDecode, jsonEncode, utf8;
+import 'dart:io' show Directory, File, FileMode, Platform, Process;
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
@@ -13,6 +13,7 @@ import 'package:fl_clash/state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
 enum AiConflictDecision { cancel, retryTakeover, useBackupPort }
 
@@ -38,6 +39,7 @@ class AiShieldRuntimeState {
   final Map<String, AiPuritySummary> purityByProxy;
   final Set<String> quarantinedProxies;
   final AiPortConflictInfo? lastConflict;
+  final DateTime? transitionGraceUntil;
 
   const AiShieldRuntimeState({
     this.isBusy = false,
@@ -61,6 +63,7 @@ class AiShieldRuntimeState {
     this.purityByProxy = const {},
     this.quarantinedProxies = const {},
     this.lastConflict,
+    this.transitionGraceUntil,
   });
 
   AiShieldRuntimeState copyWith({
@@ -90,6 +93,8 @@ class AiShieldRuntimeState {
     Set<String>? quarantinedProxies,
     AiPortConflictInfo? lastConflict,
     bool clearConflict = false,
+    DateTime? transitionGraceUntil,
+    bool clearTransitionGrace = false,
   }) {
     return AiShieldRuntimeState(
       isBusy: isBusy ?? this.isBusy,
@@ -121,6 +126,9 @@ class AiShieldRuntimeState {
       purityByProxy: purityByProxy ?? this.purityByProxy,
       quarantinedProxies: quarantinedProxies ?? this.quarantinedProxies,
       lastConflict: clearConflict ? null : (lastConflict ?? this.lastConflict),
+      transitionGraceUntil: clearTransitionGrace
+          ? null
+          : (transitionGraceUntil ?? this.transitionGraceUntil),
     );
   }
 }
@@ -218,6 +226,7 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
           });
         }
       } else if (prev != true && next) {
+        final graceUntil = DateTime.now().add(const Duration(seconds: 12));
         final key = ref.read(currentProfileIdProvider)?.toString();
         final homeProps = ref.read(beginnerHomeProvider);
         final aiEnabled =
@@ -227,11 +236,22 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
                 ) ??
                 false);
         if (aiEnabled && homeProps.aiShield.dedicatedIngressEnabled) {
+          final effectivePort =
+              ref.read(transientAiPortOverrideProvider) ??
+              homeProps.aiShield.dedicatedPort;
           state = state.copyWith(
-            activeDedicatedPort: homeProps.aiShield.dedicatedPort,
+            activeDedicatedPort: effectivePort,
             clearConflict: true,
+            transitionGraceUntil: graceUntil,
           );
+        } else {
+          state = state.copyWith(transitionGraceUntil: graceUntil);
         }
+        Future<void>.delayed(const Duration(seconds: 12), () {
+          if (ref.mounted && state.transitionGraceUntil == graceUntil) {
+            state = state.copyWith(clearTransitionGrace: true);
+          }
+        });
       }
     });
 
@@ -239,6 +259,7 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
     // 严格避开 SmartProxy 容灾、BeginnerHome 跨厂商切换与主动导入事务，彻底消除并发 _setupGeneration 竞态！
     ref.listen<int?>(currentProfileIdProvider, (prev, next) {
       if (prev == null || next == null || prev == next) return;
+      markTransitionGrace();
       if (isInExplicitProfileSwitch ||
           beginnerHomeOperationNotifier.value != null) {
         return;
@@ -292,10 +313,76 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
       });
     });
 
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      Future.microtask(_loadPersistedKillSwitchEvents);
+    }
     return const AiShieldRuntimeState();
   }
 
-  void setBusy(bool value) => state = state.copyWith(isBusy: value);
+  void markTransitionGrace([Duration duration = const Duration(seconds: 12)]) {
+    final graceUntil = DateTime.now().add(duration);
+    state = state.copyWith(transitionGraceUntil: graceUntil);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      Future<void>.delayed(duration, () {
+        if (ref.mounted && state.transitionGraceUntil == graceUntil) {
+          state = state.copyWith(clearTransitionGrace: true);
+        }
+      });
+    }
+  }
+
+  Future<void> _loadPersistedKillSwitchEvents() async {
+    try {
+      final homeDir = await appPath.homeDirPath;
+      final file = File(
+        p.join(homeDir, 'ai-shield-host', 'killswitch-history.jsonl'),
+      );
+      if (!await file.exists() || !ref.mounted) return;
+      final lines = await file.readAsLines();
+      final loaded = <AiStatusEvent>[];
+      for (final raw in lines.reversed.take(30)) {
+        final trimmed = raw.trim();
+        if (trimmed.isEmpty) continue;
+        try {
+          final map = jsonDecode(trimmed);
+          if (map is! Map) continue;
+          final atStr = map['at']?.toString() ?? '';
+          final at = DateTime.tryParse(atStr) ?? DateTime.now();
+          final severity = map['severity']?.toString() ?? 'warn';
+          final title = map['title']?.toString() ?? '';
+          final detail = map['detail']?.toString() ?? '';
+          if (title.isEmpty) continue;
+          loaded.add(
+            AiStatusEvent(
+              id: 'disk-${at.microsecondsSinceEpoch}-${loaded.length}',
+              at: at,
+              severity: severity,
+              title: title,
+              detail: detail,
+            ),
+          );
+        } catch (_) {}
+      }
+      if (loaded.isEmpty || !ref.mounted) return;
+      final existingIds = state.statusEvents.map((e) => e.id).toSet();
+      final merged = <AiStatusEvent>[
+        ...state.statusEvents,
+        for (final item in loaded)
+          if (!existingIds.contains(item.id)) item,
+      ]..sort((a, b) => b.at.compareTo(a.at));
+      if (merged.length > 120) {
+        merged.removeRange(120, merged.length);
+      }
+      state = state.copyWith(statusEvents: merged);
+    } catch (_) {}
+  }
+
+  void setBusy(bool value) {
+    if (!value && state.isBusy) {
+      markTransitionGrace(const Duration(seconds: 8));
+    }
+    state = state.copyWith(isBusy: value);
+  }
 
   void setAuditing(
     bool value, {
@@ -450,6 +537,91 @@ class AiShieldRuntimeNotifier extends Notifier<AiShieldRuntimeState> {
   }
 }
 
+/// AI 线路住宅/机房分层等级（用于同国热备防降级隔离，严禁机房“原生 IP”污染真家宽养号出口）。
+enum AiNodeLineGrade { residential, nativeIsp, standard }
+
+final RegExp _kExplicitIpv4InNamePattern = RegExp(
+  r'(?<![\d.])((?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})(?![\d.])',
+);
+
+final RegExp _kResidentialNamePattern = RegExp(
+  r'(家宽|住宅|双\s*isp|residential|att\b|at&t|verizon|comcast|xfinity|spectrum|cox\b|frontier|starlink)',
+  caseSensitive: false,
+);
+
+final RegExp _kNativeIspNamePattern = RegExp(
+  r'(原生|独享|静态|native)',
+  caseSensitive: false,
+);
+
+/// 从节点展示名中提取显式标注的出口 IPv4（如 `🇺🇸洛杉矶家宽 IP 108.241.85.47 ①` -> `108.241.85.47`）。
+String? extractExplicitIpv4FromNodeName(String proxyName) {
+  final m = _kExplicitIpv4InNamePattern.firstMatch(proxyName);
+  return m?.group(1);
+}
+
+/// 综合节点名语义、是否为独立自定义代理以及实测纯净度缓存判定线路层级。
+AiNodeLineGrade classifyAiNodeLineGrade(
+  String proxyName, {
+  bool isCustom = false,
+  AiPuritySummary? purity,
+}) {
+  if (purity?.datacenterFlag == true) {
+    return AiNodeLineGrade.standard;
+  }
+  if (isCustom ||
+      (purity != null &&
+          purity.datacenterFlag == false &&
+          purity.vpnOrProxyFlag != true) ||
+      _kResidentialNamePattern.hasMatch(proxyName)) {
+    return AiNodeLineGrade.residential;
+  }
+  if (_kNativeIspNamePattern.hasMatch(proxyName)) {
+    return AiNodeLineGrade.nativeIsp;
+  }
+  return AiNodeLineGrade.standard;
+}
+
+/// 判定候选节点是否允许作为当前锁定 AI 节点的自动热备（保护唯一家宽不漂移到机房节点）。
+bool isCompatibleAiFailoverCandidate({
+  required String pinnedName,
+  required bool pinnedIsCustom,
+  AiPuritySummary? pinnedPurity,
+  required String candidateName,
+  required bool candidateIsCustom,
+  AiPuritySummary? candidatePurity,
+  required bool hasSameExplicitIpSiblings,
+}) {
+  final pinnedIp = extractExplicitIpv4FromNodeName(pinnedName);
+  final candidateIp = extractExplicitIpv4FromNodeName(candidateName);
+  // 1. 若主节点带有显式出口 IP（如 108.241.85.47 ①）且池中存在同 IP 多入口兄弟节点（②/③），
+  //    优先只允许同出口 IP 的冗余入口或用户显式添加的独立家宽进入自动热备，实现切换入口零换 IP！
+  if (pinnedIp != null && hasSameExplicitIpSiblings) {
+    if (candidateIp == pinnedIp) return true;
+    if (candidateIsCustom && candidatePurity?.datacenterFlag != true) {
+      return true;
+    }
+    return false;
+  }
+
+  // 2. 家宽不降级硬隔离：若主节点为真家宽/独立家宽，严禁将 `原生 IP`（如 38.114.x.x 机房广播段）或普通机房节点混入自动备线。
+  final pinnedGrade = classifyAiNodeLineGrade(
+    pinnedName,
+    isCustom: pinnedIsCustom,
+    purity: pinnedPurity,
+  );
+  if (pinnedGrade == AiNodeLineGrade.residential) {
+    final candidateGrade = classifyAiNodeLineGrade(
+      candidateName,
+      isCustom: candidateIsCustom,
+      purity: candidatePurity,
+    );
+    return candidateGrade == AiNodeLineGrade.residential &&
+        candidatePurity?.datacenterFlag != true;
+  }
+  return true;
+}
+
 /// 为指定订阅计算「同国高洁净度备线」候选节点名列表（供 `SetupAction.getProfile` 编译时读取）。
 final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
   ref,
@@ -488,6 +660,22 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
     ),
   );
   final candidates = ref.watch(smartProxyCandidatesProvider(countryCode));
+  final pinnedIsCustom = shield.customProxies.any(
+    (c) => c.name.trim() == pinnedName,
+  );
+  final pinnedPurity = purityByProxy[pinnedName];
+  final pinnedIp = extractExplicitIpv4FromNodeName(pinnedName);
+  final hasSameExplicitIpSiblings =
+      pinnedIp != null &&
+      candidates.any(
+        (c) =>
+            c.proxyName != pinnedName &&
+            !quarantinedProxies.contains(c.proxyName) &&
+            c.countryCode.toUpperCase() == countryCode &&
+            extractExplicitIpv4FromNodeName(c.proxyName) == pinnedIp,
+      );
+
+  final sameIpSiblings = <String>[];
   final verifiedTierBPlus = <String>[];
   final pendingUntested = <String>[];
 
@@ -510,6 +698,17 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
         continue;
       }
     }
+    if (!isCompatibleAiFailoverCandidate(
+      pinnedName: pinnedName,
+      pinnedIsCustom: pinnedIsCustom,
+      pinnedPurity: pinnedPurity,
+      candidateName: name,
+      candidateIsCustom: true,
+      candidatePurity: cachedPurity,
+      hasSameExplicitIpSiblings: hasSameExplicitIpSiblings,
+    )) {
+      continue;
+    }
     if (!verifiedTierBPlus.contains(name)) {
       verifiedTierBPlus.add(name);
     }
@@ -525,6 +724,25 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
     if (delay != null && delay <= 0) continue;
 
     final cachedPurity = purityByProxy[name];
+    if (!isCompatibleAiFailoverCandidate(
+      pinnedName: pinnedName,
+      pinnedIsCustom: pinnedIsCustom,
+      pinnedPurity: pinnedPurity,
+      candidateName: name,
+      candidateIsCustom: false,
+      candidatePurity: cachedPurity,
+      hasSameExplicitIpSiblings: hasSameExplicitIpSiblings,
+    )) {
+      continue;
+    }
+
+    if (pinnedIp != null && extractExplicitIpv4FromNodeName(name) == pinnedIp) {
+      if (!sameIpSiblings.contains(name)) {
+        sameIpSiblings.add(name);
+      }
+      continue;
+    }
+
     if (cachedPurity != null) {
       if (cachedPurity.supportedRegion == true &&
           cachedPurity.tier.isFailoverQualified &&
@@ -540,11 +758,11 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
     }
   }
 
-  // Decision A4 backup qualification: Tier B+ audited nodes take top priority;
-  // untested same-country supported-region leaf nodes follow so Mihomo fallback
-  // + runAuditAndEnforceGate() can audit and auto-quarantine any <B node over :27890,
-  // while quarantined or cached <B nodes are permanently excluded.
-  return [...verifiedTierBPlus, ...pendingUntested].take(4).toList();
+  return [
+    ...sameIpSiblings,
+    ...verifiedTierBPlus,
+    ...pendingUntested,
+  ].take(4).toList();
 });
 
 /// 派生当前 AI 护航实时展示状态（供「AI 护航」页签与首页 AI 微动效卡片同源订阅）。
@@ -656,10 +874,13 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
         hasConflict: s.lastConflict?.hasConflict == true,
         latestReport: s.latestReport,
         purityByProxy: s.purityByProxy,
+        transitionGraceUntil: s.transitionGraceUntil,
       ),
     ),
   );
   final isStart = ref.watch(isStartProvider);
+  final isLoadingProxies = ref.watch(loadingProvider(LoadingTag.proxies));
+  final inPrivilegeEscalation = ref.watch(inPrivilegeEscalationProvider);
   final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
   final profileId = ref.watch(currentProfileIdProvider)?.toString();
   final lane = ref.watch(
@@ -763,6 +984,20 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
     }
   }
 
+  final inStartupOrReloadGrace =
+      isLoadingProxies ||
+      inPrivilegeEscalation ||
+      (runtime.transitionGraceUntil != null &&
+          DateTime.now().isBefore(runtime.transitionGraceUntil!));
+  final wouldTripTransientCircuitBreak =
+      aiGroup == null ||
+      activeExit == null ||
+      activeExit.isEmpty ||
+      activeExit == 'REJECT' ||
+      activeExit == 'DIRECT' ||
+      relayChainDead ||
+      (delay != null && delay <= 0 && allRealCandidatesDead);
+
   final AiShieldChannelStatus status;
   if (cfg.emergencyKillSwitch) {
     status = AiShieldChannelStatus.circuitBroken;
@@ -772,14 +1007,12 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
     status = AiShieldChannelStatus.portConflict;
   } else if (!isStart || runtime.isBusy) {
     status = AiShieldChannelStatus.starting;
-  } else if (aiGroup == null ||
-      activeExit == null ||
-      activeExit.isEmpty ||
-      activeExit == 'REJECT' ||
-      activeExit == 'DIRECT' ||
-      relayChainDead ||
-      (delay != null && delay <= 0 && allRealCandidatesDead)) {
-    status = AiShieldChannelStatus.circuitBroken;
+  } else if (wouldTripTransientCircuitBreak) {
+    // 仅当通道尚未同步完 groups/delay 而即将误报熔断时，在启动/重载 12s 宽限期内保持 starting 探活态；
+    // 一旦 aiGroup 与 activeExit 已健康就绪，0ms 立即进入 protecting！
+    status = (inStartupOrReloadGrace && resolvedExit != 'REJECT')
+        ? AiShieldChannelStatus.starting
+        : AiShieldChannelStatus.circuitBroken;
   } else if (mode != Mode.rule) {
     status = AiShieldChannelStatus.nonRuleHardLocked;
   } else {
@@ -797,7 +1030,8 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
     isRunning: isStart,
     isBusy: runtime.isBusy,
     isAuditing: runtime.isAuditing,
-    dedicatedPort: cfg.dedicatedPort,
+    dedicatedPort:
+        ref.watch(transientAiPortOverrideProvider) ?? cfg.dedicatedPort,
     dedicatedIngressEnabled: cfg.dedicatedIngressEnabled,
     status: status,
     pinnedNode: pinnedNode,
@@ -1467,7 +1701,7 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
     light = AiTrafficLight.yellow;
     score = 58 + (baselines.length * 4).clamp(0, 20);
     gradeLabel = '待开启';
-    stateHeadline = '静水待命';
+    stateHeadline = '尚未开启';
     emotionalSub = '基础环境正常 · 一键开启即可锁定 AI 独立安全专线';
   } else {
     score = 98;
@@ -1481,7 +1715,7 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
     if (score >= 86 && causes.isEmpty) {
       light = AiTrafficLight.green;
       gradeLabel = score >= 93 ? '极佳' : '优良';
-      stateHeadline = '三层全护航';
+      stateHeadline = '专线护航中';
       emotionalSub = 'AI 独走固定海外专线 · 日常浏览分流互不干扰';
     } else {
       light = AiTrafficLight.yellow;
@@ -1573,6 +1807,7 @@ class AiShieldController {
   int _auditGeneration = 0;
   int? _inFlightAuditGeneration;
   Future<AiHostProtectionSnapshot?>? _inFlightHostRefresh;
+  Timer? _backgroundLeakWatchdogTimer;
 
   CoreController get _core => ref.read(aiShieldCoreProvider);
 
@@ -1586,10 +1821,33 @@ class AiShieldController {
   }
 
   AiShieldController(this.ref) {
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      _backgroundLeakWatchdogTimer = Timer.periodic(
+        const Duration(seconds: 180),
+        (_) => _onBackgroundLeakWatchdogTick(),
+      );
+    }
     ref.onDispose(() {
       _disposed = true;
+      _backgroundLeakWatchdogTimer?.cancel();
+      _backgroundLeakWatchdogTimer = null;
       _invalidateInFlightAudit();
     });
+  }
+
+  void _onBackgroundLeakWatchdogTick() {
+    if (_disposed || !ref.mounted) return;
+    final summary = ref.read(aiShieldLiveSummaryProvider);
+    final cfg = ref.read(aiShieldConfigProvider);
+    if (summary.enabled &&
+        summary.isRunning &&
+        !summary.isBusy &&
+        !summary.isAuditing &&
+        !summary.emergencyKillSwitch &&
+        cfg.strictFailClosed &&
+        cfg.autoVerifyPurityOnSwitch) {
+      unawaited(runAuditAndEnforceGate());
+    }
   }
 
   void _invalidateInFlightAudit() {
@@ -2377,9 +2635,10 @@ class AiShieldController {
           ),
         );
       }
-      // 还原并存模式下临时避让的 mixedPort
+      // 还原并存模式下临时避让的端口
       final restoreMixed = runtimeSnap.restoredMixedPortOnStop;
       ref.read(transientMixedPortOverrideProvider.notifier).setOverride(null);
+      ref.read(transientAiPortOverrideProvider.notifier).setOverride(null);
       if (restoreMixed != null) {
         runtimeNotifier.recordCoexistenceMixedPortRestore(null);
         if (ref.read(patchClashConfigProvider).mixedPort != restoreMixed) {
@@ -2676,7 +2935,7 @@ class AiShieldController {
           hostTakeoverActive &&
           ref.read(patchClashConfigProvider).mode == Mode.direct;
       final currentSandboxAudit = ref.read(aiShieldRuntimeProvider).sandboxAudit;
-      final autoLeakReason = latestCfg.strictFailClosed
+      var autoLeakReason = latestCfg.strictFailClosed
           ? detectAutoLeakCutoffReason(
               report: report,
               sandboxAudit: suppressSandboxAutoCutoff
@@ -2685,6 +2944,50 @@ class AiShieldController {
               tunDirectLeak: directModeLeak,
             )
           : null;
+
+      // 连续 2 次确认防抖（防外部探针偶发超时/抖动误拉闸）：
+      // 除 Mode.direct 全机直连确定性泄漏外，凡由外部探针触发的拉闸信号必须等待 3s 后用新连接二次复核；
+      // 仅当连续两次均检出真实受限区/泄漏风险时才触发断网保护，单次网络毛刺自动吸收不断流！
+      if (autoLeakReason != null &&
+          !directModeLeak &&
+          !latestCfg.emergencyKillSwitch &&
+          (_currentAiLane()?.enable ?? false)) {
+        final retryDelay = Platform.environment.containsKey('FLUTTER_TEST')
+            ? Duration.zero
+            : const Duration(seconds: 3);
+        if (retryDelay > Duration.zero) {
+          await Future<void>.delayed(retryDelay);
+        }
+        if (isStale()) return null;
+        final confirmReport = await ref
+            .read(aiShieldAuditServiceProvider)
+            .runAudit(
+              port: cfg.dedicatedPort,
+              currentGroupExit: currentExit,
+              dedicatedIngressEnabled: cfg.dedicatedIngressEnabled,
+              allowAnonymousPurityCheck: cfg.allowAnonymousPurityCheck,
+              isNonRuleMode: ref.read(patchClashConfigProvider).mode != Mode.rule,
+            );
+        if (isStale()) return null;
+        final confirmedReason = detectAutoLeakCutoffReason(
+          report: confirmReport,
+          sandboxAudit: suppressSandboxAutoCutoff ? null : currentSandboxAudit,
+          tunDirectLeak: false,
+        );
+        if (confirmedReason == null) {
+          runtimeNotifier.recordAuditReport(confirmReport);
+          sampleLiveTelemetryTick();
+          runtimeNotifier.pushEvent(
+            severity: 'warn',
+            title: '吸收单次外部探针瞬时抖动（二次复核正常）',
+            detail: '首次探测出现波动，3 秒二次复核确认出口合规安全，保持 AI 长连接不断流。',
+          );
+          autoLeakReason = null;
+        } else {
+          runtimeNotifier.recordAuditReport(confirmReport);
+          autoLeakReason = confirmedReason;
+        }
+      }
 
       if (suppressSandboxAutoCutoff &&
           autoLeakReason == null &&
@@ -2717,13 +3020,27 @@ class AiShieldController {
             detail: '当前订阅在服务端将不同 AI 平台分流至多个合规海外地区（无国内泄露），Codex / Claude 正常可用；如需单 IP 满分可粘贴独立家宽。',
           );
         }
+        final pinnedIsCustom =
+            pinnedName != null &&
+            latestCfg.customProxies.any((c) => c.name.trim() == pinnedName);
+        final pinnedGrade = pinnedName == null
+            ? AiNodeLineGrade.standard
+            : classifyAiNodeLineGrade(
+                pinnedName,
+                isCustom: pinnedIsCustom,
+                purity: ref.read(aiShieldRuntimeProvider).purityByProxy[pinnedName],
+              );
+        final degradedToDatacenterFromResidential =
+            pinnedGrade == AiNodeLineGrade.residential &&
+            report.purity.datacenterFlag == true;
         if (latestCfg.allowSameCountryFailover &&
             report.channelStatus != AiShieldChannelStatus.circuitBroken &&
             currentExit != null &&
             currentExit != 'REJECT' &&
             pinnedName != null &&
             currentExit != pinnedName &&
-            !report.isFailoverEligible) {
+            (!report.isFailoverEligible ||
+                degradedToDatacenterFromResidential)) {
           runtimeNotifier.quarantineProxy(currentExit);
           await ref
               .read(setupActionProvider.notifier)
@@ -2809,9 +3126,123 @@ class AiShieldController {
     await copyShellProxyEnv();
   }
 
+  /// 外科手术式只切断 AI 相关活跃连接（保留微信、SSH、普通浏览器下载等日常连接 100% 不断流）；
+  /// 当测试桩或极端环境下无法枚举连接明细时，Fail-Closed 安全回退 `_core.closeConnections()`。
+  Future<int> _closeAiConnectionsSelectively() async {
+    final routeGroup =
+        ref.read(activeLaneRoutesProvider)[LaneScene.ai] ??
+        kAiShieldBaseGroupName;
+    final extraDomains = _currentAiLane()?.extraDomains ?? const <String>[];
+    String bareDomain(String d) => d
+        .trim()
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^(?:\+\.|\*\.|\.)+'), '')
+        .replaceFirst(RegExp(r'\.+$'), '');
+    final aiSuffixes = <String>{
+      ...kAiShieldCoreAgentDomains.map(bareDomain),
+      ...kAiShieldBrowserAuthDomains.map(bareDomain),
+      ...kAiShieldBootstrapDomains.map(bareDomain),
+      ...extraDomains.map(bareDomain),
+    }..remove('');
+    const aiProcessTokens = <String>[
+      'claude',
+      'codex',
+      'chatgpt',
+      'antigravity',
+      'language_server',
+      'agy',
+      'cursor',
+      'windsurf',
+      'gemini',
+    ];
+    final dedicatedPortStr = '${ref.read(aiShieldConfigProvider).dedicatedPort}';
+
+    try {
+      final conns = await _core.getConnections();
+      final targets = conns.where((c) {
+        if (c.chains.any(
+          (ch) =>
+              ch == routeGroup ||
+              ch.startsWith(kAiShieldBaseGroupName) ||
+              ch.startsWith(kAiShieldRelayBaseGroupName),
+        )) {
+          return true;
+        }
+        if (c.metadata.specialRules == kAiShieldSubRuleName ||
+            c.metadata.specialProxy.startsWith(kAiShieldBaseGroupName) ||
+            c.metadata.destinationPort == dedicatedPortStr &&
+                c.metadata.destinationIP == '127.0.0.1' ||
+            c.rulePayload.startsWith('mclash-AI-')) {
+          return true;
+        }
+        final host = c.metadata.host.trim().toLowerCase();
+        if (host.isNotEmpty &&
+            aiSuffixes.any((s) => host == s || host.endsWith('.$s'))) {
+          return true;
+        }
+        final proc = c.metadata.process.trim().toLowerCase();
+        if (proc.isNotEmpty && aiProcessTokens.any(proc.contains)) {
+          return true;
+        }
+        return false;
+      }).toList();
+      if (targets.isNotEmpty) {
+        await Future.wait(targets.map((c) => _core.closeConnection(c.id)));
+      }
+      return targets.length;
+    } catch (_) {
+      await _core.closeConnections();
+      return -1;
+    }
+  }
+
+  Future<void> _persistKillSwitchAuditEvent({
+    required String severity,
+    required String title,
+    required String detail,
+  }) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      final homeDir = await appPath.homeDirPath;
+      final dir = Directory(p.join(homeDir, 'ai-shield-host'));
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final file = File(p.join(dir.path, 'killswitch-history.jsonl'));
+      final entry = jsonEncode(<String, Object?>{
+        'at': DateTime.now().toIso8601String(),
+        'severity': severity,
+        'title': title,
+        'detail': detail,
+        'pinnedNode': _currentAiLane()?.target?.proxyName,
+        'mode': ref.read(patchClashConfigProvider).mode.name,
+      });
+      List<String> existing = const <String>[];
+      if (await file.exists()) {
+        try {
+          existing = (await file.readAsLines())
+              .where((l) => l.trim().isNotEmpty)
+              .toList();
+        } catch (_) {}
+      }
+      final nextLines = <String>[
+        if (existing.length >= 99)
+          ...existing.sublist(existing.length - 99)
+        else
+          ...existing,
+        entry,
+      ];
+      await file.writeAsString(
+        '${nextLines.join('\n')}\n',
+        mode: FileMode.writeOnly,
+        flush: true,
+      );
+    } catch (_) {}
+  }
+
   /// 一键紧急断网（手动拉闸或检测到 IP / DNS 泄露时自动拉闸）：
   /// 保持 `:27890` 与全部 AI 域名规则挂载并硬锁定为 `REJECT`，将 AI 域名 DNS 锁死为 `rcode://refused`，
-  /// 同时立即切断当前所有活跃连接，确保受护 AI 软件 0 数据包、0 DNS 查询外泄，日常微信/网页不受影响。
+  /// 同时精准切断当前所有活跃 AI 连接，确保受护 AI 软件 0 数据包、0 DNS 查询外泄，日常微信/SSH/网页不受影响。
   Future<bool> engageEmergencyKillSwitch({
     String? autoReason,
     BuildContext? context,
@@ -2843,7 +3274,9 @@ class AiShieldController {
         ),
       ),
     );
+    unawaited(preferences.saveConfig(ref.read(configProvider)));
 
+    var closedCount = 0;
     if (ref.read(isStartProvider)) {
       runtimeNotifier.setBusy(true);
       try {
@@ -2858,10 +3291,10 @@ class AiShieldController {
               .applyProfileChecked(force: true, silence: true);
         });
         try {
-          await _core.closeConnections();
+          closedCount = await _closeAiConnectionsSelectively();
         } catch (e) {
           commonPrint.log(
-            '[AI-Shield] closeConnections after emergency kill-switch warning: $e',
+            '[AI-Shield] closeAiConnections after emergency kill-switch warning: $e',
             logLevel: LogLevel.warning,
           );
         }
@@ -2874,10 +3307,20 @@ class AiShieldController {
           .update((s) => s.copyWith(mode: Mode.rule));
     }
 
+    final eventTitle = isManual ? '已开启紧急断网锁死' : '检测到泄露风险 · 已自动断网保护';
+    final closedHint = closedCount >= 0 ? '已精准清理 $closedCount 条 AI 连接，日常微信/网页不受影响' : '活跃连接已切断';
+    final eventDetail = '$reason（AI 流量与 DNS 已锁死为 REJECT，$closedHint）';
     runtimeNotifier.pushEvent(
       severity: 'bad',
-      title: isManual ? '已开启紧急断网锁死' : '检测到泄露风险 · 已自动断网保护',
-      detail: '$reason（AI 流量与 DNS 已锁死为 REJECT，活跃连接已切断）',
+      title: eventTitle,
+      detail: eventDetail,
+    );
+    unawaited(
+      _persistKillSwitchAuditEvent(
+        severity: 'bad',
+        title: eventTitle,
+        detail: eventDetail,
+      ),
     );
     globalState.showNotifier(
       isManual
@@ -2926,9 +3369,17 @@ class AiShieldController {
     runtimeNotifier.pushEvent(
       severity: 'ok',
       title: '已解除紧急断网锁死',
-      detail: 'AI 专属通道已恢复正常导通，正在复核出口状态。',
+      detail: 'AI 专属通道已恢复正常连接，正在复核出口状态。',
     );
-    globalState.showNotifier('已解除紧急断网，AI 护航通道恢复导通');
+    unawaited(preferences.saveConfig(ref.read(configProvider)));
+    unawaited(
+      _persistKillSwitchAuditEvent(
+        severity: 'ok',
+        title: '已解除紧急断网锁死',
+        detail: '手动或换节点解除紧急断网锁死，恢复 AI 护航连接。',
+      ),
+    );
+    globalState.showNotifier('已解除紧急断网，AI 护航已恢复连接');
     sampleLiveTelemetryTick();
     return true;
   }
@@ -3582,19 +4033,6 @@ rules:
         .toList();
     if (compliant.isEmpty) return null;
 
-    bool hasResidentialKeyword(String s) {
-      final lower = s.toLowerCase();
-      return lower.contains('家宽') ||
-          lower.contains('住宅') ||
-          lower.contains('原生') ||
-          lower.contains('静态') ||
-          lower.contains('isp') ||
-          lower.contains('residential') ||
-          lower.contains('att') ||
-          lower.contains('verizon') ||
-          lower.contains('comcast');
-    }
-
     final prefCode = preferredCountry?.trim().toUpperCase();
     compliant.sort((a, b) {
       int scoreOf(SmartProxyCandidate c) {
@@ -3604,7 +4042,12 @@ rules:
           score += 40;
         }
         if (code == 'US') score += 25;
-        if (hasResidentialKeyword(c.proxyName)) score += 30;
+        final grade = classifyAiNodeLineGrade(c.proxyName);
+        if (grade == AiNodeLineGrade.residential) {
+          score += 45;
+        } else if (grade == AiNodeLineGrade.nativeIsp) {
+          score += 18;
+        }
         return score;
       }
 
@@ -4389,7 +4832,8 @@ rules:
               ),
             );
         runtimeNotifier.recordConflict(null);
-        return (cleared: true, coexistenceMode: true);
+        // 切换空闲备用专口（如 :27891）仅规避本地端口占用，绝不代表放弃启用 Mclash TUN 虚拟网卡！
+        return (cleared: true, coexistenceMode: false);
       }
       return (cleared: false, coexistenceMode: false);
     }

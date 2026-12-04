@@ -407,7 +407,7 @@ def http_fetch_bytes(url: str, *, max_bytes: int, block_private_redirects: bool 
         opener = urllib.request.build_opener(*chain)
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "Mclash/v0.9.20 clash-verge clash.meta"},
+            headers={"User-Agent": "Mclash/v0.9.21 clash-verge clash.meta"},
         )
         try:
             with opener.open(req, timeout=timeout) as resp:
@@ -1082,6 +1082,9 @@ def cmd_schema(paths: dict[str, Path]) -> dict[str, object]:
             },
             "restrictedAiCountries": sorted(RESTRICTED_AI_COUNTRIES),
             "preferredAiCountries": list(PREFERRED_AI_COUNTRIES),
+            "singleExitLock": "allowSameCountryFailover defaults to false (Mclash-AI-Ingress locks strictly to [pinnedNode, 'REJECT'] with zero silent node drift)",
+            "windowsTunStack": "Windows defaults to gvisor TUN stack + auto-registered FlClashCore.exe inbound/outbound Windows Firewall rules",
+            "upgradeSelfHeal": "First boot on any newer build automatically purges stale cache.db Fake-IP mappings and <16B corrupted .mrs files while preserving SQLite profiles",
             "agentEnvExports": {
                 "HTTPS_PROXY": f"http://127.0.0.1:{DEFAULT_AI_PORT}",
                 "HTTP_PROXY": f"http://127.0.0.1:{DEFAULT_AI_PORT}",
@@ -1093,6 +1096,8 @@ def cmd_schema(paths: dict[str, Path]) -> dict[str, object]:
             "installAndBootstrapFromSub": 'python3 tools/mclash-agent bootstrap --install --sub "<SUBSCRIPTION_URL>" --start --json',
             "bootstrapWithTwoHopStaticIsp": 'python3 tools/mclash-agent bootstrap --install --sub "<SUBSCRIPTION_URL>" --static-proxy "host:port:user:pass" --ai-country US --start --json',
             "statusCheck": "python3 tools/mclash-agent status --json",
+            "doctorCheck": "python3 tools/mclash-agent doctor --json",
+            "fixHostEnv": "python3 tools/mclash-agent fix-env --write --json",
         },
     }
 
@@ -1143,37 +1148,46 @@ def cmd_status(paths: dict[str, Path]) -> dict[str, object]:
                 ai_lane = lane
                 break
 
-    ai_port_listening = is_port_open(ai_port)
-    exit_loc = probe_ai_exit_country(ai_port) if ai_port_listening else None
     patch_clash = cfg.get("patchClashConfig") if isinstance(cfg.get("patchClashConfig"), dict) else {}
     configured_mixed_port = int(patch_clash.get("mixedPort") or DEFAULT_MIXED_PORT)
     runtime_mixed_port = configured_mixed_port
+    runtime_ai_port = ai_port
     rt_cfg = paths["supportDir"] / "config.yaml"
     if rt_cfg.exists():
         try:
-            for rline in rt_cfg.read_text(encoding="utf-8", errors="ignore").splitlines()[:40]:
+            rt_text = rt_cfg.read_text(encoding="utf-8", errors="ignore")
+            for rline in rt_text.splitlines()[:40]:
                 m_mp = re.match(r"^\s*mixed-port\s*:\s*(\d+)\s*$", rline)
                 if m_mp:
                     runtime_mixed_port = int(m_mp.group(1))
                     break
+            m_ai = re.search(r"name:\s*[\"']?mclash-ai-ingress[\"']?[\s\S]{0,180}?port:\s*(\d+)", rt_text)
+            if m_ai:
+                runtime_ai_port = int(m_ai.group(1))
         except Exception:
             pass
+
+    ai_port_listening = is_port_open(runtime_ai_port)
+    exit_loc = probe_ai_exit_country(runtime_ai_port) if ai_port_listening else None
+    tun_dict = patch_clash.get("tun") if isinstance(patch_clash.get("tun"), dict) else {}
 
     return {
         "ok": True,
         "installedVersion": installed_app_version(paths),
         "appPath": str(paths["appPath"]),
         "running": is_mclash_running(),
-        "dedicatedPort": ai_port,
+        "dedicatedPort": runtime_ai_port,
         "dedicatedPortOpen": ai_port_listening,
         "everydayPort": runtime_mixed_port,
         "everydayPortOpen": is_port_open(runtime_mixed_port),
         "verifiedAiExitCountry": exit_loc,
         "currentProfileId": cfg.get("currentProfileId"),
         "preferredMode": bh.get("preferredMode", "daily"),
+        "tunStack": tun_dict.get("stack", "gvisor" if platform.system() == "Windows" else "mixed"),
         "aiLaneEnabled": bool(ai_lane and ai_lane.get("enable")),
         "aiPinnedTarget": ai_lane.get("target") if isinstance(ai_lane, dict) else None,
         "strictFailClosed": shield.get("strictFailClosed", True),
+        "allowSameCountryFailover": shield.get("allowSameCountryFailover", False),
         "emergencyKillSwitch": shield.get("emergencyKillSwitch", False),
         "profiles": profiles_summary,
     }
@@ -1450,6 +1464,8 @@ def cmd_bootstrap(
     patch_cfg["mode"] = "rule"
     tun_cfg = patch_cfg.get("tun") if isinstance(patch_cfg.get("tun"), dict) else {}
     tun_cfg["enable"] = mode == "deep"
+    if platform.system() == "Windows":
+        tun_cfg["stack"] = "gvisor"
     patch_cfg["tun"] = tun_cfg
     cfg["patchClashConfig"] = patch_cfg
 
@@ -1461,6 +1477,7 @@ def cmd_bootstrap(
     shield["dedicatedIngressEnabled"] = True
     shield["dedicatedPort"] = int(shield.get("dedicatedPort") or DEFAULT_AI_PORT)
     shield["strictFailClosed"] = True
+    shield["allowSameCountryFailover"] = False
     shield["emergencyKillSwitch"] = False
     shield["killSwitchReason"] = None
     shield["pinBrowserAuthDomains"] = True
@@ -1500,6 +1517,13 @@ def cmd_bootstrap(
     cfg["beginnerHomeProps"] = bh
 
     bak_prefs = write_preferences(paths["prefsFile"], outer, cfg, create_backup=True)
+    for stale_name in ("cache.db", "config.yaml", "config.yaml.bak"):
+        stale_path = paths["supportDir"] / stale_name
+        if stale_path.exists():
+            try:
+                stale_path.unlink()
+            except Exception:
+                pass
 
     ai_port = int(shield["dedicatedPort"])
     started = False

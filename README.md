@@ -1,7 +1,7 @@
 <div align="center">
   <img src="website/assets/mclash-icon.png" alt="Mclash Logo" width="88" height="88" />
   <h1>Mclash</h1>
-  <p><strong>深渊静谧 · 跨平台极简智能代理与 AI 纯净专线护航工作台</strong></p>
+  <p><strong>跨平台极简智能代理与 AI 专属防封护航客户端</strong></p>
   <p>
     <a href="https://mclash.morewater.top/">官方网站 (mclash.morewater.top)</a> ·
     <a href="https://mclash.morewater.top/assets/media/mclash-intro.mp4">▶️ 59 秒有声教程视频（点击直接播放）</a> ·
@@ -48,9 +48,9 @@
 
 **Mclash** 是面向 macOS（Apple Silicon / Intel）、Windows 10/11（x64）、Linux 与 Android 打造的下一代智能网络代理与 **AI Agent 纯净专线护航客户端**。项目基于定制加固版 **`mihomo v1.19.34-mclash.1`** 内核（`sing-tun v0.4.29`）与 Flutter / Rust FFI 构建，将复杂的网络工程防线收敛为非技术用户一眼看懂的极简操作台，同时为 Claude Code、Codex CLI、Cursor、Antigravity 及自研 AI Agent 提供开箱即用的数据面隔离专口与控制面 JSON CLI。
 
-- **当前正式版本**：`v0.9.18+2026120402`（线上发行标签 `v0.9.18-2026120402`）
+- **当前正式版本**：`v0.9.21+2026120406`（线上发行标签 `v0.9.21-2026120406`）
 - **代理内核基线**：`mihomo v1.19.34-mclash.1`（锁定树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`）
-- **自动化验证基线**：Flutter 单元/组件/真实内核 IPC 测试 **`563 / 563` 全绿** · `plugins/proxy` `10 / 10` 全绿（共 **`573 / 573`**） · Go 内核双架构与 Windows/Linux 交叉编译全绿 · Rust 守护服务与 IPC 单测全绿
+- **自动化验证基线**：Flutter 单元/组件/真实内核 IPC 测试 **`578 / 578` 全绿** · `plugins/proxy` `10 / 10` 全绿（共 **`588 / 588`**） · Go 内核双架构与 Windows/Linux 交叉编译全绿 · Rust 守护服务与 IPC 单测全绿
 
 <p align="center">
   <img src="website/assets/media/showcase-cockpit.jpg" alt="Mclash 极简连接驾驶舱" width="92%" />
@@ -82,7 +82,7 @@
 | **④ AI 隐私遥测静默** | 覆盖 Claude、Cursor、Antigravity、Codex、Windsurf 等 7 款主流软件的四层后台诊断/遥测上报治理（账号面板指引 + 本地配置改写 + 启动变量注入 + 专口进程级域名精确拦截）；任何本地配置修改前自动生成 **SHA-256 备份**，支持一键逐字节无损还原。 |
 
 ### 3. 复杂电脑网络环境零冲突共存与双栈防旁路
-- **与 Clash Verge 等外部工具零打扰共存**：启动前主机端口雷达自动扫描端口占用；若默认 `:7890` 已被外部代理占用，自动瞬态避让至空闲端口（如 `:7892`）并同步透传主机沙盒引擎，独立守护 `:27890` 绝不抢占冲突。
+- **与 Clash Verge 等外部代理软件零打扰共存**：启动前自动检测 `:7890` 主端口、`:27890` AI 专口及外部虚拟网卡（`utun` / Wintun）冲突，冲突时自动避让空闲端口并以并存模式平稳运行；跨版本覆盖升级内置自动自愈引擎（保留全部订阅与节点，自动清理历史污染的 `cache.db` Fake-IP 缓存并恢复安全防漏状态）。
 - **双栈宽带 / 5G 热点防泄漏**：TUN 护航态自动挂载 `inet6-address` 捕获全机双栈 IPv6 路由进虚拟网卡、保持 `dns.ipv6: false` 禁发 `AAAA` 并在首条规则拦截非受控公网 IPv6 与 WebRTC STUN（`UDP 3478/5349/19302`），同时钳制 `mtu: 1500` 根治双跳后量子 TLS 握手分片卡顿。
 - **双平台系统级特权安全**：
   - **macOS**：独立特权内核 `/Library/PrivilegedHelperTools/com.follow.mclash.core`，基于 XNU `LOCAL_PEERTOKEN` (`audit_token_t`) + `p_idversion` 双检 + Team ID `42M7GZT4B7` 整包验签；DNS 采用原生 `SCDynamicStore` 动态注册，退出瞬间由系统 `configd` 自动零残留回收。
@@ -149,7 +149,11 @@ python3 tools/mclash-agent bootstrap \
 # 3. 本机实时运行状态、已导入订阅节点统计与 :27890 出口地区核验（零真实 IP 暴露）
 python3 tools/mclash-agent status --json
 
-# 4. 只读查看完整架构约束与路径，或默认 Dry-Run 修改任意偏好字段（写前自动生成 .bak 备份）
+# 4. 一键环境自检与修复（检查 ~/.zshrc / PowerShell 残留死端口、launchctl 污染与系统自动时区）
+python3 tools/mclash-agent doctor --json
+python3 tools/mclash-agent fix-env --write --json
+
+# 5. 只读查看完整架构约束与路径，或默认 Dry-Run 修改任意偏好字段（写前自动生成 .bak 备份）
 python3 tools/mclash-agent schema --json
 python3 tools/mclash-agent config get --path beginnerHomeProps.aiShield
 ```

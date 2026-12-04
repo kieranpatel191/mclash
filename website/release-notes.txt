@@ -1,5 +1,5 @@
-0.9.20：修复国内分流海外 DoH 死锁与双栈 IPv6 直连（淘宝/小红书/B 站/微信图文/Stype 满速直连且 AI 零泄露），修复重启 `:7890` 端口漂移（PR #1）与 Codex 连接/机场多国分流误熔断问题，新增免二次密码自动时区锁、多国秒切及 Claude 隐私闭环（macOS 双架构公证包 + Windows x64 四包同发）。
-1. 根治国内分流 DNS 超时与双栈 CDN 受阻：自动剔除订阅中未挂代理的被封海外直连 DoH（如 `1.1.1.1` / `dns.google`）并补齐国内高速 DNS，放行三大运营商公网 IPv6 段（`2408::/2409::/240e::`）与微信/火山方舟 `fake-ip-filter` 豁免，保障淘宝、小红书、B 站、微信图片与 `Stype` 满速直连，同时 AI 域名仍 100% 锁定远端加密隧道零泄露。
-2. 修复 Codex 连接异常与 `:7890` 端口漂移（合入并加固 PR #1）：排除 `TIME_WAIT` 与自家特权 Helper 误判导致的 `:7890 -> :7892` 漂移；消除主流机场服务端跨合规国分流（如 `JP/KR`、`JP/US`）引发的误拉闸断网；补齐 Codex `.openai.org` OAuth 鉴权域绑定，并解除 macOS 外层 `sandbox-exec` 对 `codex` 自带沙盒的嵌套冲突。
-3. 免二次密码系统时区锁与多国出口人性化秒切：复用首次系统授权（无需二次输入密码）一键关闭系统「自动设置时区」并秒切美西/美东/日本/新加坡/韩国/英国/国内时区；开启 AI 护航时优先继承首页已选合规国家，并提供多国快捷切换胶囊。
-4. Claude 卡片内联网页隐私开关与跨机 Agent 修复指令：将 `claude.ai → Settings → Privacy` 云端开关直接集成进 Claude 遥测卡片（支持 macOS 与 Windows 双端），新增「复制给 Agent 诊断修复」按钮与 `mclash-agent doctor / fix-env` 跨设备环境修复能力。
+0.9.21：根治 Windows 深度代理 TUN 防火墙丢包超时（默认升级 gvisor 栈 + 三层入出站放行）与 Antigravity / Codex / Claude / Cursor 全系域名分流断链；单家宽唯一出口默认防漂移锁死；重构「一键熔断」启动宽限期、二次确认防抖与仅清退 AI 连接；新增跨版本覆盖升级无损自愈引擎、双软件全端口/虚拟网卡冲突自动避让与通俗易懂的代理连接诊断界面（macOS 双架构公证包 + Windows x64 四包同发）。
+1. 根治 Windows 端 Fake-IP TCP 连接 21s `connectex` 超时：Windows 运行态自动将遗留 `mixed` 栈提升为用户态 `gvisor` 栈绕开公用网络 WFP 拦截，并在安装包、便携版提权与 `MclashHelperService` 三处幂等注册 `FlClashCore.exe` 防火墙入出站放行规则。
+2. 补齐 Antigravity / Codex / Claude / Cursor / Copilot 全系精准防漏矩阵：置顶收口 Google Cloud Code（`daily-cloudcode-pa.googleapis.com` / `antigravity-pa.googleapis.com` / `oauth2.googleapis.com`）、OpenAI Azure/LiveKit 存储域（排在 `RULE-SET,microsoft,DIRECT` 之前）、Turnstile / Auth0 / Statsig 门控域与 Windows `.exe` 遥测进程匹配，并自动提权原订阅 `openai / claude / gemini` 规则集。
+3. 重构「一键熔断」防抖架构与外科手术式断流：新增启动/切配置 12 秒探活宽限期杜绝瞬态假红灯与误导关总开关；180 秒后台巡检升级为「3 秒间隔连续 2 次确认防抖」；拉闸时仅精准切断 AI 连接（零误伤微信/SSH/下载），并将拉闸记录持久化落盘至 `killswitch-history.jsonl`。
+4. 家宽同出口 IP 优先与机房层级硬隔离：锁定家宽节点（如 `108.241.x.x ①/②/③`）时优先锁定同 IP 多入口冗余，严禁自动混入 `38.114.x.x` 原生机房节点，彻底守护唯一家宽养号纯净度。

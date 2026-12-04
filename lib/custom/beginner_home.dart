@@ -459,11 +459,32 @@ class BeginnerHomeController {
     final country =
         (target.countryCode ?? matchingCustom?.countryCode ?? info.defaultCountryCode)
             .toUpperCase();
+    final allCountryCandidates = ref.read(smartProxyCandidatesProvider(country));
+    final pinnedIp = extractExplicitIpv4FromNodeName(target.proxyName);
+    final hasSameExplicitIpSiblings =
+        pinnedIp != null &&
+        allCountryCandidates.any(
+          (c) =>
+              c.proxyName != target.proxyName &&
+              !aiRuntime.quarantinedProxies.contains(c.proxyName) &&
+              c.countryCode.toUpperCase() == country &&
+              extractExplicitIpv4FromNodeName(c.proxyName) == pinnedIp,
+        );
+    final pinnedPurity = aiRuntime.purityByProxy[target.proxyName];
     final customCandidates = <SmartProxyCandidate>[
       for (final c in homeCfg.aiShield.customProxies)
         if (c.name != target.proxyName &&
             c.countryCode.toUpperCase() == country &&
-            !aiRuntime.quarantinedProxies.contains(c.name))
+            !aiRuntime.quarantinedProxies.contains(c.name) &&
+            isCompatibleAiFailoverCandidate(
+              pinnedName: target.proxyName,
+              pinnedIsCustom: matchingCustom != null,
+              pinnedPurity: pinnedPurity,
+              candidateName: c.name,
+              candidateIsCustom: true,
+              candidatePurity: aiRuntime.purityByProxy[c.name],
+              hasSameExplicitIpSiblings: hasSameExplicitIpSiblings,
+            ))
           SmartProxyCandidate(
             profileId: profileKey ?? '',
             groupName: 'GLOBAL',
@@ -473,23 +494,29 @@ class BeginnerHomeController {
     ];
     final candidates = <SmartProxyCandidate>[
       ...customCandidates,
-      ...ref
-          .read(smartProxyCandidatesProvider(country))
-          .where((c) {
-            if (c.proxyName == target.proxyName) return false;
-            if (customCandidates.any((cc) => cc.proxyName == c.proxyName)) {
-              return false;
-            }
-            if (aiRuntime.quarantinedProxies.contains(c.proxyName)) return false;
-            final cached = aiRuntime.purityByProxy[c.proxyName];
-            if (cached != null &&
-                (cached.supportedRegion != true ||
-                    !cached.tier.isFailoverQualified ||
-                    cached.torOrAbuseFlag == true)) {
-              return false;
-            }
-            return true;
-          }),
+      ...allCountryCandidates.where((c) {
+        if (c.proxyName == target.proxyName) return false;
+        if (customCandidates.any((cc) => cc.proxyName == c.proxyName)) {
+          return false;
+        }
+        if (aiRuntime.quarantinedProxies.contains(c.proxyName)) return false;
+        final cached = aiRuntime.purityByProxy[c.proxyName];
+        if (cached != null &&
+            (cached.supportedRegion != true ||
+                !cached.tier.isFailoverQualified ||
+                cached.torOrAbuseFlag == true)) {
+          return false;
+        }
+        return isCompatibleAiFailoverCandidate(
+          pinnedName: target.proxyName,
+          pinnedIsCustom: matchingCustom != null,
+          pinnedPurity: pinnedPurity,
+          candidateName: c.proxyName,
+          candidateIsCustom: false,
+          candidatePurity: cached,
+          hasSameExplicitIpSiblings: hasSameExplicitIpSiblings,
+        );
+      }),
     ];
     if (candidates.isEmpty) {
       _aiLaneLastSwitchAt = now; // 节流提醒

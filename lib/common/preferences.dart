@@ -34,6 +34,16 @@ class Preferences {
     await preferences?.setInt('version', version);
   }
 
+  Future<int> getSelfHealedBuild() async {
+    final preferences = await sharedPreferencesCompleter.future;
+    return preferences?.getInt('mclash.self_healed_build') ?? 0;
+  }
+
+  Future<void> setSelfHealedBuild(int buildNumber) async {
+    final preferences = await sharedPreferencesCompleter.future;
+    await preferences?.setInt('mclash.self_healed_build', buildNumber);
+  }
+
   Future<void> saveShareState(SharedState shareState) async {
     final preferences = await sharedPreferencesCompleter.future;
     await preferences?.setString('sharedState', json.encode(shareState));

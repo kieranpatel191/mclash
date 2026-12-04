@@ -384,9 +384,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('第 1 跳'), findsOneWidget);
-      expect(find.textContaining('第 2 跳'), findsOneWidget);
-      expect(find.textContaining('第 3 跳'), findsOneWidget);
+      expect(find.textContaining('1 · 代理内核与订阅线路'), findsOneWidget);
+      expect(find.textContaining('2 · 系统代理与虚拟网卡'), findsOneWidget);
+      expect(find.textContaining('3 · 局域网与开发工具直连保护'), findsOneWidget);
 
       final bypassSwitch = find.byKey(
         const ValueKey('diag-tun-bypass-intranet-switch'),
@@ -402,8 +402,8 @@ void main() {
       // Scroll down to verify Hops 4 & 5 also render cleanly without overflow
       await tester.drag(find.byType(ListView), const Offset(0, -260));
       await tester.pumpAndSettle();
-      expect(find.textContaining('第 4 跳'), findsOneWidget);
-      expect(find.textContaining('第 5 跳'), findsOneWidget);
+      expect(find.textContaining('4 · AI 独立专口与前置中转'), findsOneWidget);
+      expect(find.textContaining('5 · AI 出口地区与断网保护'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -604,7 +604,7 @@ export no_proxy="internal.company.local"
         );
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('雷达 1 · 端口冲突检测'), findsOneWidget);
+        expect(find.textContaining('检测 1 · 端口冲突检测'), findsOneWidget);
         expect(find.textContaining('Clash Verge'), findsWidgets);
 
         final fixPortBtn = find.byKey(

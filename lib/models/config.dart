@@ -923,6 +923,9 @@ abstract class Config with _$Config {
       asObjectMap(json['patchClashConfig']),
     );
     final sanitizedClashConfig = parsedClashConfig.copyWith(
+      tun: (system.isWindows && parsedClashConfig.tun.stack == TunStack.mixed)
+          ? parsedClashConfig.tun.copyWith(stack: TunStack.gvisor)
+          : parsedClashConfig.tun,
       dns: parsedClashConfig.dns.copyWith(
         fakeIpFilter: sanitizeLegacyHostList(
           parsedClashConfig.dns.fakeIpFilter,
@@ -930,6 +933,19 @@ abstract class Config with _$Config {
         ),
       ),
     );
+
+    final parsedBeginnerHome = BeginnerHomeProps.safeFromJson(
+      asObjectMap(json['beginnerHomeProps']),
+    );
+    // 单家宽唯一出口锁死：升级或冷启动加载持久化配置时强制归一化关闭跨节点自动接替，
+    // 确保 Mclash-AI-Ingress 永远只锁定用户选定的唯一出口 + REJECT 兜底，杜绝静默漂移至机房备线。
+    final sanitizedBeginnerHome = parsedBeginnerHome.aiShield.allowSameCountryFailover
+        ? parsedBeginnerHome.copyWith(
+            aiShield: parsedBeginnerHome.aiShield.copyWith(
+              allowSameCountryFailover: false,
+            ),
+          )
+        : parsedBeginnerHome;
 
     return Config(
       currentProfileId: currentProfileId,
@@ -953,9 +969,7 @@ abstract class Config with _$Config {
         defaultWindowProps,
       ),
       patchClashConfig: sanitizedClashConfig,
-      beginnerHomeProps: BeginnerHomeProps.safeFromJson(
-        asObjectMap(json['beginnerHomeProps']),
-      ),
+      beginnerHomeProps: sanitizedBeginnerHome,
       excludeSSIDs: excludeSSIDs,
     );
   }

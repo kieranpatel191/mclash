@@ -9,14 +9,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import select
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
-from mclash_core_smoke import call
+from mclash_core_smoke import call, read_exact
+
+
+def drain_unsolicited_ipc(conn: socket.socket) -> None:
+    while select.select([conn], [], [], 0)[0]:
+        size = struct.unpack('<I', read_exact(conn, 4))[0]
+        read_exact(conn, size)
 
 
 class _QuietThreadingHTTPServer(ThreadingHTTPServer):
@@ -227,12 +235,14 @@ def main():
                                 method = command['method']
                                 payload = command.get('data')
                                 try:
+                                    drain_unsolicited_ipc(conn)
                                     if method == 'probeViaProxy':
                                         data = probe_via_proxy(
                                             int(payload['proxyPort']),
                                             str(payload['host']),
                                             int(payload.get('targetPort', direct_srv.server_port)),
                                         )
+                                        drain_unsolicited_ipc(conn)
                                     elif method == 'fixtureStats':
                                         data = {
                                             'directHits': direct_stats['hits'],

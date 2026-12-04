@@ -30,7 +30,6 @@ class AiShieldView extends ConsumerStatefulWidget {
 
 class _AiShieldViewState extends ConsumerState<AiShieldView> {
   Timer? _liveSampleTimer;
-  Timer? _leakWatchdogTimer;
   bool _samplingInFlight = false;
 
   Future<void> _sampleHostOnce() async {
@@ -48,6 +47,8 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // 确保常驻后台巡检控制器已挂载（即使切回首页或最小化到托盘也保持 180s 二次复核巡检）。
+      ref.read(aiShieldControllerProvider);
       unawaited(_sampleHostOnce());
       if (!Platform.environment.containsKey('FLUTTER_TEST')) {
         _liveSampleTimer = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -61,25 +62,6 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
           }
           unawaited(_sampleHostOnce());
         });
-        _leakWatchdogTimer = Timer.periodic(const Duration(seconds: 180), (_) {
-          if (!mounted) return;
-          final lifecycle = WidgetsBinding.instance.lifecycleState;
-          if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
-            return;
-          }
-          final summary = ref.read(aiShieldLiveSummaryProvider);
-          final cfg = ref.read(aiShieldConfigProvider);
-          if (summary.enabled &&
-              summary.isRunning &&
-              !summary.isAuditing &&
-              !summary.emergencyKillSwitch &&
-              cfg.strictFailClosed &&
-              cfg.autoVerifyPurityOnSwitch) {
-            unawaited(
-              ref.read(aiShieldControllerProvider).runAuditAndEnforceGate(),
-            );
-          }
-        });
       }
     });
   }
@@ -87,7 +69,6 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
   @override
   void dispose() {
     _liveSampleTimer?.cancel();
-    _leakWatchdogTimer?.cancel();
     super.dispose();
   }
 
@@ -168,7 +149,7 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                                         key: const ValueKey(
                                           'ai-back-to-master-btn',
                                         ),
-                                        label: '‹ 返回实时总汇',
+                                        label: '‹ 返回护航主页',
                                         showIndicator: false,
                                         onTap: () => ctrl.selectTab(
                                           AiShieldSubTab.cockpit,
@@ -203,8 +184,8 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                                               summary.status ==
                                                   AiShieldChannelStatus
                                                       .portConflict)
-                                          ? '待疏通'
-                                          : '连接排障体检',
+                                          ? '待处理'
+                                          : '代理链路诊断',
                                       tone: (isBroken ||
                                               summary.status ==
                                                   AiShieldChannelStatus

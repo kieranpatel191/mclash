@@ -40,7 +40,8 @@ Mclash 魔改区负责：
 | `lib/custom/smart_proxy/` | 候选池、评分、探测计划、同国和跨配置故障转移逻辑 |
 | `lib/models/config.dart` | `BeginnerHomeProps`、`BeginnerProxyTarget`、推荐网站配置 |
 | `lib/database/smart_proxy_probe_records.dart` | 本地测速样本表和 DAO |
-| `tools/mclash_agent_config.dart` | 给 agent 使用的配置 JSON CLI |
+| `tools/mclash-agent` | 零依赖 Python 3 标准库跨平台全自动编排 CLI（`schema` / `status` / `install` / `bootstrap` / `config` / `doctor` / `fix-env`） |
+| `tools/mclash_agent_config.dart` | 面向 Dart 源码环境的配置 JSON/plist CLI |
 | `tools/README.zh-CN.md` | CLI 使用说明 |
 
 ## 首页目标配置

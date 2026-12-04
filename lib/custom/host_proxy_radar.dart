@@ -653,7 +653,12 @@ class HostProxyEnvironmentScanner {
     for (final rawProc in lines) {
       final baseName = rawProc.split(RegExp(r'[/\\]')).last.trim();
       final lower = baseName.toLowerCase();
-      if (lower.isEmpty || _isMclashProcessName(lower)) continue;
+      if (lower.isEmpty ||
+          _isMclashProcessName(lower) ||
+          lower == 'clash-verge-service' ||
+          lower == 'clash-verge-service.exe') {
+        continue;
+      }
       for (final sig in _knownClientSignatures) {
         if (found.containsKey(sig.$1)) continue;
         final matched = sig.$4.any((tok) {
@@ -701,6 +706,30 @@ class HostProxyEnvironmentScanner {
               final p = int.tryParse(line.substring(idx + 1).trim());
               if (p != null && openPorts.contains(p)) {
                 owners.putIfAbsent(p, () => currentCmd);
+              }
+            }
+          }
+        }
+        if (_os == 'macos' && owners.length < openPorts.length) {
+          final ns = await _runProcess('/usr/sbin/netstat', [
+            '-anv',
+            '-p',
+            'tcp',
+          ]);
+          for (final rawLine in ns.stdout.toString().split('\n')) {
+            if (!rawLine.contains('LISTEN')) continue;
+            for (final p in openPorts) {
+              if (owners.containsKey(p) || !rawLine.contains('.$p ')) continue;
+              final procMatch = RegExp(
+                r'\s([A-Za-z0-9_.\-]+):\d+\s',
+              ).firstMatch(rawLine);
+              final procName = procMatch?.group(1)?.trim() ?? '';
+              if (procName.isNotEmpty) {
+                owners[p] = procName.toLowerCase().startsWith(
+                          'com.follow.mclas',
+                        )
+                    ? 'com.follow.mclash.core'
+                    : procName;
               }
             }
           }

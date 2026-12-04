@@ -49,6 +49,7 @@ class GoBuilder {
             ? '${config.libName}${target.dynamicLibExtension}'
             : '${config.coreName}${target.executableExtension}');
     final outFile = p.join(outDir, fileName);
+    _deleteIfExists(outFile);
 
     final env = <String, String>{
       'GOOS': target.goos,
