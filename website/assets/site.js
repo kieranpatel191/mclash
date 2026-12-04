@@ -52,6 +52,151 @@
     });
   }
 
+  // Screen 1 Autoplay Cinema Stage Controls (Tangtang Voiceover + Chapters + Progress)
+  const filmStage = $('#film-stage');
+  const filmVideo = $('#hero-autoplay-video');
+  const filmSoundOverlay = $('#film-sound-overlay');
+  const filmAudioBtn = $('#film-audio-toggle');
+  const filmAudioLabel = $('#film-audio-label');
+  const filmPlayBtn = $('#film-play-toggle');
+  const filmFullscreenBtn = $('#film-fullscreen-btn');
+  const filmProgress = $('#film-progress');
+  const filmProgressFill = $('#film-progress-fill');
+  const filmTimecode = $('#film-timecode');
+  const chapterBtns = all('[data-film-seek]');
+
+  const fmtSec = (sec) => {
+    const s = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+    const m = String(Math.floor(s / 60)).padStart(2, '0');
+    const r = String(s % 60).padStart(2, '0');
+    return `${m}:${r}`;
+  };
+
+  if (filmVideo && filmStage) {
+    let userUnmutedOnce = false;
+    const syncFilmUi = () => {
+      const muted = filmVideo.muted;
+      const paused = filmVideo.paused;
+      filmStage.dataset.muted = String(muted);
+      filmStage.dataset.paused = String(paused);
+      if (filmAudioBtn && filmAudioLabel) {
+        filmAudioBtn.setAttribute('aria-pressed', String(!muted));
+        filmAudioLabel.textContent = muted ? '开启糖糖原声导览' : '糖糖原声播放中 · 静音';
+        const iconEl = filmAudioBtn.querySelector('svg, i');
+        if (iconEl) iconEl.remove();
+        const nextIcon = document.createElement('i');
+        nextIcon.dataset.lucide = muted ? 'volume-x' : 'volume-2';
+        filmAudioBtn.prepend(nextIcon);
+      }
+      if (filmPlayBtn) {
+        filmPlayBtn.innerHTML = '';
+        const pIcon = document.createElement('i');
+        pIcon.dataset.lucide = paused ? 'play' : 'pause';
+        filmPlayBtn.append(pIcon);
+      }
+      icons();
+    };
+
+    const updateFilmTime = () => {
+      const dur = Number.isFinite(filmVideo.duration) && filmVideo.duration > 0 ? filmVideo.duration : 57;
+      const cur = filmVideo.currentTime || 0;
+      const pct = Math.min(100, Math.max(0, (cur / dur) * 100));
+      if (filmProgressFill) filmProgressFill.style.width = `${pct.toFixed(2)}%`;
+      if (filmProgress) filmProgress.setAttribute('aria-valuenow', String(Math.round(pct)));
+      if (filmTimecode) filmTimecode.textContent = `${fmtSec(cur)} / ${fmtSec(dur)}`;
+      chapterBtns.forEach((btn, idx) => {
+        const start = Number(btn.dataset.filmSeek || 0);
+        const nextStart = idx + 1 < chapterBtns.length ? Number(chapterBtns[idx + 1].dataset.filmSeek || dur) : dur + 1;
+        btn.classList.toggle('is-active', cur >= start - 0.25 && cur < nextStart - 0.25);
+      });
+    };
+
+    const unmuteFrom = (seekToStartIfFirstTime = false) => {
+      if (seekToStartIfFirstTime && !userUnmutedOnce) {
+        try { filmVideo.currentTime = 0; } catch {}
+      }
+      userUnmutedOnce = true;
+      filmVideo.muted = false;
+      filmVideo.volume = 1;
+      filmVideo.play?.().catch(() => {});
+      syncFilmUi();
+    };
+
+    // Ensure immediate silent autoplay on page entry (unless reduced-motion is preferred)
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      filmVideo.removeAttribute('autoplay');
+      filmVideo.pause?.();
+    } else {
+      filmVideo.play?.().catch(() => {});
+    }
+    syncFilmUi();
+    updateFilmTime();
+
+    filmSoundOverlay?.addEventListener('click', () => unmuteFrom(true));
+    filmAudioBtn?.addEventListener('click', () => {
+      if (filmVideo.muted) {
+        unmuteFrom(true);
+      } else {
+        filmVideo.muted = true;
+        syncFilmUi();
+      }
+    });
+    filmVideo.addEventListener('click', () => {
+      if (filmVideo.muted) {
+        unmuteFrom(true);
+      } else if (filmVideo.paused) {
+        filmVideo.play?.().catch(() => {});
+      } else {
+        filmVideo.pause?.();
+      }
+    });
+    filmPlayBtn?.addEventListener('click', () => {
+      if (filmVideo.paused) {
+        filmVideo.play?.().catch(() => {});
+      } else {
+        filmVideo.pause?.();
+      }
+    });
+    const seekFilmTo = (targetSec) => {
+      try { filmVideo.currentTime = targetSec; } catch {}
+      if (targetSec > 0.5 && Math.abs((filmVideo.currentTime || 0) - targetSec) > 1.2) {
+        const onReady = () => {
+          try { filmVideo.currentTime = targetSec; } catch {}
+          updateFilmTime();
+        };
+        filmVideo.addEventListener('canplay', onReady, { once: true });
+      }
+    };
+    chapterBtns.forEach(btn => btn.addEventListener('click', () => {
+      const targetSec = Number(btn.dataset.filmSeek || 0);
+      userUnmutedOnce = true;
+      filmVideo.muted = false;
+      filmVideo.volume = 1;
+      seekFilmTo(targetSec);
+      filmVideo.play?.().catch(() => {});
+      syncFilmUi();
+      updateFilmTime();
+    }));
+    filmProgress?.addEventListener('click', event => {
+      const rect = filmProgress.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+      const dur = Number.isFinite(filmVideo.duration) && filmVideo.duration > 0 ? filmVideo.duration : 57;
+      seekFilmTo(ratio * dur);
+      updateFilmTime();
+    });
+    filmFullscreenBtn?.addEventListener('click', () => {
+      if (filmVideo.requestFullscreen) filmVideo.requestFullscreen();
+      else if (filmVideo.webkitEnterFullscreen) filmVideo.webkitEnterFullscreen();
+    });
+    filmVideo.addEventListener('timeupdate', updateFilmTime);
+    filmVideo.addEventListener('loadedmetadata', updateFilmTime);
+    filmVideo.addEventListener('play', syncFilmUi);
+    filmVideo.addEventListener('pause', syncFilmUi);
+    filmVideo.addEventListener('volumechange', syncFilmUi);
+  }
+
+  // 5-Tab Real v0.9.18 Product Anatomy Showcase
   const showcases = {
     cockpit: [
       `/assets/media/showcase-cockpit.jpg${rev}`,
@@ -59,22 +204,38 @@
       'MINIMALIST COCKPIT · 642PX ZERO-SCROLL',
       '主开关、档位与双专线归位同一视口。',
       '第 1 层主控水体舱统管连断与国内外智能分流；第 2 层并列 AI 护航与流媒体解锁；第 3 层等高收纳实时网速、出口核验与套餐余量。',
-      [['4 → 10', '清爽侧栏支持一键展开专业页签'], ['1 步联动', '未开总网点流媒体自动拉起日常代理']],
+      [['4 → 10', '清爽侧栏支持一键展开专业页签'], ['1 步联动', '点开护航自动晋升原生 TUN 不断流']],
     ],
     aishield: [
       `/assets/media/showcase-ai-shield.jpg${rev}`,
       'Mclash AI 护航四大正交核心板块工作台展板',
-      'AI SHIELD · 4 ORTHOGONAL PILLARS',
-      '四大核心板块，把专线、体检、断网保护与遥测静默一次理清。',
-      '围绕「① AI 专线护航 (:27890 与独享家宽两跳) · ② AI 环境与 IP 净度检测 · ③ 支持独立开关的自动断网保护 · ④ AI 隐私遥测静默」构建实时动态状态机，全程 0 明文 IP 落盘。',
-      [[':27890', '支持日常梯子 → 独享静态家宽两跳中转'], ['可开关', '自动断网保护 + 1 秒恢复 AI 联网横幅']],
+      'AI SHIELD · :27890 & TWO-HOP RESIDENTIAL',
+      '四大核心板块，把专线、两跳家宽、断网保护与遥测静默一次理清。',
+      '围绕「① AI 专线护航 (:27890 与独享静态家宽两跳) · ② AI 环境与 IP 净度检测 · ③ 可独立开关的自动断网保护 · ④ AI 隐私遥测静默」构建实时状态机。',
+      [[':27890', '日常高速梯子 → 独享静态家宽两跳中转'], ['可开关', '自动断网保护 + 1 秒恢复 AI 联网横幅']],
+    ],
+    purity: [
+      `/assets/media/showcase-purity-telemetry.jpg${rev}`,
+      'Mclash v0.9.18 真实界面：98 分六域净度体检与四层遥测静默',
+      'PURITY & TELEMETRY · 98 A+ MEMORY AUDIT',
+      '98 分六域同源核验，配合 7 款主流工具四层遥测静默。',
+      '并发核验 OpenAI、Claude、Gemini 等 6 大核心域出口同源性与住宅属性（全程 0 明文 IP 落盘）；一键静默 Claude Code、Cursor、Codex 后台遥测并留存 SHA-256 快照。',
+      [['98 分 · A+', '6 大核心域同源核验，0 明文 IP 写入磁盘'], ['SHA-256', '每次改写配置前自动备份，一键逐字节还原']],
+    ],
+    updater: [
+      `/assets/media/showcase-tun-updater.jpg${rev}`,
+      'Mclash v0.9.18 真实界面：虚拟网卡双向同步与应用内双阶段 SHA-256 更新中心',
+      'NATIVE TUN SYNC & IN-APP SHA-256 UPDATER',
+      '虚拟网卡实时双向同步，新版本应用内双阶段验签直装。',
+      '开启 AI 护航自动晋升虚拟网卡（TUN）并与「工具 → 网络」实时同步；首页顶栏小蓝点提醒配合「工具 → 关于」进度条下载，经双阶段 SHA-256 校验后直接拉起安装。',
+      [['双向同步', '首页护航与网络面板虚拟网卡状态实时一致'], ['2 阶验签', '落盘与挂载前双重 SHA-256 防篡改校验']],
     ],
     blueprint: [
       `/assets/media/showcase-blueprint.jpg${rev}`,
       'Mclash 五擎合一底座与四路确定性分流蓝图',
       'ARCHITECTURE BLUEPRINT · 5 ENGINES UNIFIED',
       '五套独立工程底座，咬合于一份公证安装包。',
-      'Flutter 极简视图层、Rust 零拷贝 IPC、定制 mihomo 1.19.34-mclash.1 内核、无头 Swift 审计核与 SQLite 时序评分库协同运转，通过 582 项自动化测试门禁。',
+      'Flutter 极简视图层、Rust 零拷贝 IPC、定制 mihomo 1.19.34-mclash.1 内核、无头 Swift 审计核与 SQLite 时序评分库协同运转，通过 582+ 项自动化测试门禁。',
       [['0 残留', '原生 SCDynamicStore 动态管理虚拟网卡 DNS'], ['60,000+', 'Geosite-CN 权威国内域名置顶护网银']],
     ],
   };
@@ -96,50 +257,54 @@
   });
 
   const lightbox = $('#showcase-lightbox');
-  const openLightbox = () => {
+  const openLightboxWith = (src, caption) => {
     if (!lightbox || typeof lightbox.showModal !== 'function') return;
-    $('#lightbox-img').src = $('#showcase-img').src;
-    $('#lightbox-caption').textContent = $('#showcase-img').alt;
+    $('#lightbox-img').src = src;
+    $('#lightbox-caption').textContent = caption || '';
     lightbox.showModal();
   };
+  const openLightbox = () => openLightboxWith($('#showcase-img').src, $('#showcase-img').alt);
   $('#open-lightbox')?.addEventListener('click', openLightbox);
   $('#showcase-zoom-trigger')?.addEventListener('click', openLightbox);
+  all('[data-zoom-src]').forEach(plate => plate.addEventListener('click', () => {
+    openLightboxWith(plate.dataset.zoomSrc, plate.dataset.zoomAlt || '');
+  }));
   $('#close-lightbox')?.addEventListener('click', () => lightbox?.close());
   lightbox?.addEventListener('click', event => {
     if (event.target === lightbox) lightbox.close();
   });
 
-  const introDialog = $('#intro-video-dialog');
-  const introPlayer = $('#intro-video-player');
-  const openIntroVideo = (seekSec) => {
-    if (!introDialog || typeof introDialog.showModal !== 'function') {
-      window.open(`/assets/media/mclash-intro.mp4${rev}`, '_blank', 'noopener');
-      return;
-    }
-    if (!introDialog.open) introDialog.showModal();
-    if (introPlayer) {
-      if (typeof seekSec === 'number' && !Number.isNaN(seekSec)) {
-        try { introPlayer.currentTime = seekSec; } catch {}
+  // 1-Click Copy Beginner Agent Prompt
+  const copyPromptBtn = $('#copy-agent-prompt');
+  const copyPromptLabel = $('#copy-agent-label');
+  const promptTextEl = $('#agent-prompt-text');
+  let promptTimer;
+  copyPromptBtn?.addEventListener('click', async () => {
+    const raw = promptTextEl?.textContent?.trim() || '';
+    if (!raw) return;
+    clearTimeout(promptTimer);
+    try {
+      await navigator.clipboard.writeText(raw);
+      if (copyPromptLabel) copyPromptLabel.textContent = '已复制配置词 · 可直接发给 Agent';
+      copyPromptBtn.classList.add('is-copied');
+    } catch {
+      if (promptTextEl) {
+        const range = document.createRange();
+        range.selectNodeContents(promptTextEl);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
       }
-      introPlayer.play?.().catch(() => {});
+      if (copyPromptLabel) copyPromptLabel.textContent = '已选中文字 · 请按 Cmd/Ctrl+C 复制';
     }
-  };
-  $('#open-intro-video')?.addEventListener('click', () => openIntroVideo(0));
-  $('#open-intro-video-inline')?.addEventListener('click', () => openIntroVideo(0));
-  all('[data-video-seek]').forEach(btn => btn.addEventListener('click', () => {
-    openIntroVideo(Number(btn.dataset.videoSeek || 0));
-  }));
-  $('#close-intro-video')?.addEventListener('click', () => introDialog?.close());
-  introDialog?.addEventListener('click', event => {
-    if (event.target === introDialog) introDialog.close();
-  });
-  introDialog?.addEventListener('close', () => {
-    introPlayer?.pause?.();
+    promptTimer = setTimeout(() => {
+      if (copyPromptLabel) copyPromptLabel.textContent = '一键复制 4 行配置词';
+      copyPromptBtn.classList.remove('is-copied');
+    }, 2800);
   });
 
   const modes = {
-    daily: ['SYSTEM PROXY', '常用访问，轻量即开即用。', '适合浏览器、桌面客户端和跟随 macOS 系统代理的应用。开启系统代理并保留国内外智能分流，免管理员密码授权。', '系统代理', ['系统代理开启，TUN 虚拟网卡关闭', '60,000+ 国内域名与网银自动走本地宽带', '可与 :27890 AI 护航专口同时独立运行']],
-    deep: ['NATIVE TUN MODE', '全机接管，零死 DNS 残留。', '适合终端命令行与不跟随系统代理的应用。采用定制 mihomo 原生 SCDynamicStore 动态 DNS 与原子切换，虚拟网卡就绪前不断开旧连接。', 'TUN 接管', ['utun 虚拟网卡开启，退出零 DNS 残留', '日常切往深度取消授权可自动无损回退', '全机接管后依然严格执行国内外与场景分流']],
+    daily: ['SYSTEM PROXY', '常用访问，轻量即开即用。', '适合浏览器、桌面客户端和跟随系统代理的应用。开启系统代理并保留国内外智能分流，免管理员密码授权。', '系统代理', ['系统代理开启，TUN 虚拟网卡关闭', '60,000+ 国内域名与网银自动走本地宽带', '点开 AI 护航可一键原子晋升深度代理']],
+    deep: ['NATIVE TUN MODE', '全机接管，双向同步零死 DNS。', '适合终端命令行与桌面 AI 应用。采用定制 mihomo 原生 SCDynamicStore 动态 DNS 与原子交接，状态与「工具 → 网络 → 虚拟网卡」实时同步。', 'TUN 接管', ['utun / Wintun 虚拟网卡开启，退出零 DNS 残留', '日常切往深度取消授权可自动无损回退', '全机接管后依然严格执行国内外与四路分流']],
   };
   tabs('[data-mode]', button => {
     const key = button.dataset.mode;
@@ -215,7 +380,7 @@
   const proxyMarkup = $('#app-view')?.innerHTML;
   const views = {
     aishield: '<div class="app-view-head"><div><span class="small-label">AI SHIELD · :27890</span><h3>四大核心板块，状态实时在线。</h3></div><span class="app-mode-label">净度 A+ · 98分</span></div><div class="app-group-header"><span>四大防线状态</span><span>内存核验示意</span></div><div class="app-data-list"><div><i data-lucide="lock"></i><b>127.0.0.1:27890 专线（支持家宽两跳）</b><small>自动断网保护已开</small></div><div><i data-lucide="check-circle-2"></i><b>6 大核心域出口与双栈环境检测</b><small>6 / 6 一致</small></div><div><i data-lucide="eye-off"></i><b>Claude / Cursor 四层隐私遥测静默</b><small>SHA-256 已备份</small></div></div><p class="app-footnote">示意数据。各项保护均支持独立开关，真实检测在本地内存完成，绝不落盘明文 IP。</p>',
-    profiles: '<div class="app-view-head"><div><span class="small-label">PROFILES</span><h3>自己的配置，集中管理。</h3></div></div><div class="app-group-header"><span>订阅与配置</span><span>示意数据</span></div><div class="app-data-list"><div><i data-lucide="link"></i><b>我的订阅</b><small>远程订阅 · 余量实时同步</small></div><div><i data-lucide="file-text"></i><b>本地配置</b><small>从文件导入</small></div></div><p class="app-footnote">支持订阅与本地配置。更新频率、节点和规则由你的配置决定。</p>',
+    profiles: '<div class="app-view-head"><div><span class="small-label">PROFILES</span><h3>自己的配置，集中管理。</h3></div></div><div class="app-group-header"><span>订阅与配置</span><span>示意数据</span></div><div class="app-data-list"><div><i data-lucide="link"></i><b>我的订阅</b><small>沙盒安全校验 · 余量同步</small></div><div><i data-lucide="file-text"></i><b>独享家宽与本地配置</b><small>支持两跳串联</small></div></div><p class="app-footnote">支持远程订阅、静态家宽连接串与本地配置。更新频率、节点和规则由你的配置决定。</p>',
     connections: '<div class="app-view-head"><div><span class="small-label">CONNECTIONS</span><h3>看清每一次访问去向。</h3></div></div><div class="app-group-header"><span>请求与匹配策略</span><span>示意数据</span></div><div class="app-data-list"><div><i data-lucide="shield"></i><b>AI 服务请求 (:27890)</b><small>Mclash-AI-Ingress</small></div><div><i data-lucide="play"></i><b>流媒体请求</b><small>Mclash-Streaming</small></div><div><i data-lucide="house"></i><b>国内网银与微信请求</b><small>DIRECT</small></div></div><p class="app-footnote">实际连接页展示运行中的连接信息。这里不读取你的网络活动。</p>',
   };
   let selectedProxy = '日本线路';
@@ -280,7 +445,6 @@
         const label = headerBtn.querySelector('span');
         if (label) label.textContent = '下载 Windows 版';
       }
-      // Promote Windows CTA to primary filled button in Hero and Download band
       all('[data-download="win-x64"]').forEach(winBtn => {
         const pair = winBtn.closest('.download-pair, .hero-download-pair');
         if (!pair) return;
@@ -302,7 +466,7 @@
     }
 
     if (!headerBtn || !/\bMac(?:intosh|Intel|PPC|_PowerPC)\b/i.test(ua)) return;
-    let archState = 'unknown'; // 'arm64' | 'x64' | 'ambiguous'
+    let archState = 'unknown';
     try {
       if (navigator.userAgentData?.getHighEntropyValues) {
         const info = await navigator.userAgentData.getHighEntropyValues(['architecture']);
@@ -319,7 +483,6 @@
           } else if (/Apple M\d/i.test(renderer)) {
             archState = 'arm64';
           } else {
-            // Safari masks both Intel & Apple Silicon GPUs as "Apple GPU"
             archState = 'ambiguous';
           }
         }
@@ -359,15 +522,38 @@
       if (status) status.textContent = '已选中校验值，可手动复制';
     }
   }));
-  if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const forceInstantReveal =
+    matchMedia('(prefers-reduced-motion: reduce)').matches ||
+    navigator.webdriver ||
+    location.search.includes('qa_reveal=1');
+  if ('IntersectionObserver' in window && !forceInstantReveal) {
+    const revealEl = (el) => {
+      el.classList.add('is-revealed');
+      el.classList.remove('will-reveal');
+    };
     const observer = new IntersectionObserver(entries => entries.forEach(entry => {
       if (!entry.isIntersecting) return;
-      entry.target.classList.add('is-revealed');
+      revealEl(entry.target);
       observer.unobserve(entry.target);
-    }), { threshold: 0.08 });
+    }), { threshold: 0.01, rootMargin: '0px 0px 180px 0px' });
     all('[data-reveal]').forEach(element => {
-      element.classList.add('will-reveal');
-      observer.observe(element);
+      const rect = element.getBoundingClientRect();
+      if (rect.top <= window.innerHeight * 1.08) {
+        revealEl(element);
+      } else {
+        element.classList.add('will-reveal');
+        observer.observe(element);
+      }
     });
+    const sweepVisible = () => {
+      all('[data-reveal].will-reveal').forEach(el => {
+        if (el.getBoundingClientRect().top <= window.innerHeight * 1.15) {
+          revealEl(el);
+          observer.unobserve(el);
+        }
+      });
+    };
+    window.addEventListener('scroll', sweepVisible, { passive: true });
+    window.addEventListener('hashchange', () => setTimeout(sweepVisible, 60));
   }
 })();
