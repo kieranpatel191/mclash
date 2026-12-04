@@ -1,6 +1,6 @@
 # Mclash 源码模块与运行链路速查（Architecture Map）
 
-2026-12-03 按 `0.9.16+2026120302` 基线同步。应用标识为 `com.follow.mclash`，内核版本为 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`）。深层状态机、特权安全与并发门闩设计见 [系统高层设计 HLD](HLD.zh-CN.md) 与 [分层架构详解](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md)，产品交互与分流规则见 [产品需求 PRD](PRD.zh-CN.md)，版本状态见 [交接入口](LATEST-STATUS-HANDOFF.zh-CN.md)。
+2026-12-04 按 `0.9.17+2026120401` 基线同步。应用标识为 `com.follow.mclash`，内核版本为 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`）。深层状态机、特权安全与并发门闩设计见 [系统高层设计 HLD](HLD.zh-CN.md) 与 [分层架构详解](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md)，产品交互与分流规则见 [产品需求 PRD](PRD.zh-CN.md)，版本状态见 [交接入口](LATEST-STATUS-HANDOFF.zh-CN.md)。
 
 ## 从一次点击到一次网络请求
 
@@ -46,7 +46,7 @@ macOS 日常代理使用 App 包内普通权限的 FlClashCore。深度代理所
 
 ## 构建、发布与回归入口
 
-客户端、Go 桥接、mihomo 子模块是三个可独立演进的源码层。当前客户端基线版本为 `0.9.16+2026120302`（见 [阶段版本与回滚台账](ROLLBACK-AND-RELEASES.zh-CN.md)）。`core/Clash.Meta` 子模块锁定在官方 `v1.19.34` 之上的兼容提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，源码树哈希为 `d79d0da43cafe5e80cad59340714d30a2a196e46`（由 `tools/engine-patches/` 下 `0001..0003` 三个补丁可重放生成）。另有 `flutter_distributor` 和 `tray_manager` 两个子模块。[引擎锁定与重建](../../core/ENGINE.md) · [上游无损升级规范](UPSTREAM-UPGRADE-STRATEGY.zh-CN.md) · [子模块声明](../../.gitmodules)
+客户端、Go 桥接、mihomo 子模块是三个可独立演进的源码层。当前客户端基线版本为 `0.9.17+2026120401`（见 [阶段版本与回滚台账](ROLLBACK-AND-RELEASES.zh-CN.md)）。`core/Clash.Meta` 子模块锁定在官方 `v1.19.34` 之上的兼容提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，源码树哈希为 `d79d0da43cafe5e80cad59340714d30a2a196e46`（由 `tools/engine-patches/` 下 `0001..0003` 三个补丁可重放生成）。另有 `flutter_distributor` 和 `tray_manager` 两个子模块。[引擎锁定与重建](../../core/ENGINE.md) · [上游无损升级规范](UPSTREAM-UPGRADE-STRATEGY.zh-CN.md) · [子模块声明](../../.gitmodules)
 
 跨平台构建由 [setup.dart](../../setup.dart) 和 [buildkit](../../plugins/setup/buildkit) 协作。macOS 正式入口是 [AppOps 项目清单](../../website/appops-project.json)，它调用 [Apple Silicon 构建脚本](../../tools/mclash_appops_build.sh)。发布脚本按锁文件解析依赖，构建 Go 与 Flutter，执行包内内核 smoke 与全局模式测试，签名并在 App 内记录源码身份与内核哈希，随后公证 App 和 DMG。构建身份记录需要客户端与引擎各自的 Git 信息。发布机的签名和公证身份来自其钥匙串。[发布脚本](../../tools/mclash_macos_release.sh) · [构建清单实现](../../tools/mclash_build_manifest.py)
 

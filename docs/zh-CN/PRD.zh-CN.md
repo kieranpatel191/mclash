@@ -1,6 +1,6 @@
 # Mclash 产品需求文档（PRD · 权威规范）
 
-**文档状态**：Living Canonical Spec（随 `0.9.16+2026120302` 同步生效）  
+**文档状态**：Living Canonical Spec（随 `0.9.17+2026120401` 同步生效）  
 **适用产品**：Mclash（Bundle ID `com.follow.mclash`，基于 FlClash / ClashMeta 二次开发）  
 **关联文档**：[系统高层设计 HLD](HLD.zh-CN.md) · [分层架构详解](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md) · [Agent 接入指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) · [设计系统规范](morewater-ui-design-system.zh-CN.md) · [项目进度路线图](../../PROJECT_PROGRESS_ROADMAP.zh-CN.md)
 

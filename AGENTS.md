@@ -45,7 +45,7 @@ Project documentation follows a **4-tier Progressive Disclosure (`L0 → L3`)** 
 
 - **L0 Hub & Handoff**:
   - `docs/zh-CN/README.md` — master progressive-disclosure index (start here).
-  - `docs/zh-CN/LATEST-STATUS-HANDOFF.zh-CN.md` — current `0.9.16+2026120302` baseline, hashes, and verification status.
+  - `docs/zh-CN/LATEST-STATUS-HANDOFF.zh-CN.md` — current `0.9.17+2026120401` baseline, hashes, and verification status.
   - `docs/zh-CN/ROLLBACK-AND-RELEASES.zh-CN.md` — stage Git tags, artifact hashes, and 1-command rollback recipes.
 - **L1 Canonical Specs (Single Source of Truth)**:
   - `docs/zh-CN/PRD.zh-CN.md` — canonical Product Requirements Document.
