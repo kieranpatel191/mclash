@@ -537,13 +537,15 @@ AiShieldCompileResult injectAiShieldConfig({
         final ns = dnsMap['nameserver'];
         if (ns is! List || ns.isEmpty) {
           dnsMap['nameserver'] = const [
+            '223.5.5.5',
+            '119.29.29.29',
             'https://doh.pub/dns-query',
-            'https://1.1.1.1/dns-query',
+            'https://dns.alidns.com/dns-query',
           ];
         }
         final defaultNs = dnsMap['default-nameserver'];
         if (defaultNs is! List || defaultNs.isEmpty) {
-          dnsMap['default-nameserver'] = const ['223.5.5.5', '8.8.8.8'];
+          dnsMap['default-nameserver'] = const ['223.5.5.5', '119.29.29.29'];
         }
       }
       final existingPolicy = dnsMap['nameserver-policy'] is Map
@@ -572,9 +574,10 @@ AiShieldCompileResult injectAiShieldConfig({
         ..removeAll(isCircuitBroken ? const <String>{} : normalizedCustomHosts);
 
       const bootstrapResolvers = <String>[
-        'https://doh.pub/dns-query',
-        'https://1.1.1.1/dns-query',
         '223.5.5.5',
+        '119.29.29.29',
+        'https://doh.pub/dns-query',
+        'https://dns.alidns.com/dns-query',
       ];
       final orderedPolicy = <String, dynamic>{};
       if (!isCircuitBroken && normalizedCustomHosts.isNotEmpty) {
@@ -586,8 +589,10 @@ AiShieldCompileResult injectAiShieldConfig({
         final existingProxyNs = dnsMap['proxy-server-nameserver'];
         if (existingProxyNs is! List || existingProxyNs.isEmpty) {
           dnsMap['proxy-server-nameserver'] = const [
+            '223.5.5.5',
+            '119.29.29.29',
             'https://doh.pub/dns-query',
-            'https://1.1.1.1/dns-query',
+            'https://dns.alidns.com/dns-query',
           ];
         }
         final existingProxyPolicy = dnsMap['proxy-server-nameserver-policy'] is Map
@@ -711,8 +716,17 @@ AiShieldCompileResult injectAiShieldConfig({
   }
 
   if (blockTunIpv6Leak) {
-    // 双栈网络 TUN 防旁路：当用户未显式开启全局 IPv6 时，TUN 捕获 ::/1 全机公网 IPv6 流量并在首条规则 0ms REJECT，
-    // 促使浏览器内置 DoH / Happy Eyeballs 瞬时回退受控 IPv4 隧道，彻底封死物理网卡公网 IPv6 裸奔。
+    // 双栈网络 TUN 智能防旁路：
+    // 1. 放行本机回环/链路本地以及国内三大运营商公网 IPv6 段（联通 2408:8000::/20、移动 2409:8000::/20、电信 240e::/18），
+    //    确保微信二进制 MMTLS 图文下载等国内原生双栈 CDN 直连零卡顿；
+    // 2. 紧接 `IP-CIDR6,::/0,REJECT,no-resolve` 将所有海外/AI 公网 IPv6（2001::/2606::/2607:: 等）0ms 阻断，
+    //    促使浏览器 Happy Eyeballs 瞬时回退受控 IPv4 加密隧道，杜绝公网海外 IPv6 裸奔泄露真实位置。
+    addRule('IP-CIDR6,::1/128,DIRECT,no-resolve');
+    addRule('IP-CIDR6,fc00::/7,DIRECT,no-resolve');
+    addRule('IP-CIDR6,fe80::/10,DIRECT,no-resolve');
+    addRule('IP-CIDR6,2408:8000::/20,DIRECT,no-resolve');
+    addRule('IP-CIDR6,2409:8000::/20,DIRECT,no-resolve');
+    addRule('IP-CIDR6,240e::/18,DIRECT,no-resolve');
     addRule('IP-CIDR6,::/0,REJECT,no-resolve');
   }
 

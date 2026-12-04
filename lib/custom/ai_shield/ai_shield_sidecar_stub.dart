@@ -2,9 +2,163 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fl_clash/common/path.dart';
 import 'package:fl_clash/common/system.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:path/path.dart' as p;
+
+class AiTimeZonePreset {
+  final String timeZoneId;
+  final String label;
+  final String shortLabel;
+  final String countryCode;
+  final bool isRestoreDomestic;
+
+  const AiTimeZonePreset({
+    required this.timeZoneId,
+    required this.label,
+    required this.shortLabel,
+    required this.countryCode,
+    this.isRestoreDomestic = false,
+  });
+}
+
+const List<AiTimeZonePreset> kAiTimeZonePresets = [
+  AiTimeZonePreset(
+    timeZoneId: 'America/Los_Angeles',
+    label: '美西 · 洛杉矶',
+    shortLabel: '美西',
+    countryCode: 'US',
+  ),
+  AiTimeZonePreset(
+    timeZoneId: 'America/New_York',
+    label: '美东 · 纽约',
+    shortLabel: '美东',
+    countryCode: 'US',
+  ),
+  AiTimeZonePreset(
+    timeZoneId: 'Asia/Tokyo',
+    label: '日本 · 东京',
+    shortLabel: '日本',
+    countryCode: 'JP',
+  ),
+  AiTimeZonePreset(
+    timeZoneId: 'Asia/Singapore',
+    label: '新加坡',
+    shortLabel: '新加坡',
+    countryCode: 'SG',
+  ),
+  AiTimeZonePreset(
+    timeZoneId: 'Asia/Seoul',
+    label: '韩国 · 首尔',
+    shortLabel: '韩国',
+    countryCode: 'KR',
+  ),
+  AiTimeZonePreset(
+    timeZoneId: 'Europe/London',
+    label: '英国 · 伦敦',
+    shortLabel: '英国',
+    countryCode: 'GB',
+  ),
+  AiTimeZonePreset(
+    timeZoneId: 'Asia/Taipei',
+    label: '中国台湾 · 台北',
+    shortLabel: '台湾',
+    countryCode: 'TW',
+  ),
+  AiTimeZonePreset(
+    timeZoneId: 'Asia/Shanghai',
+    label: '恢复国内 · 上海',
+    shortLabel: '恢复国内',
+    countryCode: 'CN',
+    isRestoreDomestic: true,
+  ),
+];
+
+const Map<String, String> kWindowsTimeZoneToIana = {
+  'Pacific Standard Time': 'America/Los_Angeles',
+  'Eastern Standard Time': 'America/New_York',
+  'Central Standard Time': 'America/Chicago',
+  'Mountain Standard Time': 'America/Los_Angeles',
+  'Tokyo Standard Time': 'Asia/Tokyo',
+  'Singapore Standard Time': 'Asia/Singapore',
+  'Korea Standard Time': 'Asia/Seoul',
+  'Taipei Standard Time': 'Asia/Taipei',
+  'GMT Standard Time': 'Europe/London',
+  'W. Europe Standard Time': 'Europe/Berlin',
+  'AUS Eastern Standard Time': 'Australia/Sydney',
+  'China Standard Time': 'Asia/Shanghai',
+};
+
+String normalizeHostTimeZoneId(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return 'Local';
+  return kWindowsTimeZoneToIana[trimmed] ?? trimmed;
+}
+
+bool isCompliantOverseasTimeZone(String raw) {
+  final tz = normalizeHostTimeZoneId(raw);
+  if (tz.startsWith('America/') ||
+      tz.startsWith('Europe/') ||
+      tz.startsWith('Australia/') ||
+      tz.startsWith('Pacific/')) {
+    return true;
+  }
+  const allowedAsia = <String>{
+    'Asia/Tokyo',
+    'Asia/Singapore',
+    'Asia/Seoul',
+    'Asia/Taipei',
+    'Asia/Kuala_Lumpur',
+    'Asia/Bangkok',
+    'Asia/Jakarta',
+    'Asia/Manila',
+    'Asia/Kolkata',
+    'Asia/Dubai',
+    'Asia/Jerusalem',
+  };
+  return allowedAsia.contains(tz);
+}
+
+String? inferAiCountryFromTimeZone(String raw) {
+  final tz = normalizeHostTimeZoneId(raw);
+  if (tz.startsWith('America/')) return 'US';
+  if (tz == 'Asia/Tokyo') return 'JP';
+  if (tz == 'Asia/Singapore') return 'SG';
+  if (tz == 'Asia/Seoul') return 'KR';
+  if (tz == 'Asia/Taipei') return 'TW';
+  if (tz == 'Europe/London') return 'GB';
+  if (tz.startsWith('Europe/')) return 'DE';
+  if (tz.startsWith('Australia/')) return 'AU';
+  return null;
+}
+
+String recommendedTimeZoneForCountry(String? countryCode) {
+  switch ((countryCode ?? '').trim().toUpperCase()) {
+    case 'JP':
+      return 'Asia/Tokyo';
+    case 'SG':
+      return 'Asia/Singapore';
+    case 'KR':
+      return 'Asia/Seoul';
+    case 'TW':
+      return 'Asia/Taipei';
+    case 'GB':
+    case 'UK':
+      return 'Europe/London';
+    case 'DE':
+    case 'FR':
+    case 'NL':
+    case 'CH':
+      return 'Europe/Berlin';
+    case 'AU':
+      return 'Australia/Sydney';
+    case 'US':
+    case 'CA':
+    default:
+      return 'America/Los_Angeles';
+  }
+}
 
 class AiHostAgentSlot {
   final String id;
@@ -407,6 +561,7 @@ class AiHostProtectionSnapshot {
   final String headline;
   // v2.1 Environment, Sandbox & State Machine
   final String timeZoneId;
+  final bool? autoTimeZoneActive;
   final String preferredLanguage;
   final String localeRegion;
   final String locationServicesState;
@@ -415,6 +570,7 @@ class AiHostProtectionSnapshot {
   final bool sandboxEnabled;
   final bool sandboxAllowLocalhostDev;
   final bool sandboxInstalled;
+  final bool wrapperPathActive;
   final List<String> installedWrappers;
   final String wrappersDirPath;
   final int shellClobberCount;
@@ -459,6 +615,7 @@ class AiHostProtectionSnapshot {
     required this.overallScore,
     required this.headline,
     this.timeZoneId = 'Asia/Shanghai',
+    this.autoTimeZoneActive,
     this.preferredLanguage = 'zh-Hans',
     this.localeRegion = 'CN',
     this.locationServicesState = 'off',
@@ -467,6 +624,7 @@ class AiHostProtectionSnapshot {
     this.sandboxEnabled = true,
     this.sandboxAllowLocalhostDev = true,
     this.sandboxInstalled = false,
+    this.wrapperPathActive = false,
     this.installedWrappers = const [],
     this.wrappersDirPath = '',
     this.shellClobberCount = 0,
@@ -527,7 +685,8 @@ class AiHostProtectionSnapshot {
       pendingRestartCount: (json['pendingRestartCount'] as num?)?.toInt() ?? 0,
       overallScore: (json['overallScore'] as num?)?.toInt() ?? 100,
       headline: '${json['headline'] ?? ''}',
-      timeZoneId: '${json['timeZoneId'] ?? 'Asia/Shanghai'}',
+      timeZoneId: normalizeHostTimeZoneId('${json['timeZoneId'] ?? 'Asia/Shanghai'}'),
+      autoTimeZoneActive: json['autoTimeZoneActive'] as bool?,
       preferredLanguage: '${json['preferredLanguage'] ?? 'en-US'}',
       localeRegion: '${json['localeRegion'] ?? 'US'}',
       locationServicesState: '${json['locationServicesState'] ?? 'off'}',
@@ -536,6 +695,7 @@ class AiHostProtectionSnapshot {
       sandboxEnabled: json['sandboxEnabled'] != false,
       sandboxAllowLocalhostDev: json['sandboxAllowLocalhostDev'] != false,
       sandboxInstalled: json['sandboxInstalled'] == true,
+      wrapperPathActive: json['wrapperPathActive'] == true,
       installedWrappers: [for (final w in rawWrappers) '$w'],
       wrappersDirPath: '${json['wrappersDirPath'] ?? ''}',
       shellClobberCount: (json['shellClobberCount'] as num?)?.toInt() ?? 0,
@@ -918,12 +1078,373 @@ abstract class AiHostProtectionBridge {
   Future<AiLogsAndBackupsSnapshot?> clearLogs() async => null;
 }
 
-/// 非 macOS 平台（Android / Windows / Linux）或引擎缺失时的轻量降级实现。
+/// 非 macOS 平台（Android / Windows / Linux）或引擎缺失时的跨平台主机防护与状态桥接实现。
 class Phase1HostProtectionBridge extends AiHostProtectionBridge {
   const Phase1HostProtectionBridge();
 
   @override
   bool get isSidecarAvailable => false;
+
+  String? _userHomeDir() {
+    final home =
+        Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'];
+    if (home == null || home.trim().isEmpty) return null;
+    return home.trim();
+  }
+
+  Future<File?> _hostSettingsFile() async {
+    if (Platform.environment.containsKey('FLUTTER_TEST') &&
+        !appPath.dataDir.isCompleted) {
+      return null;
+    }
+    final base = await appPath.homeDirPath;
+    final dir = Directory(p.join(base, 'ai-shield-host'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return File(p.join(dir.path, 'host-settings.json'));
+  }
+
+  Future<Map<String, dynamic>> _loadLocalHostSettings() async {
+    try {
+      final f = await _hostSettingsFile();
+      if (f == null || !await f.exists()) return <String, dynamic>{};
+      final decoded = json.decode(await f.readAsString());
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return <String, dynamic>{};
+  }
+
+  Future<void> _saveLocalHostSettings(Map<String, dynamic> map) async {
+    final f = await _hostSettingsFile();
+    if (f == null) return;
+    await f.writeAsString(const JsonEncoder.withIndent('  ').convert(map));
+  }
+
+  List<String> _shellProfileCandidates(String home) {
+    if (Platform.isWindows) {
+      return <String>[
+        p.join(home, 'Documents', 'PowerShell', 'Microsoft.PowerShell_profile.ps1'),
+        p.join(home, 'Documents', 'WindowsPowerShell', 'Microsoft.PowerShell_profile.ps1'),
+        p.join(home, 'OneDrive', 'Documents', 'PowerShell', 'Microsoft.PowerShell_profile.ps1'),
+        p.join(home, 'OneDrive', 'Documents', 'WindowsPowerShell', 'Microsoft.PowerShell_profile.ps1'),
+      ];
+    }
+    return <String>[
+      p.join(home, '.zshrc'),
+      p.join(home, '.zprofile'),
+      p.join(home, '.bashrc'),
+      p.join(home, '.bash_profile'),
+    ];
+  }
+
+  Future<({String timeZoneId, bool? autoActive})> _probeSystemTimeZone() async {
+    final fallbackTz = normalizeHostTimeZoneId(DateTime.now().timeZoneName);
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return (timeZoneId: fallbackTz, autoActive: null);
+    }
+    if (Platform.isWindows) {
+      var resolvedTz = fallbackTz;
+      bool? autoActive;
+      try {
+        final sysRoot = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+        final tzRes = await Process.run(
+          p.join(sysRoot, 'System32', 'tzutil.exe'),
+          const ['/g'],
+        ).timeout(const Duration(seconds: 2));
+        if (tzRes.exitCode == 0) {
+          final rawTz = '${tzRes.stdout}'.trim();
+          if (rawTz.isNotEmpty) {
+            resolvedTz = normalizeHostTimeZoneId(rawTz);
+          }
+        }
+        final regRes = await Process.run(
+          p.join(sysRoot, 'System32', 'reg.exe'),
+          const [
+            'query',
+            r'HKLM\SYSTEM\CurrentControlSet\Services\tzautoupdate',
+            '/v',
+            'Start',
+          ],
+        ).timeout(const Duration(seconds: 2));
+        if (regRes.exitCode == 0) {
+          final out = '${regRes.stdout}';
+          if (RegExp(r'\b0x4\b|\b4\s*$', multiLine: true).hasMatch(out)) {
+            autoActive = false;
+          } else if (RegExp(r'\b0x[123]\b', multiLine: true).hasMatch(out)) {
+            autoActive = true;
+          }
+        }
+      } catch (_) {}
+      return (timeZoneId: resolvedTz, autoActive: autoActive);
+    }
+    return (timeZoneId: fallbackTz, autoActive: null);
+  }
+
+  Future<bool> _isClaudeLocalSilenced(String? home, bool strictMode) async {
+    if (home == null) return false;
+    try {
+      final f = File(p.join(home, '.claude', 'settings.json'));
+      if (!await f.exists()) return false;
+      final decoded = json.decode(await f.readAsString());
+      if (decoded is! Map) return false;
+      final env = decoded['env'];
+      if (env is! Map) return false;
+      final baseOk =
+          '${env['DISABLE_TELEMETRY'] ?? ''}' == '1' &&
+          '${env['DISABLE_ERROR_REPORTING'] ?? ''}' == '1' &&
+          '${env['DO_NOT_TRACK'] ?? ''}' == '1';
+      if (!baseOk) return false;
+      if (strictMode &&
+          '${env['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] ?? ''}' != '1') {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _isCodexLocalSilenced(String? home) async {
+    if (home == null) return false;
+    try {
+      final f = File(p.join(home, '.codex', 'config.toml'));
+      if (!await f.exists()) return false;
+      final txt = await f.readAsString();
+      return txt.contains('[analytics]') &&
+          RegExp(r'enabled\s*=\s*false').hasMatch(txt);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  List<AiHostAgentStatus> _buildCrossPlatformAgentMatrix({
+    required String? home,
+    required bool dedicatedPortOpen,
+    required int dedicatedPort,
+    required bool claudeSilenced,
+    required bool codexSilenced,
+    required bool claudeStrictMode,
+    required Set<String> manualConfirmedIds,
+    required Set<String> disabledAgentIds,
+  }) {
+    final proxyLayer = dedicatedPortOpen
+        ? AiHostTelemetryLayer(
+            state: 'active',
+            severity: 'ok',
+            badge: '已拦截',
+            detail: '专口 :$dedicatedPort 与规则层上报阻断已生效',
+          )
+        : const AiHostTelemetryLayer(
+            state: 'pending',
+            severity: 'idle',
+            badge: '待开启',
+            detail: '开启 AI 护航后自动激活内核层遥测拦截',
+          );
+
+    AiHostTelemetryLayer localLayerFor(bool ok, String okText, String todoText) {
+      return ok
+          ? AiHostTelemetryLayer(
+              state: 'active',
+              severity: 'ok',
+              badge: '已静默',
+              detail: okText,
+            )
+          : AiHostTelemetryLayer(
+              state: 'pending',
+              severity: 'warn',
+              badge: '可一键加固',
+              detail: todoText,
+            );
+    }
+
+    AiHostTelemetryLayer manualLayerFor(bool confirmed, String hint) {
+      return confirmed
+          ? const AiHostTelemetryLayer(
+              state: 'confirmed',
+              severity: 'ok',
+              badge: '已核对',
+              detail: '已在云端网页端关闭训练数据共享',
+            )
+          : AiHostTelemetryLayer(
+              state: 'manual',
+              severity: 'warn',
+              badge: '待核对',
+              detail: hint,
+            );
+    }
+
+    bool pathExistsSync(List<String> paths) {
+      for (final candidate in paths) {
+        if (candidate.isEmpty) continue;
+        try {
+          if (File(candidate).existsSync() || Directory(candidate).existsSync()) {
+            return true;
+          }
+        } catch (_) {}
+      }
+      return false;
+    }
+
+    final localAppData = Platform.environment['LOCALAPPDATA'] ?? '';
+    final appData = Platform.environment['APPDATA'] ?? '';
+    final claudeInstalled = home != null &&
+        pathExistsSync([
+          p.join(home, '.claude'),
+          if (appData.isNotEmpty) p.join(appData, 'Claude'),
+          if (localAppData.isNotEmpty) p.join(localAppData, 'AnthropicClaude'),
+        ]);
+    final codexInstalled = home != null &&
+        pathExistsSync([
+          p.join(home, '.codex'),
+          if (appData.isNotEmpty) p.join(appData, 'OpenAI'),
+        ]);
+    final cursorInstalled = home != null &&
+        pathExistsSync([
+          p.join(home, '.cursor'),
+          if (localAppData.isNotEmpty) p.join(localAppData, 'Programs', 'cursor'),
+        ]);
+
+    final claudeConfirmed = manualConfirmedIds.contains('claudeCode');
+    final codexConfirmed = manualConfirmedIds.contains('codex');
+
+    return <AiHostAgentStatus>[
+      AiHostAgentStatus(
+        id: 'claudeCode',
+        displayName: 'Claude / Claude Code',
+        shortName: 'Claude',
+        subtitle: claudeStrictMode
+            ? '本机配置静默 + 深度静默已开启 · 云端隐私开关内联管控'
+            : '支持 ~/.claude/settings.json 自动静默与 claude.ai 网页隐私核对',
+        installed: claudeInstalled || true,
+        running: false,
+        pidCount: 0,
+        telemetryProtected: claudeSilenced,
+        needsRestartToApply: false,
+        canAutomateLocal: true,
+        canAutomateProxy: true,
+        canSafeRelaunch: false,
+        isActiveCurrentIde: false,
+        statusLabel: claudeSilenced
+            ? (claudeConfirmed ? '本机与云端全静默' : '本机已静默 · 云端待确认')
+            : '待一键静默',
+        detail: claudeSilenced
+            ? '~/.claude/settings.json 已写入 DISABLE_TELEMETRY=1 / DISABLE_ERROR_REPORTING=1 / DO_NOT_TRACK=1'
+            : '点击「一键加固全部客户端」可自动写入 ~/.claude/settings.json 遥测静默配置（含自动备份）',
+        enabledInShield: !disabledAgentIds.contains('claudeCode'),
+        manualConfirmed: claudeConfirmed,
+        hasManualStep: true,
+        manualPathTitle: 'claude.ai → Settings → Privacy 关掉「帮助改进 Claude」',
+        manualSteps: const [
+          '点击下方「打开 Claude 隐私页」进入 claude.ai → Settings → Privacy',
+          '将「Help improve Claude（帮助改进 Claude）」开关切换为关闭',
+          '返回此处点击「✓ 我已关闭」完成闭环记录',
+        ],
+        manualExternalUrl: 'https://claude.ai/settings/data-privacy-controls',
+        manualExternalUrlLabel: '打开 Claude 隐私页',
+        layer1: localLayerFor(
+          claudeSilenced,
+          '~/.claude/settings.json 三项遥测环境变量已置位',
+          '待写入 ~/.claude/settings.json 静默配置',
+        ),
+        layer2: localLayerFor(
+          claudeSilenced,
+          '终端与本地环境变量防上报已启用',
+          '待一键同步环境变量防上报',
+        ),
+        layer3: proxyLayer,
+        layer4: manualLayerFor(
+          claudeConfirmed,
+          'claude.ai → Settings → Privacy 关掉「帮助改进 Claude」',
+        ),
+      ),
+      AiHostAgentStatus(
+        id: 'codex',
+        displayName: 'Codex CLI / ChatGPT',
+        shortName: 'Codex',
+        subtitle: '支持 ~/.codex/config.toml 遥测关闭与 OpenAI 数据训练开关核对',
+        installed: codexInstalled || true,
+        running: false,
+        pidCount: 0,
+        telemetryProtected: codexSilenced,
+        needsRestartToApply: false,
+        canAutomateLocal: true,
+        canAutomateProxy: true,
+        canSafeRelaunch: false,
+        isActiveCurrentIde: false,
+        statusLabel: codexSilenced
+            ? (codexConfirmed ? '本机与云端全静默' : '本机已静默 · 云端待确认')
+            : '待一键静默',
+        detail: codexSilenced
+            ? '~/.codex/config.toml 已关闭 analytics / feedback / otel 上报'
+            : '点击「一键加固全部客户端」可自动加固 ~/.codex/config.toml（含自动备份）',
+        enabledInShield: !disabledAgentIds.contains('codex'),
+        manualConfirmed: codexConfirmed,
+        hasManualStep: true,
+        manualPathTitle: 'chatgpt.com → Settings → Data Controls 关掉「为所有人改进模型」',
+        manualSteps: const [
+          '打开 chatgpt.com → Settings → Data Controls',
+          '关闭「Improve the model for everyone（为所有人改进模型）」',
+          '返回此处点击「✓ 我已关闭」完成闭环记录',
+        ],
+        manualExternalUrl: 'https://chatgpt.com/#settings/DataControls',
+        manualExternalUrlLabel: '打开 ChatGPT 隐私页',
+        layer1: localLayerFor(
+          codexSilenced,
+          '~/.codex/config.toml 遥测与 OTel 已关闭',
+          '待写入 ~/.codex/config.toml 静默配置',
+        ),
+        layer2: localLayerFor(
+          codexSilenced,
+          'DO_NOT_TRACK 与 OTel 禁用已就绪',
+          '待一键加固',
+        ),
+        layer3: proxyLayer,
+        layer4: manualLayerFor(
+          codexConfirmed,
+          'chatgpt.com → Settings → Data Controls 关闭模型训练共享',
+        ),
+      ),
+      AiHostAgentStatus(
+        id: 'antigravity',
+        displayName: 'Antigravity',
+        shortName: 'Antigravity',
+        subtitle: '内核级 play.googleapis.com 遥测精确拦截 · 账号鉴权与流式对话零干扰',
+        installed: true,
+        running: false,
+        pidCount: 0,
+        telemetryProtected: dedicatedPortOpen,
+        needsRestartToApply: false,
+        canAutomateLocal: false,
+        canAutomateProxy: true,
+        canSafeRelaunch: false,
+        isActiveCurrentIde: false,
+        statusLabel: dedicatedPortOpen ? '内核拦截已生效' : '随护航自动生效',
+        detail: 'Mclash 内核精确阻断 Antigravity 进程向 play.googleapis.com 的遥测上报',
+        enabledInShield: !disabledAgentIds.contains('antigravity'),
+        layer3: proxyLayer,
+      ),
+      AiHostAgentStatus(
+        id: 'cursor',
+        displayName: 'Cursor',
+        shortName: 'Cursor',
+        subtitle: 'AI 域名与登录域强制锁定纯净海外出口',
+        installed: cursorInstalled,
+        running: false,
+        pidCount: 0,
+        telemetryProtected: dedicatedPortOpen,
+        needsRestartToApply: false,
+        canAutomateLocal: false,
+        canAutomateProxy: true,
+        canSafeRelaunch: false,
+        isActiveCurrentIde: false,
+        statusLabel: dedicatedPortOpen ? '出口护航生效中' : '待开启护航',
+        detail: 'cursor.com / cursor.sh 域名及鉴权流量均由 AI 护航专组接管并阻断 UDP 443 QUIC',
+        enabledInShield: !disabledAgentIds.contains('cursor'),
+        layer3: proxyLayer,
+      ),
+    ];
+  }
 
   @override
   List<AiHostAgentSlot> get supportedAgentSlots => const [
@@ -1028,33 +1549,61 @@ class Phase1HostProtectionBridge extends AiHostProtectionBridge {
     } catch (_) {}
 
     final clobberFiles = <String>[];
+    final home = _userHomeDir();
     try {
-      final home =
-          Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'];
       if (home != null && home.isNotEmpty) {
-        final candidates = Platform.isWindows
-            ? <String>[
-                '$home\\Documents\\PowerShell\\Microsoft.PowerShell_profile.ps1',
-                '$home\\Documents\\WindowsPowerShell\\Microsoft.PowerShell_profile.ps1',
-              ]
-            : <String>['$home/.zshrc', '$home/.bashrc'];
-        final needle = '127.0.0.1:$everydayPort';
+        final candidates = _shellProfileCandidates(home);
+        final commonPorts = <int>{
+          everydayPort,
+          7890,
+          7892,
+          7897,
+          1087,
+          6152,
+          10808,
+          10809,
+        }..remove(port);
         for (final path in candidates) {
           final f = File(path);
           if (!await f.exists()) continue;
           final content = await f.readAsString();
-          if (content.contains(needle) &&
-              !content.contains('if (-not \$env:HTTP_PROXY)') &&
-              !content.contains('\${HTTP_PROXY:-')) {
-            clobberFiles.add(
-              path.split(RegExp(r'[/\\]')).last,
-            );
+          final hasUnconditional = commonPorts.any(
+            (pPort) =>
+                content.contains('127.0.0.1:$pPort') &&
+                !content.contains('if (-not \$env:HTTP_PROXY)') &&
+                !content.contains('\${HTTP_PROXY:-'),
+          );
+          if (hasUnconditional) {
+            clobberFiles.add(path.split(RegExp(r'[/\\]')).last);
           }
         }
       }
     } catch (_) {}
 
-    final tz = DateTime.now().timeZoneName;
+    final tzProbe = await _probeSystemTimeZone();
+    final settings = await _loadLocalHostSettings();
+    final claudeStrict = settings['claudeStrictMode'] == true;
+    final manualList = (settings['manualConfirmed'] as List?) ?? const [];
+    final disabledList = (settings['disabledAgents'] as List?) ?? const [];
+    final manualSet = {for (final x in manualList) '$x'};
+    final disabledSet = {for (final x in disabledList) '$x'};
+    final claudeSilenced = await _isClaudeLocalSilenced(home, claudeStrict);
+    final codexSilenced = await _isCodexLocalSilenced(home);
+    final agents = _buildCrossPlatformAgentMatrix(
+      home: home,
+      dedicatedPortOpen: dedicatedMs != null,
+      dedicatedPort: port,
+      claudeSilenced: claudeSilenced,
+      codexSilenced: codexSilenced,
+      claudeStrictMode: claudeStrict,
+      manualConfirmedIds: manualSet,
+      disabledAgentIds: disabledSet,
+    );
+    final autoProtected =
+        (claudeSilenced ? 1 : 0) + (codexSilenced ? 1 : 0);
+    final manualConfirmedCount =
+        (manualSet.contains('claudeCode') ? 1 : 0) +
+        (manualSet.contains('codex') ? 1 : 0);
     final lang = Platform.localeName;
     return AiHostProtectionSnapshot(
       dedicatedPort: port,
@@ -1064,28 +1613,338 @@ class Phase1HostProtectionBridge extends AiHostProtectionBridge {
       dedicatedLatencyMs: dedicatedMs,
       everydayLatencyMs: everydayMs,
       desktopTakeoverActive: false,
-      hasBackupManifest: false,
-      backupEntryCount: 0,
+      hasBackupManifest: settings['hasBackup'] == true,
+      backupEntryCount: (settings['backupCount'] as num?)?.toInt() ?? 0,
       legacyBackupDetected: false,
       legacyBackupImported: false,
-      shellBlockInstalled: false,
-      installedCount: 0,
+      shellBlockInstalled: settings['telemetryApplied'] == true,
+      installedCount: agents.where((a) => a.installed).length,
       runningCount: 0,
-      protectedCount: 0,
+      protectedCount: autoProtected,
       pendingRestartCount: 0,
       overallScore: dedicatedMs != null ? (ipv6EnabledCount == 0 ? 94 : 84) : 72,
-      headline: dedicatedMs != null ? '专口与网卡只读体检已就绪' : '等待开启专口护航',
-      timeZoneId: tz.isEmpty ? 'Local' : tz,
+      headline: dedicatedMs != null ? '专口与主机环境巡检已就绪' : '等待开启专口护航',
+      timeZoneId: tzProbe.timeZoneId,
+      autoTimeZoneActive: tzProbe.autoActive,
       preferredLanguage: lang.isEmpty ? 'System' : lang,
       locationServicesState: 'unknown',
       ipv6EnabledCount: ipv6EnabledCount,
       hardwareIpv6: ipv6Entries,
       sandboxEnabled: false,
       sandboxInstalled: false,
+      wrapperPathActive: !Platform.isMacOS && dedicatedMs != null,
       shellClobberCount: clobberFiles.length,
       shellClobberFiles: clobberFiles,
-      agents: const [],
+      claudeStrictMode: claudeStrict,
+      automatedProtectedCount: autoProtected,
+      automatedTotalCount: 2,
+      proxyRulesActiveCount: dedicatedMs != null ? 3 : 0,
+      proxyRulesExpectedCount: 3,
+      manualConfirmedCount: manualConfirmedCount,
+      manualTotalCount: 2,
+      agents: agents,
     );
+  }
+
+  @override
+  Future<AiHostActionOutcome> applyTelemetryShield({
+    required int port,
+    List<String>? agentIds,
+  }) async {
+    final home = _userHomeDir();
+    if (home == null) {
+      return const AiHostActionOutcome(
+        ok: false,
+        title: '未找到用户主目录',
+        detail: '无法定位 ~/.claude 或 ~/.codex 配置路径。',
+      );
+    }
+    try {
+      final settings = await _loadLocalHostSettings();
+      final strictMode = settings['claudeStrictMode'] == true;
+      final backupRoot = Directory(
+        p.join(await appPath.homeDirPath, 'ai-shield-host', 'backups'),
+      );
+      if (!await backupRoot.exists()) {
+        await backupRoot.create(recursive: true);
+      }
+      var backupCount = (settings['backupCount'] as num?)?.toInt() ?? 0;
+
+      // 1) Harden ~/.claude/settings.json
+      if (agentIds == null || agentIds.contains('claudeCode')) {
+        final claudeDir = Directory(p.join(home, '.claude'));
+        if (!await claudeDir.exists()) {
+          await claudeDir.create(recursive: true);
+        }
+        final claudeFile = File(p.join(claudeDir.path, 'settings.json'));
+        Map<String, dynamic> doc = <String, dynamic>{};
+        if (await claudeFile.exists()) {
+          final raw = await claudeFile.readAsString();
+          final bak = File(p.join(backupRoot.path, 'claude-settings.json.bak'));
+          if (!await bak.exists()) {
+            await bak.writeAsString(raw);
+            backupCount++;
+          }
+          try {
+            final parsed = json.decode(raw);
+            if (parsed is Map) doc = Map<String, dynamic>.from(parsed);
+          } catch (_) {}
+        }
+        final env = doc['env'] is Map
+            ? Map<String, dynamic>.from(doc['env'] as Map)
+            : <String, dynamic>{};
+        env['DISABLE_TELEMETRY'] = '1';
+        env['DISABLE_ERROR_REPORTING'] = '1';
+        env['DO_NOT_TRACK'] = '1';
+        if (strictMode) {
+          env['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1';
+        }
+        doc['env'] = env;
+        await claudeFile.writeAsString(
+          const JsonEncoder.withIndent('  ').convert(doc),
+        );
+      }
+
+      // 2) Harden ~/.codex/config.toml
+      if (agentIds == null || agentIds.contains('codex')) {
+        final codexDir = Directory(p.join(home, '.codex'));
+        if (!await codexDir.exists()) {
+          await codexDir.create(recursive: true);
+        }
+        final codexFile = File(p.join(codexDir.path, 'config.toml'));
+        var existing = '';
+        if (await codexFile.exists()) {
+          existing = await codexFile.readAsString();
+          final bak = File(p.join(backupRoot.path, 'codex-config.toml.bak'));
+          if (!await bak.exists()) {
+            await bak.writeAsString(existing);
+            backupCount++;
+          }
+        }
+        if (!existing.contains('[analytics]')) {
+          final block = [
+            if (existing.trim().isNotEmpty) existing.trimRight(),
+            '',
+            '# Mclash AI Telemetry Shield',
+            '[analytics]',
+            'enabled = false',
+            '',
+            '[feedback]',
+            'enabled = false',
+          ].join('\n');
+          await codexFile.writeAsString('$block\n');
+        }
+      }
+
+      settings['telemetryApplied'] = true;
+      settings['hasBackup'] = backupCount > 0;
+      settings['backupCount'] = backupCount;
+      await _saveLocalHostSettings(settings);
+      return const AiHostActionOutcome(
+        ok: true,
+        title: '已加固 Claude 与 Codex 本机遥测配置',
+        detail: '已写入 ~/.claude/settings.json 与 ~/.codex/config.toml，原始文件已备份。',
+      );
+    } catch (e) {
+      return AiHostActionOutcome(
+        ok: false,
+        title: '写入本机静默配置失败',
+        detail: '$e',
+      );
+    }
+  }
+
+  @override
+  Future<AiHostActionOutcome> restoreTelemetryBaseline() async {
+    final home = _userHomeDir();
+    if (home == null) {
+      return const AiHostActionOutcome(
+        ok: false,
+        title: '未找到用户主目录',
+        detail: '无法还原备份文件。',
+      );
+    }
+    try {
+      final backupRoot = Directory(
+        p.join(await appPath.homeDirPath, 'ai-shield-host', 'backups'),
+      );
+      final claudeBak = File(p.join(backupRoot.path, 'claude-settings.json.bak'));
+      if (await claudeBak.exists()) {
+        await claudeBak.copy(p.join(home, '.claude', 'settings.json'));
+      }
+      final codexBak = File(p.join(backupRoot.path, 'codex-config.toml.bak'));
+      if (await codexBak.exists()) {
+        await codexBak.copy(p.join(home, '.codex', 'config.toml'));
+      }
+      final settings = await _loadLocalHostSettings();
+      settings['telemetryApplied'] = false;
+      await _saveLocalHostSettings(settings);
+      return const AiHostActionOutcome(
+        ok: true,
+        title: '已从备份还原客户端遥测配置',
+        detail: 'Claude 与 Codex 本地配置文件已恢复至加固前状态。',
+      );
+    } catch (e) {
+      return AiHostActionOutcome(
+        ok: false,
+        title: '还原备份失败',
+        detail: '$e',
+      );
+    }
+  }
+
+  @override
+  Future<AiHostActionOutcome> setClaudeStrictMode({
+    required bool enabled,
+    required int port,
+  }) async {
+    final settings = await _loadLocalHostSettings();
+    settings['claudeStrictMode'] = enabled;
+    await _saveLocalHostSettings(settings);
+    final home = _userHomeDir();
+    if (home != null) {
+      try {
+        final claudeFile = File(p.join(home, '.claude', 'settings.json'));
+        if (await claudeFile.exists()) {
+          final parsed = json.decode(await claudeFile.readAsString());
+          if (parsed is Map) {
+            final doc = Map<String, dynamic>.from(parsed);
+            final env = doc['env'] is Map
+                ? Map<String, dynamic>.from(doc['env'] as Map)
+                : <String, dynamic>{};
+            if (enabled) {
+              env['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1';
+            } else {
+              env.remove('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC');
+            }
+            doc['env'] = env;
+            await claudeFile.writeAsString(
+              const JsonEncoder.withIndent('  ').convert(doc),
+            );
+          }
+        } else if (enabled) {
+          await applyTelemetryShield(port: port, agentIds: const ['claudeCode']);
+        }
+      } catch (_) {}
+    }
+    return AiHostActionOutcome(
+      ok: true,
+      title: enabled ? '已开启 Claude 深度静默模式' : '已关闭 Claude 深度静默模式',
+      detail: enabled
+          ? '已写入 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1'
+          : '已恢复常规非遥测后台请求',
+    );
+  }
+
+  @override
+  Future<AiHostActionOutcome> confirmManualPrivacy({
+    required String agentId,
+    required bool confirmed,
+  }) async {
+    final settings = await _loadLocalHostSettings();
+    final set = <String>{
+      for (final item in (settings['manualConfirmed'] as List?) ?? const [])
+        '$item',
+    };
+    if (confirmed) {
+      set.add(agentId);
+    } else {
+      set.remove(agentId);
+    }
+    settings['manualConfirmed'] = set.toList();
+    await _saveLocalHostSettings(settings);
+    return AiHostActionOutcome(
+      ok: true,
+      title: confirmed ? '已记录云端隐私开关已关闭' : '已重置为待核对状态',
+      detail: confirmed ? '该项已计入遥测静默闭环。' : '可随时前往网页端设置核对。',
+    );
+  }
+
+  @override
+  Future<AiHostActionOutcome> toggleAgentInShield({
+    required String agentId,
+    required bool enabled,
+    required int port,
+  }) async {
+    final settings = await _loadLocalHostSettings();
+    final disabled = <String>{
+      for (final item in (settings['disabledAgents'] as List?) ?? const [])
+        '$item',
+    };
+    if (enabled) {
+      disabled.remove(agentId);
+    } else {
+      disabled.add(agentId);
+    }
+    settings['disabledAgents'] = disabled.toList();
+    await _saveLocalHostSettings(settings);
+    if (enabled) {
+      await applyTelemetryShield(port: port, agentIds: [agentId]);
+    }
+    return AiHostActionOutcome(
+      ok: true,
+      title: enabled ? '已纳入本机遥测加固范围' : '已排除出自动加固范围',
+      detail: agentId,
+    );
+  }
+
+  @override
+  Future<AiHostActionOutcome> fixShellClobber() async {
+    final home = _userHomeDir();
+    if (home == null) {
+      return const AiHostActionOutcome(
+        ok: false,
+        title: '未找到终端配置文件',
+        detail: '无法定位用户主目录。',
+      );
+    }
+    var fixedCount = 0;
+    try {
+      for (final path in _shellProfileCandidates(home)) {
+        final f = File(path);
+        if (!await f.exists()) continue;
+        final raw = await f.readAsString();
+        var updated = raw;
+        if (Platform.isWindows) {
+          updated = updated.replaceAllMapped(
+            RegExp(
+              r'^\s*\$env:(HTTPS?_PROXY|ALL_PROXY)\s*=\s*"(https?|socks5h?)://127\.0\.0\.1:(\d+)"\s*$',
+              multiLine: true,
+              caseSensitive: false,
+            ),
+            (m) =>
+                'if (-not \$env:${m[1]}) { \$env:${m[1]} = "${m[2]}://127.0.0.1:${m[3]}" }',
+          );
+        } else {
+          updated = updated.replaceAllMapped(
+            RegExp(
+              r'^\s*export\s+(https?_proxy|HTTPS?_PROXY|all_proxy|ALL_PROXY)=["\x27]?(https?|socks5h?)://127\.0\.0\.1:(\d+)["\x27]?\s*$',
+              multiLine: true,
+            ),
+            (m) =>
+                'export ${m[1]}="\${${m[1]}:-${m[2]}://127.0.0.1:${m[3]}}"',
+          );
+        }
+        if (updated != raw) {
+          await File('$path.mclash.bak').writeAsString(raw);
+          await f.writeAsString(updated);
+          fixedCount++;
+        }
+      }
+      return AiHostActionOutcome(
+        ok: true,
+        title: fixedCount > 0 ? '已修复 $fixedCount 份终端代理配置' : '终端配置无需修改',
+        detail: fixedCount > 0
+            ? '已改为条件保留写法并生成 .mclash.bak 备份'
+            : '未发现硬编码覆盖代理变量',
+      );
+    } catch (e) {
+      return AiHostActionOutcome(
+        ok: false,
+        title: '修复终端脚本失败',
+        detail: '$e',
+      );
+    }
   }
 
   @override

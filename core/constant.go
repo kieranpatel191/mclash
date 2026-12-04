@@ -108,6 +108,8 @@ const (
 	setupConfigMethod              Method = "setupConfig"
 	getConfigMethod                Method = "getConfig"
 	deleteFile                     Method = "deleteFile"
+	setSystemTimeZoneMethod        Method = "setSystemTimeZone"
+	setHardwareIpv6Method          Method = "setHardwareIpv6"
 )
 
 type Method string

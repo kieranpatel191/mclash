@@ -252,6 +252,8 @@ enum ActionMethod {
   crash,
   setupConfig,
   deleteFile,
+  setSystemTimeZone,
+  setHardwareIpv6,
 
   ///Android,
   setState,

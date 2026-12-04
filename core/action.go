@@ -195,6 +195,14 @@ func handleAction(action *Action, result ActionResult) {
 		path := action.Data.(string)
 		handleDelFile(path, result)
 		return
+	case setSystemTimeZoneMethod:
+		data, _ := action.Data.(string)
+		handleSetSystemTimeZone(data, result)
+		return
+	case setHardwareIpv6Method:
+		data, _ := action.Data.(string)
+		handleSetHardwareIpv6(data, result)
+		return
 	default:
 		nextHandle(action, result)
 	}

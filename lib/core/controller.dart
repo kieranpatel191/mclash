@@ -322,6 +322,20 @@ class CoreController {
   Future<String> deleteFile(String path) async {
     return _interface.deleteFile(path);
   }
+
+  Future<String> setSystemTimeZone({
+    required String timeZone,
+    bool disableAuto = true,
+  }) async {
+    return _interface.setSystemTimeZone(
+      timeZone: timeZone,
+      disableAuto: disableAuto,
+    );
+  }
+
+  Future<String> setHardwareIpv6({required bool disable}) async {
+    return _interface.setHardwareIpv6(disable: disable);
+  }
 }
 
 final coreController = CoreController();

@@ -223,17 +223,25 @@ bool _defaultIsMclashRunning() {
 
 File resolveAgentConfigFile({String? explicitPath, String? homeOverride}) {
   if (explicitPath != null) return File(explicitPath).absolute;
-  final home = homeOverride ?? Platform.environment['HOME'];
+  final home =
+      homeOverride ??
+      Platform.environment['HOME'] ??
+      Platform.environment['USERPROFILE'];
   final appData = Platform.environment['APPDATA'];
+  final localAppData = Platform.environment['LOCALAPPDATA'];
   final candidates = <String>[
-    if (home != null) '$home/Library/Preferences/$mclashBundleId.plist',
-    if (home != null)
+    if (home != null && Platform.isMacOS)
+      '$home/Library/Preferences/$mclashBundleId.plist',
+    if (home != null && Platform.isMacOS)
       '$home/Library/Containers/$mclashBundleId/Data/Library/Preferences/$mclashBundleId.plist',
     if (home != null)
       '$home/Library/Application Support/$mclashBundleId/shared_preferences.json',
     if (home != null)
       '$home/.local/share/$mclashBundleId/shared_preferences.json',
     if (appData != null) '$appData\\com.follow\\mclash\\shared_preferences.json',
+    if (appData != null) '$appData\\$mclashBundleId\\shared_preferences.json',
+    if (localAppData != null)
+      '$localAppData\\com.follow\\mclash\\shared_preferences.json',
   ].map(File.new);
   for (final file in candidates) {
     if (file.existsSync()) return file.absolute;
@@ -477,6 +485,11 @@ class _ConfigDocument {
     final isPlist = file.path.toLowerCase().endsWith('.plist');
     final Map<String, dynamic> raw;
     if (isPlist) {
+      if (!Platform.isMacOS) {
+        throw const FormatException(
+          'Binary .plist preferences are only supported on macOS (/usr/bin/plutil required).',
+        );
+      }
       final result = Process.runSync('/usr/bin/plutil', [
         '-convert',
         'json',

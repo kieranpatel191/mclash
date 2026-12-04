@@ -143,6 +143,7 @@ TrayState trayState(Ref ref) {
       (state) => VM3(state.mode, state.mixedPort, state.tun.enable),
     ),
   );
+  final mixedPortOverride = ref.watch(transientMixedPortOverrideProvider);
   final appSettingVm3 = ref.watch(
     appSettingProvider.select(
       (state) => VM3(state.autoLaunch, state.locale, state.showTrayTitle),
@@ -154,7 +155,7 @@ TrayState trayState(Ref ref) {
 
   return TrayState(
     mode: clashConfigVm3.a,
-    port: clashConfigVm3.b,
+    port: mixedPortOverride ?? clashConfigVm3.b,
     autoLaunch: appSettingVm3.a,
     systemProxy: systemProxy,
     tunEnable: isStart ? realTunEnable : clashConfigVm3.c,
@@ -627,6 +628,7 @@ SharedState sharedState(Ref ref) {
       (state) => VM2(state.tun.stack.name, state.mixedPort),
     ),
   );
+  final mixedPortOverride = ref.watch(transientMixedPortOverrideProvider);
   final vpnSetting = ref.watch(vpnSettingProvider);
   final currentProfileName = currentProfileVM2.a;
   final selectedMap = currentProfileVM2.b;
@@ -634,7 +636,7 @@ SharedState sharedState(Ref ref) {
   final crashlytics = appSettingVM3.b;
   final testUrl = appSettingVM3.c;
   final stack = clashConfigVM2.a;
-  final port = clashConfigVM2.b;
+  final port = mixedPortOverride ?? clashConfigVM2.b;
   return SharedState(
     currentProfileName: currentProfileName,
     onlyStatisticsProxy: onlyStatisticsProxy,

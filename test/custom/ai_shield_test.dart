@@ -1742,7 +1742,10 @@ void main() {
         expect(idxRuleSet, lessThan(idxAirport));
 
         final rules = List<String>.from(doc['rules'] as List);
-        expect(rules.first, 'IP-CIDR6,::/0,REJECT,no-resolve');
+        final idxCnTelecomV6 = rules.indexOf('IP-CIDR6,240e::/18,DIRECT,no-resolve');
+        final idxRejectAllV6 = rules.indexOf('IP-CIDR6,::/0,REJECT,no-resolve');
+        expect(idxCnTelecomV6, greaterThanOrEqualTo(0));
+        expect(idxRejectAllV6, greaterThan(idxCnTelecomV6));
         expect(
           List<String>.from(dns['fake-ip-filter'] as List),
           isNot(contains('*')),
@@ -1981,6 +1984,162 @@ void main() {
           container.read(aiShieldConfigProvider).emergencyKillSwitch,
           isFalse,
         );
+      },
+    );
+
+    test(
+      'v0.9.20 domestic split-tunneling & zero-leak coexistence: heals blocked 1.1.1.1 nameserver, keeps Taobao/Xiaohongshu/Bilibili/WeChat/Stype DIRECT, and isolates AI DNS & routes',
+      () async {
+        final prepared = await makeRealProfileTask(
+          MakeRealProfileState(
+            profilesPath: '/tmp/mclash-v0920-profiles',
+            profileId: 20261204,
+            rawConfig: {
+              'proxies': [
+                {
+                  'name': 'US-Residential-01',
+                  'type': 'socks5',
+                  'server': '198.51.100.25',
+                  'port': 1080,
+                },
+              ],
+              'proxy-groups': [
+                {
+                  'name': '🚀 节点选择',
+                  'type': 'select',
+                  'proxies': ['US-Residential-01'],
+                },
+              ],
+              'dns': {
+                'enable': true,
+                'respect-rules': false,
+                'enhanced-mode': 'fake-ip',
+                'nameserver': [
+                  'https://1.1.1.1/dns-query',
+                  'https://dns.google/dns-query',
+                ],
+                'default-nameserver': ['8.8.8.8'],
+              },
+              'rules': ['MATCH,🚀 节点选择'],
+            },
+            realPatchConfig: const PatchClashConfig(
+              mode: Mode.rule,
+              ipv6: false,
+              tun: Tun(enable: true),
+            ),
+            overrideDns: false,
+            appendSystemDns: false,
+            proxyGroups: const [],
+            rules: const [],
+            addedRules: const [],
+            defaultUA: 'MclashTest/0.9.20',
+            lanes: const [
+              ProxyLane(
+                scene: LaneScene.ai,
+                enable: true,
+                target: BeginnerProxyTarget(
+                  groupName: '🚀 节点选择',
+                  proxyName: 'US-Residential-01',
+                  countryCode: 'US',
+                ),
+              ),
+            ],
+            aiShield: const AiShieldConfig(),
+          ),
+        );
+
+        final doc = loadYaml(prepared.yaml) as YamlMap;
+        final dns = doc['dns'] as YamlMap;
+        final nameservers = List<String>.from(dns['nameserver'] as List);
+        final defaultNs = List<String>.from(dns['default-nameserver'] as List);
+        // 1) Dead unproxied overseas DoH resolvers are healed to fast Mainland China DNS
+        expect(nameservers, isNot(contains('https://1.1.1.1/dns-query')));
+        expect(nameservers, isNot(contains('https://dns.google/dns-query')));
+        expect(nameservers, contains('223.5.5.5'));
+        expect(nameservers, contains('https://doh.pub/dns-query'));
+        expect(defaultNs, contains('223.5.5.5'));
+        expect(defaultNs, isNot(contains('8.8.8.8')));
+
+        // 2) AI DNS stays 100% locked inside encrypted #Mclash-AI-Ingress tunnel (zero leak to domestic DNS)
+        final policy = dns['nameserver-policy'] as YamlMap;
+        expect(
+          List<String>.from(policy['+.claude.ai'] as List),
+          everyElement(contains('#Mclash-AI-Ingress')),
+        );
+        expect(
+          List<String>.from(policy['+.openai.com'] as List),
+          everyElement(contains('#Mclash-AI-Ingress')),
+        );
+
+        // 3) Fake-IP filter exempts WeChat MMTLS & Stype/Volcengine real-time ASR/LLM
+        final fakeIpFilter = List<String>.from(dns['fake-ip-filter'] as List);
+        expect(fakeIpFilter, contains('+.weixin.qq.com'));
+        expect(fakeIpFilter, contains('+.qpic.cn'));
+        expect(fakeIpFilter, contains('+.volces.com'));
+        expect(fakeIpFilter, contains('openspeech.bytedance.com'));
+        expect(fakeIpFilter, isNot(contains('+.claude.ai')));
+
+        // 4) AI rules precede domestic rules; Taobao/Xiaohongshu/Bilibili/WeChat/Stype & CN fallback precede MATCH
+        final rules = List<String>.from(doc['rules'] as List);
+        final idxClaude = rules.indexOf('DOMAIN-SUFFIX,claude.ai,Mclash-AI-Ingress');
+        final idxTaobao = rules.indexOf('DOMAIN-SUFFIX,taobao.com,DIRECT');
+        final idxXhs = rules.indexOf('DOMAIN-SUFFIX,xiaohongshu.com,DIRECT');
+        final idxBili = rules.indexOf('DOMAIN-SUFFIX,bilibili.com,DIRECT');
+        final idxWeChat = rules.indexOf('DOMAIN-SUFFIX,weixin.qq.com,DIRECT');
+        final idxStype = rules.indexOf('DOMAIN,openspeech.bytedance.com,DIRECT');
+        final idxCnTld = rules.indexOf('DOMAIN-SUFFIX,cn,DIRECT');
+        final idxMatch = rules.indexOf('MATCH,🚀 节点选择');
+        expect(idxClaude, greaterThan(0));
+        expect(idxTaobao, greaterThan(idxClaude));
+        expect(idxXhs, greaterThan(idxClaude));
+        expect(idxBili, greaterThan(idxClaude));
+        expect(idxWeChat, greaterThan(idxClaude));
+        expect(idxStype, greaterThan(idxClaude));
+        expect(idxCnTld, greaterThan(idxClaude));
+        expect(idxMatch, greaterThan(idxStype));
+      },
+    );
+
+    test(
+      'v0.9.20 timezone & cross-platform Claude privacy integration: maps multi-country timezones and persists Claude cloud privacy confirmation',
+      () async {
+        expect(isCompliantOverseasTimeZone('America/Los_Angeles'), isTrue);
+        expect(isCompliantOverseasTimeZone('Asia/Tokyo'), isTrue);
+        expect(isCompliantOverseasTimeZone('Asia/Singapore'), isTrue);
+        expect(isCompliantOverseasTimeZone('Europe/London'), isTrue);
+        expect(isCompliantOverseasTimeZone('Pacific Standard Time'), isTrue);
+        expect(isCompliantOverseasTimeZone('Asia/Shanghai'), isFalse);
+        expect(isCompliantOverseasTimeZone('China Standard Time'), isFalse);
+        expect(inferAiCountryFromTimeZone('Asia/Tokyo'), 'JP');
+        expect(inferAiCountryFromTimeZone('Asia/Singapore'), 'SG');
+        expect(recommendedTimeZoneForCountry('JP'), 'Asia/Tokyo');
+        expect(recommendedTimeZoneForCountry('SG'), 'Asia/Singapore');
+
+        final prevDataDir = appPath.dataDir;
+        final tempRoot = await Directory.systemTemp.createTemp('mclash-v0920-host-');
+        addTearDown(() async {
+          appPath.dataDir = prevDataDir;
+          await tempRoot.delete(recursive: true);
+        });
+        appPath.dataDir = Completer<Directory>()..complete(tempRoot);
+
+        const bridge = Phase1HostProtectionBridge();
+        final snap1 = await bridge.queryStatus(port: 27890, everydayPort: 7892);
+        expect(snap1, isNotNull);
+        expect(snap1!.agents, isNotEmpty);
+        final claudeBefore = snap1.agents.firstWhere((a) => a.id == 'claudeCode');
+        expect(claudeBefore.manualPathTitle, contains('claude.ai'));
+        expect(claudeBefore.manualConfirmed, isFalse);
+
+        final confirmRes = await bridge.confirmManualPrivacy(
+          agentId: 'claudeCode',
+          confirmed: true,
+        );
+        expect(confirmRes.ok, isTrue);
+
+        final snap2 = await bridge.queryStatus(port: 27890, everydayPort: 7892);
+        final claudeAfter = snap2!.agents.firstWhere((a) => a.id == 'claudeCode');
+        expect(claudeAfter.manualConfirmed, isTrue);
       },
     );
   });

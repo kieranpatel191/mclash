@@ -1635,13 +1635,12 @@ class _AiShieldBoosterCardState extends ConsumerState<_AiShieldBoosterCard>
                           children: [
                             MorewaterMicroPill(
                               label: (isBroken && !isKillSwitch)
-                                  ? '换新家宽 ›'
-                                  : '换家宽 ›',
+                                  ? '换新节点 ›'
+                                  : '换地区 / 节点 ›',
                               accentColor: isBroken ? theme.sand : theme.glow,
                               onTap: () => showAiNodePickerSheet(
                                 context,
                                 ref,
-                                initialTab: AiProxyReplaceTab.customProxy,
                               ),
                             ),
                             const SizedBox(width: 6),

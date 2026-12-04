@@ -69,6 +69,13 @@ mixin CoreInterface {
 
   FutureOr<String> deleteFile(String path);
 
+  Future<String> setSystemTimeZone({
+    required String timeZone,
+    bool disableAuto = true,
+  });
+
+  Future<String> setHardwareIpv6({required bool disable});
+
   FutureOr<bool> closeConnections();
 
   FutureOr<bool> resetConnections();
@@ -299,6 +306,32 @@ abstract class CoreHandlerInterface with CoreInterface {
   Future<String> deleteFile(String path) async {
     return await _invoke<String>(method: ActionMethod.deleteFile, data: path) ??
         '';
+  }
+
+  @override
+  Future<String> setSystemTimeZone({
+    required String timeZone,
+    bool disableAuto = true,
+  }) async {
+    return await _invoke<String>(
+          method: ActionMethod.setSystemTimeZone,
+          data: json.encode({
+            'timeZone': timeZone,
+            'disableAuto': disableAuto,
+          }),
+          timeout: const Duration(seconds: 15),
+        ) ??
+        'Core did not acknowledge setSystemTimeZone';
+  }
+
+  @override
+  Future<String> setHardwareIpv6({required bool disable}) async {
+    return await _invoke<String>(
+          method: ActionMethod.setHardwareIpv6,
+          data: json.encode({'disable': disable}),
+          timeout: const Duration(seconds: 15),
+        ) ??
+        'Core did not acknowledge setHardwareIpv6';
   }
 
   @override

@@ -1,4 +1,4 @@
-0.9.19：彻底根治 AI 护航熔断保护无限重入循环、修复关闭断网保护时的 Mihomo 策略组解析拒绝及冷启动首次 TUN 提权回滚问题（macOS Apple Silicon / Intel + Windows x64 四包同发）。
-1. 根治 macOS Seatbelt 符号链接旁路导致的熔断循环：补齐 `/private/var/run/mDNSResponder` 真实内核套接字路径封堵与旧版 `.sb` 沙盒配置自动热升级，并在点击「1 秒恢复联网 / 一键换新恢复」时自动自愈重同步沙盒，彻底消除健康家宽节点下的 DNS 误报死循环。
-2. 修复关闭自动断网保护时的 Mihomo `empty-fallback` 兼容性：遵循 Mihomo `outboundgroup/parser.go` 规范，将主策略组降级严格限定在 `proxies` 尾部而将 `empty-fallback` 锁定为真实叶子节点或 `REJECT`，解决切换订阅或点击「恢复护航」时因配置加载失败导致的假回滚。
-3. 修复冷启动首次虚拟网卡（TUN）提权衔接与错误透传：打通特权 Helper 首次授权重启内层 `_requestAdmin` 放行链路，并在冷启动开启护航时自动回填默认深度代理节点、精准区分订阅校验异常与虚拟网卡授权失败提示。
+0.9.20：修复国内分流海外 DoH 死锁与双栈 IPv6 直连（淘宝/小红书/B 站/微信图文/Stype 满速直连且 AI 零泄露），新增免二次密码系统自动时区锁与多国秒切、Claude 卡片内联网页隐私闭环及跨机 Agent 一键诊断修复（macOS 双架构公证包 + Windows x64 四包同发）。
+1. 根治国内分流 DNS 超时与双栈 CDN 受阻：自动剔除订阅中未挂代理的被封海外直连 DoH（如 `1.1.1.1` / `dns.google`）并补齐国内高速 DNS，放行三大运营商公网 IPv6 段（`2408::/2409::/240e::`）与微信/火山方舟 `fake-ip-filter` 豁免，保障淘宝、小红书、B 站、微信图片与 `Stype` 满速直连，同时 AI 域名仍 100% 锁定远端加密隧道零泄露。
+2. 免二次密码系统时区锁与多国出口人性化秒切：复用首次系统授权（macOS 特权 Helper / Windows HelperService，无需二次输入密码）一键关闭系统「自动设置时区」并秒切美西/美东/日本/新加坡/韩国/英国/国内时区；开启 AI 护航时优先继承首页已选合规国家（如日本/新加坡），并提供多国快捷切换胶囊。
+3. Claude 卡片内联网页隐私开关与跨机 Agent 修复指令：将 `claude.ai → Settings → Privacy` 云端开关、一键直达与完成确认直接集成进 Claude 遥测卡片（支持 macOS 与 Windows 双端本机静默配置备份/还原），并新增「复制给 Agent 诊断修复」按钮与 `mclash-agent doctor / fix-env` 跨设备环境体检修复能力。

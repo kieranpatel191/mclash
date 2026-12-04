@@ -42,9 +42,17 @@ class AiShieldConflictDetector {
     }
   }
 
-  Future<int> findAvailableBackupPort({int preferredStart = 27891}) async {
+  Future<int> findAvailableBackupPort({
+    int preferredStart = 27891,
+    Set<int> excludedPorts = const {},
+  }) async {
     for (var candidate = preferredStart; candidate < preferredStart + 25; candidate++) {
-      if (candidate == 7890 || candidate == 7891) continue;
+      if (candidate == 7890 ||
+          candidate == 7891 ||
+          candidate == 7892 ||
+          excludedPorts.contains(candidate)) {
+        continue;
+      }
       if (await _canBindPort(candidate)) {
         return candidate;
       }

@@ -96,6 +96,157 @@ class PreparedProfile {
   String get b => md5;
 }
 
+const List<String> _kReliableDomesticNameservers = [
+  '223.5.5.5',
+  '119.29.29.29',
+  'https://doh.pub/dns-query',
+  'https://dns.alidns.com/dns-query',
+];
+
+const List<String> _kReliableDomesticBootstrapIps = [
+  '223.5.5.5',
+  '119.29.29.29',
+];
+
+const Set<String> _kDirectBlockedOverseasDnsHosts = {
+  '1.1.1.1',
+  '1.0.0.1',
+  '8.8.8.8',
+  '8.8.4.4',
+  '9.9.9.9',
+  '149.112.112.112',
+  '208.67.222.222',
+  '208.67.220.220',
+  'cloudflare-dns.com',
+  'one.one.one.one',
+  'dns.google',
+  'dns.google.com',
+  'dns.quad9.net',
+  'dns.opendns.com',
+};
+
+const List<String> _kDomesticDirectDnsMarkers = [
+  '223.5.5.5',
+  '223.6.6.6',
+  '119.29.29.29',
+  '119.28.28.28',
+  '114.114.114.114',
+  '180.76.76.76',
+  'doh.pub',
+  'dns.pub',
+  'alidns.com',
+  'dnspod.cn',
+  'rubyfish.cn',
+  'system://',
+  'dhcp://',
+];
+
+bool _isUnproxiedBlockedOverseasResolver(String rawResolver) {
+  final trimmed = rawResolver.trim();
+  if (trimmed.isEmpty) return true;
+  // Resolvers explicitly pinned to a proxy group (e.g. `https://1.1.1.1/dns-query#Proxy`)
+  // dial inside the tunnel and do not stall on direct GFW blackholes.
+  if (trimmed.contains('#')) return false;
+  final lower = trimmed.toLowerCase();
+  if (lower == 'system://' || lower.startsWith('dhcp://')) return false;
+  String hostCandidate = lower;
+  final schemeIdx = hostCandidate.indexOf('://');
+  if (schemeIdx >= 0) {
+    hostCandidate = hostCandidate.substring(schemeIdx + 3);
+  }
+  final slashIdx = hostCandidate.indexOf('/');
+  if (slashIdx >= 0) {
+    hostCandidate = hostCandidate.substring(0, slashIdx);
+  }
+  final colonIdx = hostCandidate.indexOf(':');
+  if (colonIdx >= 0 && !hostCandidate.startsWith('[')) {
+    hostCandidate = hostCandidate.substring(0, colonIdx);
+  }
+  hostCandidate = hostCandidate.trim();
+  if (_kDirectBlockedOverseasDnsHosts.contains(hostCandidate)) {
+    return true;
+  }
+  return _kDirectBlockedOverseasDnsHosts.any(
+    (blocked) => hostCandidate.endsWith('.$blocked'),
+  );
+}
+
+bool _hasReliableDomesticResolver(Iterable<String> resolvers) {
+  for (final r in resolvers) {
+    final lower = r.trim().toLowerCase();
+    if (lower.contains('#')) continue;
+    if (_kDomesticDirectDnsMarkers.any(lower.contains)) {
+      return true;
+    }
+    // Preserve private LAN / router DNS resolvers such as 192.168.x.x / 10.x.x.x.
+    if (RegExp(
+      r'^(?:udp://|tcp://)?(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)',
+    ).hasMatch(lower)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// 修复机场订阅常见的「直连海外 DoH 死锁」缺陷：
+/// 许多订阅（如 PPVPN）将 `dns.nameserver` 仅写为 `https://1.1.1.1/dns-query` / `https://dns.google/dns-query` 且 `respect-rules: false`，
+/// 在国内网络下 Mihomo 解析微信 (`qpic.cn`/`weixin.qq.com`)、本地云输入法 (`volces.com`/`bytedance.com`) 等走 `DIRECT` 的域名时，
+/// 会直连撞墙超时 5-10 秒或拿到海外绕路 CDN IP。此处在分流/直连模式下自动剔除未挂代理的被封海外解析器并补齐国内高速 DNS，
+/// 而海外/AI 域名仍严格由 `nameserver-policy` (`#Mclash-AI-Ingress`) 走加密隧道解析，绝不发生 AI DNS 泄露。
+Map<String, dynamic> healDomesticDnsResolvers(
+  Map<String, dynamic> sourceDns, {
+  required Mode outboundMode,
+}) {
+  final dnsMap = Map<String, dynamic>.from(sourceDns);
+  if (dnsMap['enable'] != true || outboundMode == Mode.global) {
+    return dnsMap;
+  }
+  final respectRules = dnsMap['respect-rules'] == true;
+
+  List<String> sanitizeList(
+    Object? raw, {
+    required List<String> fallback,
+    required bool stripUnproxiedOverseas,
+  }) {
+    final items = raw is List
+        ? raw
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList()
+        : <String>[];
+    final filtered = stripUnproxiedOverseas
+        ? items.where((r) => !_isUnproxiedBlockedOverseasResolver(r)).toList()
+        : items;
+    if (filtered.isEmpty) {
+      return List<String>.from(fallback);
+    }
+    if (!_hasReliableDomesticResolver(filtered)) {
+      return <String>{...fallback, ...filtered}.toList();
+    }
+    return filtered;
+  }
+
+  dnsMap['default-nameserver'] = sanitizeList(
+    dnsMap['default-nameserver'],
+    fallback: _kReliableDomesticBootstrapIps,
+    stripUnproxiedOverseas: true,
+  );
+  dnsMap['nameserver'] = sanitizeList(
+    dnsMap['nameserver'],
+    fallback: _kReliableDomesticNameservers,
+    stripUnproxiedOverseas: !respectRules,
+  );
+  final rawProxyServerNs = dnsMap['proxy-server-nameserver'];
+  if (rawProxyServerNs is List && rawProxyServerNs.isNotEmpty) {
+    dnsMap['proxy-server-nameserver'] = sanitizeList(
+      rawProxyServerNs,
+      fallback: _kReliableDomesticNameservers,
+      stripUnproxiedOverseas: true,
+    );
+  }
+  return dnsMap;
+}
+
 Future<PreparedProfile> makeRealProfileTask(MakeRealProfileState data) async {
   return compute<MakeRealProfileState, PreparedProfile>(
     _makeRealProfileTask,
@@ -343,6 +494,12 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     }.toList();
     rawConfig['dns'] = dnsMap;
   }
+  if (rawConfig['dns'] is Map) {
+    rawConfig['dns'] = healDomesticDnsResolvers(
+      Map<String, dynamic>.from(rawConfig['dns'] as Map),
+      outboundMode: realPatchConfig.mode,
+    );
+  }
   // 保障即使旧版持久化配置只存了 2 条 fake-ip-filter，在开启 Fake-IP 时仍合并关键内网/NCSI/OrbStack/Tailscale 豁免。
   if (rawConfig['dns'] is Map &&
       rawConfig['dns']['enhanced-mode']?.toString().toLowerCase() ==
@@ -543,8 +700,61 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     }
     rawConfig['rule-providers'] = ruleProviders;
     rawConfig['proxy-groups'] = groups;
+    // 在规则分流模式下，确保微信图文/支付 MMTLS 与国内语音云输入法（火山方舟/豆包 ASR）高频域名稳定直连，
+    // 除非用户已在自定义规则或 AI 自定义域中显式指定了该域名。
+    final essentialDomesticRules = <String>[];
+    if (realPatchConfig.mode == Mode.rule) {
+      const essentialDomesticSuffixes = <String>[
+        'cn',
+        'weixin.qq.com',
+        'qq.com',
+        'qpic.cn',
+        'gtimg.com',
+        'wechat.com',
+        'tenpay.com',
+        'servicewechat.com',
+        'taobao.com',
+        'tmall.com',
+        'alicdn.com',
+        'alipay.com',
+        'xiaohongshu.com',
+        'xhscdn.com',
+        'bilibili.com',
+        'bilivideo.com',
+        'bilivideo.cn',
+        'hdslb.com',
+        'baidu.com',
+        'jd.com',
+        'douyin.com',
+        '163.com',
+        '126.com',
+        'aliyuncs.com',
+        'volces.com',
+        'volcengine.com',
+      ];
+      const essentialDomesticExact = <String>[
+        'openspeech.bytedance.com',
+      ];
+      final userExplicitRulesLower = <String>{
+        for (final r in addedRules) r.rawValue.toLowerCase(),
+        for (final lane in lanes)
+          for (final d in lane.extraDomains) d.trim().toLowerCase(),
+      };
+      bool isUserOverridden(String domain) =>
+          userExplicitRulesLower.any((entry) => entry.contains(domain));
+      for (final suffix in essentialDomesticSuffixes) {
+        if (!isUserOverridden(suffix)) {
+          essentialDomesticRules.add('DOMAIN-SUFFIX,$suffix,DIRECT');
+        }
+      }
+      for (final exact in essentialDomesticExact) {
+        if (!isUserOverridden(exact)) {
+          essentialDomesticRules.add('DOMAIN,$exact,DIRECT');
+        }
+      }
+    }
     // 专线规则必须在通用规则（GEOIP,CN / MATCH）之前，且 AI 安全防线规则居最顶层。
-    rules = [...aiTopRules, ...laneRules, ...rules];
+    rules = [...aiTopRules, ...laneRules, ...essentialDomesticRules, ...rules];
   }
   // TUN 深度代理下无论订阅是否已定义 sniffer，均合并补齐 parse-pure-ip 与 TLS/QUIC/HTTP 嗅探，
   // 杜绝订阅自带残缺 sniffer（如漏写 QUIC 443 或关闭 parse-pure-ip）导致浏览器内置 DoH + QUIC 流量漏过 AI 护航规则。

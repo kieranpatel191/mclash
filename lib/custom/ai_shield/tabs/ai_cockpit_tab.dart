@@ -320,6 +320,7 @@ class _ActivePillarWorkspace extends ConsumerWidget {
     final apps = host?.protectedApps ?? const <AiProtectedAppStatus>[];
     final installedApps = apps.where((a) => a.installed).toList();
     final country = (summary.exitCountry ?? 'US').toUpperCase();
+    final countries = ctrl.availableAiCountries();
     final nodeLabel = summary.activeCustomProxy != null
         ? stripLeadingFlagEmoji(summary.activeCustomProxy!.name)
         : (summary.activeExitNode != null && summary.activeExitNode != 'REJECT'
@@ -334,13 +335,38 @@ class _ActivePillarWorkspace extends ConsumerWidget {
       rightBadge: '127.0.0.1:${summary.dedicatedPort}',
       rightBadgeColor: theme.glow,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _actionRow(
             title: '当前锁定海外出口',
-            subtitle: '支持粘贴独立静态住宅 Socks5/HTTP 与日常梯子两跳中转',
+            subtitle: '支持美/日/新/英/韩多国秒切、粘贴静态家宽与两跳中转',
             actionLabel: '$country · $nodeLabel ›',
             active: summary.enabled && !cockpit.circuitTripped,
             onTap: onPickRoute,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final item in countries.take(6))
+                  MorewaterMicroPill(
+                    label: item.count > 0
+                        ? '${item.countryCode} ${item.label} (${item.count})'
+                        : '${item.countryCode} ${item.label}',
+                    accentColor: country == item.countryCode
+                        ? theme.glow
+                        : null,
+                    onTap: summary.isBusy
+                        ? null
+                        : () => ctrl.quickSwitchAiCountry(
+                            item.countryCode,
+                            context: context,
+                          ),
+                  ),
+              ],
+            ),
           ),
           _toggleRow(
             title: '浏览器登录鉴权域（auth0 / claude.ai）同出口绑定',
@@ -506,7 +532,9 @@ class _ActivePillarWorkspace extends ConsumerWidget {
                 : '检测到 $ipv6Count 块网卡开启公网 IPv6，存在双栈地区分裂风险',
             actionLabel: ipv6Count == 0 ? '0 块开启 · 已防漏' : '一键关闭 IPv6',
             active: ipv6Count == 0,
-            onTap: (Platform.isMacOS && ipv6Count > 0 && !runtime.isHostBusy)
+            onTap: ((Platform.isMacOS || Platform.isWindows) &&
+                    ipv6Count > 0 &&
+                    !runtime.isHostBusy)
                 ? ctrl.disableHostIpv6
                 : null,
           ),
@@ -514,11 +542,45 @@ class _ActivePillarWorkspace extends ConsumerWidget {
             left: 'AI 网址安全加密解析防污染（AI 平台可见）',
             right: summary.emergencyKillSwitch ? '已暂停解析防泄密' : '海外专线加密解析',
           ),
-          _kvRow(
-            left: '系统时区与定位总开关（仅本机只读核验）',
-            right:
-                '${host?.timeZoneId ?? "本机时区"} · ${host?.locationServicesState == "off" ? "定位已关" : "只读提醒"}',
+          _actionRow(
+            title: '系统自动时区锁与多国时区同步（免重复输密码）',
+            subtitle: host?.autoTimeZoneActive == true
+                ? '当前 ${host?.timeZoneId ?? "Local"} · 自动时区未关（Wi-Fi 定位可能切回国内）'
+                : '当前 ${host?.timeZoneId ?? "Local"}${host?.autoTimeZoneActive == false ? " · 自动时区已关闭锁死" : ""}',
+            actionLabel: host?.autoTimeZoneActive == true ? '一键锁死时区' : '已锁定',
+            active: host?.autoTimeZoneActive == false &&
+                isCompliantOverseasTimeZone(host?.timeZoneId ?? ''),
+            onTap: ((Platform.isMacOS || Platform.isWindows) &&
+                    !runtime.isHostBusy)
+                ? () => ctrl.executeQuickAction('lock_timezone', context: context)
+                : null,
           ),
+          if (Platform.isMacOS || Platform.isWindows)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final preset in kAiTimeZonePresets)
+                    MorewaterMicroPill(
+                      label: preset.shortLabel,
+                      accentColor:
+                          normalizeHostTimeZoneId(host?.timeZoneId ?? '') ==
+                                  preset.timeZoneId &&
+                              host?.autoTimeZoneActive != true
+                          ? theme.aqua
+                          : null,
+                      onTap: runtime.isHostBusy
+                          ? null
+                          : () => ctrl.setHostTimeZone(
+                              preset.timeZoneId,
+                              disableAuto: !preset.isRestoreDomestic,
+                            ),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -531,6 +593,11 @@ class _ActivePillarWorkspace extends ConsumerWidget {
           title: '② AI 环境与 IP 检测 · 出口纯净度与本机 100 分风控体检',
           subtitle: '全程仅在函数局部栈内存做相等性比对，绝不展示或落盘任何明文公网 IP',
           actions: [
+            MorewaterStateCapsule(
+              label: '复制给 Agent 修复环境',
+              showIndicator: false,
+              onTap: ctrl.copyAgentRepairPrompt,
+            ),
             MorewaterStateCapsule(
               label: '复制脱敏体检报告',
               showIndicator: false,
@@ -736,12 +803,29 @@ class _ActivePillarWorkspace extends ConsumerWidget {
                     enabled: agent.telemetryProtected,
                     activeLabel: '四层已静默',
                     inactiveLabel: '点击静默',
-                    onTap: (!bridge.isSidecarAvailable || runtime.isHostBusy)
+                    onTap: runtime.isHostBusy
                         ? null
                         : () => ctrl.toggleSingleTelemetryAgent(
                             agent.id,
                             !agent.telemetryProtected,
                           ),
+                  ),
+                for (final claude in installedAgents.where(
+                  (a) => a.id == 'claudeCode',
+                ))
+                  _actionRow(
+                    title: 'Claude 网页隐私：claude.ai → Settings → Privacy 关掉「帮助改进 Claude」',
+                    subtitle: claude.manualConfirmed
+                        ? '已确认关闭云端训练共享 · 点击右侧可重新打开网页核对'
+                        : '点此直达 Claude 隐私页关闭开关，并在四层矩阵点「✓ 我已关闭」',
+                    actionLabel: claude.manualConfirmed
+                        ? '✓ 云端已关 · 打开复核'
+                        : '打开 Claude 隐私页 ↗',
+                    active: claude.manualConfirmed,
+                    onTap: () => ctrl.openExternalUrl(
+                      claude.manualExternalUrl ??
+                          'https://claude.ai/settings/data-privacy-controls',
+                    ),
                   ),
               ],
             ),
@@ -765,21 +849,15 @@ class _ActivePillarWorkspace extends ConsumerWidget {
               context: context,
             ),
           ),
-          if (Platform.isMacOS)
-            _toggleRow(
-              title: 'Claude 严格非必要流量静默模式',
-              enabled: host?.claudeStrictMode == true,
-              onTap: (!bridge.isSidecarAvailable || runtime.isHostBusy)
-                  ? null
-                  : () => ctrl.toggleClaudeStrictMode(
-                      !(host?.claudeStrictMode ?? false),
-                    ),
-            )
-          else
-            _kvRow(
-              left: '防崩溃安全写入契约',
-              right: '绝不写入未知伪参数',
-            ),
+          _toggleRow(
+            title: 'Claude 严格非必要流量静默模式',
+            enabled: host?.claudeStrictMode == true,
+            onTap: runtime.isHostBusy
+                ? null
+                : () => ctrl.toggleClaudeStrictMode(
+                    !(host?.claudeStrictMode ?? false),
+                  ),
+          ),
           _actionRow(
             title: '全部 7 款软件「层1 ~ 层4」逐项核验矩阵与手动隐私清单',
             subtitle: '包含账号面板指引、本地配置、专口阻断与运行进程实盘回读',

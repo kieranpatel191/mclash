@@ -70,6 +70,21 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                   ),
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(
+                      foregroundColor: theme.glow,
+                      side: BorderSide(color: theme.glow.withValues(alpha: 0.4)),
+                    ),
+                    onPressed: ctrl.copyAgentRepairPrompt,
+                    child: const Text(
+                      '复制给 Agent 诊断修复',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
                       foregroundColor: theme.ink,
                       side: BorderSide(color: theme.line),
                     ),
@@ -197,6 +212,8 @@ class AiDefenseChannelsTab extends ConsumerWidget {
     final code = summary.exitCountry?.toUpperCase() ?? 'US';
     final purity = summary.purity;
     final customProxy = summary.activeCustomProxy;
+    final ctrl = ref.read(aiShieldControllerProvider);
+    final countries = ctrl.availableAiCountries();
 
     return InkWell(
       borderRadius: BorderRadius.circular(14),
@@ -321,6 +338,63 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                       ? const Color(0xFFFF7A7A)
                       : theme.soft,
                 ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '地区秒切：',
+                  style: TextStyle(
+                    color: theme.muted,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                for (final item in countries.take(6))
+                  InkWell(
+                    borderRadius: BorderRadius.circular(7),
+                    onTap: summary.isBusy
+                        ? null
+                        : () => ctrl.quickSwitchAiCountry(
+                            item.countryCode,
+                            context: context,
+                          ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: code == item.countryCode
+                            ? theme.glow.withValues(alpha: 0.2)
+                            : theme.panelActive.withValues(alpha: 0.65),
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: code == item.countryCode
+                              ? theme.glow.withValues(alpha: 0.6)
+                              : theme.line,
+                        ),
+                      ),
+                      child: Text(
+                        item.count > 0
+                            ? '${item.countryCode} ${item.label} (${item.count})'
+                            : '${item.countryCode} ${item.label}',
+                        style: TextStyle(
+                          color: code == item.countryCode
+                              ? theme.glow
+                              : (item.count > 0 ? theme.ink : theme.muted),
+                          fontSize: 10.5,
+                          fontWeight: code == item.countryCode
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ],
@@ -588,21 +662,45 @@ class AiDefenseChannelsTab extends ConsumerWidget {
           const SizedBox(height: 10),
           Row(
             children: [
+              if (Platform.isMacOS) ...[
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: theme.glow,
+                      foregroundColor: const Color(0xFF041017),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                    ),
+                    onPressed: isHostBusy ? null : () => ctrl.syncHostSandbox(),
+                    child: Text(
+                      isHostBusy ? '正在同步…' : '同步命令行沙盒与 PATH',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
               Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: theme.glow,
-                    foregroundColor: const Color(0xFF041017),
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.ink,
+                    side: BorderSide(color: theme.line),
                     padding: const EdgeInsets.symmetric(vertical: 9),
                   ),
-                  onPressed: (!Platform.isMacOS || isHostBusy)
+                  onPressed: isHostBusy
                       ? null
-                      : () => ctrl.syncHostSandbox(),
+                      : ((host?.shellClobberCount ?? 0) > 0
+                            ? ctrl.fixHostShellClobber
+                            : ctrl.copyAgentRepairPrompt),
                   child: Text(
-                    isHostBusy ? '正在同步…' : '同步命令行沙盒与包装器',
+                    (host?.shellClobberCount ?? 0) > 0
+                        ? '修复终端冲突'
+                        : '复制给 Agent 修复',
                     style: const TextStyle(
                       fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
@@ -625,6 +723,9 @@ class AiDefenseChannelsTab extends ConsumerWidget {
   }) {
     final ipv6List = host?.hardwareIpv6 ?? const <AiHardwareIpv6Entry>[];
     final hasIpv6On = (host?.ipv6EnabledCount ?? 0) > 0;
+    final canMutateHostOs = Platform.isMacOS || Platform.isWindows;
+    final currentTz = normalizeHostTimeZoneId(host?.timeZoneId ?? '');
+    final autoTzActive = host?.autoTimeZoneActive;
 
     return MorewaterPanel(
       padding: const EdgeInsets.all(15),
@@ -638,13 +739,108 @@ class AiDefenseChannelsTab extends ConsumerWidget {
               _layerHeader(theme, '第三层 · 硬件与环境纯净', layer),
               const SizedBox(height: 4),
               Text(
-                '逐网卡实测 IPv6 旁路、只读核验系统时区与定位开关，零真实地区暴露。',
+                '复用首次系统授权（无需二次输密码）一键关闭自动时区、秒切美/日/新/英时区并封堵网卡 IPv6。',
                 style: TextStyle(color: theme.muted, fontSize: 11),
               ),
               const SizedBox(height: 10),
               for (final d in domains) ...[
                 _domainLedRow(theme, d, hintsEnabled),
                 const SizedBox(height: 6),
+              ],
+              if (canMutateHostOs) ...[
+                Divider(height: 14, color: theme.line),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        autoTzActive == true
+                            ? '系统自动时区：未关（Wi-Fi 定位可能切回国内）'
+                            : '系统时区快捷锁定（自动关闭系统自动时区）',
+                        style: TextStyle(
+                          color: autoTzActive == true ? theme.sand : theme.soft,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (autoTzActive == true &&
+                        isCompliantOverseasTimeZone(currentTz))
+                      InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: isHostBusy
+                            ? null
+                            : () => ctrl.setHostTimeZone(
+                                currentTz,
+                                disableAuto: true,
+                              ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          child: Text(
+                            '仅锁死当前 ›',
+                            style: TextStyle(
+                              color: theme.glow,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  children: [
+                    for (final preset in kAiTimeZonePresets)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(7),
+                        onTap: isHostBusy
+                            ? null
+                            : () => ctrl.setHostTimeZone(
+                                preset.timeZoneId,
+                                disableAuto: !preset.isRestoreDomestic,
+                              ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: currentTz == preset.timeZoneId &&
+                                    autoTzActive != true
+                                ? theme.aqua.withValues(alpha: 0.18)
+                                : theme.background.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: currentTz == preset.timeZoneId &&
+                                      autoTzActive != true
+                                  ? theme.aqua.withValues(alpha: 0.55)
+                                  : theme.line,
+                            ),
+                          ),
+                          child: Text(
+                            preset.shortLabel,
+                            style: TextStyle(
+                              color: currentTz == preset.timeZoneId &&
+                                      autoTzActive != true
+                                  ? theme.aqua
+                                  : (preset.isRestoreDomestic
+                                        ? theme.muted
+                                        : theme.ink),
+                              fontSize: 10.5,
+                              fontWeight: currentTz == preset.timeZoneId
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ],
               if (ipv6List.isNotEmpty) ...[
                 Divider(height: 16, color: theme.line),
@@ -692,7 +888,7 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                     side: BorderSide(color: theme.line),
                     padding: const EdgeInsets.symmetric(vertical: 9),
                   ),
-                  onPressed: (!Platform.isMacOS || isHostBusy || !hasIpv6On)
+                  onPressed: (!canMutateHostOs || isHostBusy || !hasIpv6On)
                       ? null
                       : ctrl.disableHostIpv6,
                   child: const Text(
@@ -701,23 +897,26 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: theme.ink,
-                    side: BorderSide(color: theme.line),
-                    padding: const EdgeInsets.symmetric(vertical: 9),
-                  ),
-                  onPressed: Platform.isMacOS
-                      ? ctrl.openMacosNetworkSettings
-                      : null,
-                  child: const Text(
-                    '系统网络设置',
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+              if (Platform.isMacOS) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: theme.ink,
+                      side: BorderSide(color: theme.line),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                    ),
+                    onPressed: ctrl.openMacosNetworkSettings,
+                    child: const Text(
+                      '系统网络设置',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ],

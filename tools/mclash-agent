@@ -216,6 +216,7 @@ def resolve_paths(home_override: str | None = None, appdata_override: str | None
     return {
         "home": home,
         "dataDir": data_dir,
+        "supportDir": data_dir,
         "dbFile": data_dir / "database.sqlite",
         "profilesDir": data_dir / "profiles",
         "tempDir": data_dir / "temp",
@@ -261,6 +262,16 @@ def installed_app_version(paths: dict[str, Path]) -> str | None:
             return None
     elif sys_name == "Windows":
         if app_path.exists():
+            ver_json = app_path.parent / "data" / "flutter_assets" / "version.json"
+            if ver_json.exists():
+                try:
+                    vdata = json.loads(ver_json.read_text(encoding="utf-8"))
+                    v = str(vdata.get("version", "")).strip()
+                    b = str(vdata.get("build_number", "")).strip()
+                    if v:
+                        return f"{v}+{b}" if b else v
+                except Exception:
+                    pass
             return "installed"
     return None
 
@@ -396,7 +407,7 @@ def http_fetch_bytes(url: str, *, max_bytes: int, block_private_redirects: bool 
         opener = urllib.request.build_opener(*chain)
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "Mclash/v0.9.19 clash-verge clash.meta"},
+            headers={"User-Agent": "Mclash/v0.9.20 clash-verge clash.meta"},
         )
         try:
             with opener.open(req, timeout=timeout) as resp:
@@ -678,15 +689,37 @@ def parse_subscription_payload(raw_bytes: bytes) -> tuple[bytes, list[dict[str, 
         nodes = [{"name": str(p["name"]), "country": infer_country_code(str(p["name"]))} for p in converted]
         return yaml_str.encode("utf-8"), nodes, "PROXY"
 
+    def _strip_yaml_inline_comment(raw: str) -> str:
+        in_single = False
+        in_double = False
+        escaped = False
+        for i, ch in enumerate(raw):
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\" and in_double:
+                escaped = True
+                continue
+            if ch == "'" and not in_double:
+                in_single = not in_single
+            elif ch == '"' and not in_single:
+                in_double = not in_double
+            elif ch == "#" and not in_single and not in_double:
+                if i == 0 or raw[i - 1].isspace():
+                    return raw[:i].rstrip()
+        return raw.rstrip()
+
     # Extract proxy names and primary select group from Clash YAML without PyYAML dependency
     nodes: list[dict[str, str]] = []
     selector_groups: list[str] = []
     section = ""
     current_group_name: str | None = None
     current_group_type: str | None = None
+    in_block_proxy = False
+    block_proxy_named = False
 
     for raw_line in text.splitlines():
-        line = raw_line.split("#", 1)[0].rstrip()
+        line = _strip_yaml_inline_comment(raw_line)
         if not line.strip():
             continue
         if not line[0].isspace():
@@ -694,6 +727,8 @@ def parse_subscription_payload(raw_bytes: bytes) -> tuple[bytes, list[dict[str, 
                 selector_groups.append(current_group_name)
             current_group_name = None
             current_group_type = None
+            in_block_proxy = False
+            block_proxy_named = False
             key = line.split(":", 1)[0].strip()
             section = key
             continue
@@ -702,17 +737,29 @@ def parse_subscription_payload(raw_bytes: bytes) -> tuple[bytes, list[dict[str, 
             # Inline flow map: - {name: "US 01", ...}
             m_flow = re.search(r"""['"]?name['"]?\s*:\s*([^,}]+)""", line)
             if line.lstrip().startswith("-") and m_flow and "{" in line:
+                in_block_proxy = False
+                block_proxy_named = True
                 n = _unquote_yaml_scalar(m_flow.group(1))
                 if n:
                     nodes.append({"name": n, "country": infer_country_code(n)})
                 continue
-            m_block = re.match(r"""^\s*-\s*name\s*:\s*(.+)$""", line)
-            if m_block:
-                n = _unquote_yaml_scalar(m_block.group(1))
-                if n:
-                    nodes.append({"name": n, "country": infer_country_code(n)})
-            elif re.match(r"""^\s+name\s*:\s*(.+)$""", line) and (not nodes or nodes[-1].get("_open")):
-                pass
+            if line.lstrip().startswith("-"):
+                in_block_proxy = True
+                block_proxy_named = False
+                m_block = re.match(r"""^\s*-\s*['"]?name['"]?\s*:\s*(.+)$""", line)
+                if m_block:
+                    n = _unquote_yaml_scalar(m_block.group(1))
+                    if n:
+                        nodes.append({"name": n, "country": infer_country_code(n)})
+                        block_proxy_named = True
+                continue
+            if in_block_proxy and not block_proxy_named:
+                m_sub_name = re.match(r"""^\s+['"]?name['"]?\s*:\s*(.+)$""", line)
+                if m_sub_name:
+                    n = _unquote_yaml_scalar(m_sub_name.group(1))
+                    if n:
+                        nodes.append({"name": n, "country": infer_country_code(n)})
+                        block_proxy_named = True
         elif section == "proxy-groups":
             if line.lstrip().startswith("-"):
                 if current_group_name and current_group_type == "select":
@@ -1098,6 +1145,19 @@ def cmd_status(paths: dict[str, Path]) -> dict[str, object]:
 
     ai_port_listening = is_port_open(ai_port)
     exit_loc = probe_ai_exit_country(ai_port) if ai_port_listening else None
+    patch_clash = cfg.get("patchClashConfig") if isinstance(cfg.get("patchClashConfig"), dict) else {}
+    configured_mixed_port = int(patch_clash.get("mixedPort") or DEFAULT_MIXED_PORT)
+    runtime_mixed_port = configured_mixed_port
+    rt_cfg = paths["supportDir"] / "config.yaml"
+    if rt_cfg.exists():
+        try:
+            for rline in rt_cfg.read_text(encoding="utf-8", errors="ignore").splitlines()[:40]:
+                m_mp = re.match(r"^\s*mixed-port\s*:\s*(\d+)\s*$", rline)
+                if m_mp:
+                    runtime_mixed_port = int(m_mp.group(1))
+                    break
+        except Exception:
+            pass
 
     return {
         "ok": True,
@@ -1106,7 +1166,8 @@ def cmd_status(paths: dict[str, Path]) -> dict[str, object]:
         "running": is_mclash_running(),
         "dedicatedPort": ai_port,
         "dedicatedPortOpen": ai_port_listening,
-        "everydayPortOpen": is_port_open(DEFAULT_MIXED_PORT),
+        "everydayPort": runtime_mixed_port,
+        "everydayPortOpen": is_port_open(runtime_mixed_port),
         "verifiedAiExitCountry": exit_loc,
         "currentProfileId": cfg.get("currentProfileId"),
         "preferredMode": bh.get("preferredMode", "daily"),
@@ -1181,6 +1242,10 @@ def cmd_install(paths: dict[str, Path], *, force: bool = False) -> dict[str, obj
                 if not src_app.exists():
                     raise AgentCliError("DMG 内未找到 Mclash.app", code=66)
                 dest_app = Path("/Applications/Mclash.app")
+                if not os.access("/Applications", os.W_OK):
+                    user_apps = paths["home"] / "Applications"
+                    user_apps.mkdir(parents=True, exist_ok=True)
+                    dest_app = user_apps / "Mclash.app"
                 if dest_app.exists():
                     shutil.rmtree(dest_app)
                 subprocess.run(["ditto", str(src_app), str(dest_app)], check=True, timeout=60)
@@ -1192,7 +1257,7 @@ def cmd_install(paths: dict[str, Path], *, force: bool = False) -> dict[str, obj
                 "action": "installed",
                 "version": latest_ver,
                 "sha256": actual_sha,
-                "appPath": "/Applications/Mclash.app",
+                "appPath": str(dest_app),
             }
 
         # Windows Inno Setup
@@ -1561,6 +1626,226 @@ def cmd_config(
     return {"ok": True, "dryRun": False, "saved": str(target_file), "backup": str(bak) if bak else None}
 
 
+def cmd_doctor(paths: dict[str, Path]) -> dict[str, object]:
+    status = cmd_status(paths)
+    sys_name = platform.system()
+    ai_port = int(status.get("dedicatedPort") or DEFAULT_AI_PORT)
+    everyday_port = int(status.get("everydayPort") or DEFAULT_MIXED_PORT)
+    wrappers_dir = paths["supportDir"] / "ai-shield-host" / "bin"
+    findings: list[dict[str, str]] = []
+
+    # 1. Wrapper $PATH check on macOS
+    wrapper_active = True
+    if sys_name == "Darwin":
+        if not wrappers_dir.exists():
+            wrapper_active = False
+            findings.append({
+                "id": "wrappers_missing",
+                "severity": "warn",
+                "summary": f"Seatbelt 包装器目录尚未生成: {wrappers_dir}",
+                "fix": "在 Mclash『AI 护航 -> 三层防线』点击『同步命令行沙盒与 PATH』或运行 `mclash-agent fix-env --write`",
+            })
+        else:
+            rc_texts = ""
+            for rc in (paths["home"] / ".zshrc", paths["home"] / ".zprofile"):
+                if rc.exists():
+                    rc_texts += rc.read_text(encoding="utf-8", errors="ignore") + "\n"
+            if str(wrappers_dir) not in rc_texts and "com.follow.mclash/ai-shield-host/bin" not in rc_texts:
+                wrapper_active = False
+                findings.append({
+                    "id": "wrapper_path_inactive",
+                    "severity": "warn",
+                    "summary": "~/.zshrc 未将 Seatbelt 包装器目录置于 $PATH 前面，新终端直接敲 claude/codex 会绕过沙盒",
+                    "fix": "运行 `python3 tools/mclash-agent fix-env --write` 自动备份并注入 PATH",
+                })
+
+    # 2. Shell profile stale/hardcoded proxy check
+    shell_files = (
+        [
+            paths["home"] / "Documents" / "PowerShell" / "Microsoft.PowerShell_profile.ps1",
+            paths["home"] / "Documents" / "WindowsPowerShell" / "Microsoft.PowerShell_profile.ps1",
+        ]
+        if sys_name == "Windows"
+        else [paths["home"] / ".zshrc", paths["home"] / ".zprofile", paths["home"] / ".bashrc"]
+    )
+    for sf in shell_files:
+        if not sf.exists():
+            continue
+        content = sf.read_text(encoding="utf-8", errors="ignore")
+        for m in re.finditer(r"127\.0\.0\.1:(\d+)", content):
+            p_num = int(m.group(1))
+            if p_num != ai_port and p_num != everyday_port and not is_port_open(p_num):
+                findings.append({
+                    "id": "stale_shell_proxy_port",
+                    "severity": "warn",
+                    "summary": f"{sf.name} 中引用了未监听的旧代理端口 :{p_num}（当前日常端口为 :{everyday_port}）",
+                    "fix": "运行 `python3 tools/mclash-agent fix-env --write` 自动备份并迁移到当前端口",
+                })
+                break
+
+    # 3. macOS launchctl / domestic app :27890 env pollution & leftover PF killswitch anchor check
+    if sys_name == "Darwin":
+        try:
+            l_http = subprocess.run(["launchctl", "getenv", "HTTP_PROXY"], capture_output=True, text=True, timeout=3).stdout.strip()
+            if f":{ai_port}" in l_http:
+                findings.append({
+                    "id": "launchctl_ai_port_pollution",
+                    "severity": "bad",
+                    "summary": f"launchctl 全局 GUI 环境变量被注入了 {l_http}，会导致微信/Stype/浏览器等国内流量全部误走海外 AI 专口",
+                    "fix": "运行 `python3 tools/mclash-agent fix-env --write` 清除 launchctl 全局代理污染",
+                })
+        except Exception:
+            pass
+        pf_conf = Path("/etc/pf.conf")
+        if pf_conf.exists():
+            pf_txt = pf_conf.read_text(encoding="utf-8", errors="ignore")
+            if "clash-killswitch" in pf_txt:
+                findings.append({
+                    "id": "legacy_pf_killswitch_anchor",
+                    "severity": "warn",
+                    "summary": "检测到 /etc/pf.conf 残留外部 clash-killswitch 锁死锚点，一旦系统启用 PF 防火墙会阻断微信与国内直连",
+                    "fix": "建议清理 /etc/pf.conf 中的 clash-killswitch 行，统一由 Mclash 内置 AI 规则级 Fail-Closed 熔断守护（不影响国内直连）",
+                })
+
+    # 4. OS AutoTimeZone check
+    auto_tz_active: bool | None = None
+    tz_name = "unknown"
+    if sys_name == "Darwin":
+        try:
+            if Path("/etc/localtime").is_symlink():
+                real_tz = os.readlink("/etc/localtime")
+                if "zoneinfo/" in real_tz:
+                    tz_name = real_tz.split("zoneinfo/", 1)[1]
+            res_auto = subprocess.run(
+                ["defaults", "read", "/Library/Preferences/com.apple.timezone.auto", "Active"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if res_auto.returncode == 0:
+                auto_tz_active = res_auto.stdout.strip().lower() in ("1", "true", "yes")
+        except Exception:
+            pass
+    elif sys_name == "Windows":
+        try:
+            tz_res = subprocess.run(["tzutil", "/g"], capture_output=True, text=True, timeout=3)
+            if tz_res.returncode == 0:
+                tz_name = tz_res.stdout.strip()
+            reg_res = subprocess.run(
+                ["reg", "query", r"HKLM\SYSTEM\CurrentControlSet\Services\tzautoupdate", "/v", "Start"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if reg_res.returncode == 0:
+                auto_tz_active = "0x4" not in reg_res.stdout
+        except Exception:
+            pass
+
+    if auto_tz_active is True:
+        findings.append({
+            "id": "auto_timezone_enabled",
+            "severity": "warn",
+            "summary": f"系统『自动设置时区』处于开启状态（当前 {tz_name}），Wi-Fi 定位可能随时切回国内时区",
+            "fix": "在 Mclash『AI 护航』点击『一键锁死时区』（复用首次系统授权，无需重复输密码）",
+        })
+
+    return {
+        "ok": True,
+        "healthy": len(findings) == 0,
+        "status": status,
+        "wrapperPathActive": wrapper_active,
+        "timeZone": tz_name,
+        "autoTimeZoneActive": auto_tz_active,
+        "findings": findings,
+    }
+
+
+def cmd_fix_env(paths: dict[str, Path], *, write: bool = False) -> dict[str, object]:
+    status = cmd_status(paths)
+    sys_name = platform.system()
+    ai_port = int(status.get("dedicatedPort") or DEFAULT_AI_PORT)
+    everyday_port = int(status.get("everydayPort") or DEFAULT_MIXED_PORT)
+    wrappers_dir = paths["supportDir"] / "ai-shield-host" / "bin"
+    actions: list[str] = []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup_dir = paths["supportDir"] / "ai-shield-host" / "backups" / f"agent-fix-{stamp}"
+
+    if sys_name == "Darwin":
+        zshrc = paths["home"] / ".zshrc"
+        orig = zshrc.read_text(encoding="utf-8", errors="ignore") if zshrc.exists() else ""
+        updated = orig
+        # Replace stale 127.0.0.1:<deadPort> default proxy lines with conditional everydayPort + RFC1918 NO_PROXY
+        def _fix_proxy_line(m: re.Match[str]) -> str:
+            var, scheme, old_p = m.group(1), m.group(2), int(m.group(3))
+            if old_p != ai_port and old_p != everyday_port and not is_port_open(old_p):
+                actions.append(f"将 ~/.zshrc 中旧端口 :{old_p} 更新为当前日常端口 :{everyday_port}")
+                return f'export {var}="${{{var}:-{scheme}://127.0.0.1:{everyday_port}}}"'
+            return m.group(0)
+
+        updated = re.sub(
+            r'^\s*export\s+(https?_proxy|HTTPS?_PROXY)=\"\$\{(?:https?_proxy|HTTPS?_PROXY):-(https?)://127\.0\.0\.1:(\d+)\}\"\s*$',
+            _fix_proxy_line,
+            updated,
+            flags=re.M,
+        )
+        updated = re.sub(
+            r'^\s*export\s+(https?_proxy|HTTPS?_PROXY)=[\"\x27]?(https?)://127\.0\.0\.1:(\d+)[\"\x27]?\s*$',
+            lambda m: (
+                actions.append(f"将 ~/.zshrc 硬编码 {m.group(1)} 改为条件保留写法 (:{everyday_port})") or ""
+            ) + f'export {m.group(1)}="${{{m.group(1)}:-{m.group(2)}://127.0.0.1:{everyday_port}}}"'
+            if int(m.group(3)) != ai_port else m.group(0),
+            updated,
+            flags=re.M,
+        )
+        if wrappers_dir.exists() and str(wrappers_dir) not in updated:
+            quoted_bin = "'" + str(wrappers_dir).replace("'", "'\"'\"'") + "'"
+            path_block = (
+                "\n# >>> MCLASH AI SHIELD PATH >>>\n"
+                f"export PATH={quoted_bin}:\"$PATH\"\n"
+                "# <<< MCLASH AI SHIELD PATH <<<\n"
+            )
+            updated = updated.rstrip() + "\n" + path_block
+            actions.append(f"在 ~/.zshrc 置顶注入 Seatbelt 包装器目录: {wrappers_dir}")
+
+        if write and updated != orig:
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            if zshrc.exists():
+                shutil.copy2(zshrc, backup_dir / "zshrc.bak")
+            zshrc.write_text(updated, encoding="utf-8")
+
+        for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            val = subprocess.run(["launchctl", "getenv", var], capture_output=True, text=True, timeout=3).stdout.strip()
+            if f":{ai_port}" in val:
+                actions.append(f"清理污染国内软件的 launchctl 全局变量 {var}={val}")
+                if write:
+                    subprocess.run(["launchctl", "unsetenv", var], capture_output=True, timeout=3)
+
+    elif sys_name == "Windows":
+        ps_profile = paths["home"] / "Documents" / "PowerShell" / "Microsoft.PowerShell_profile.ps1"
+        if ps_profile.exists():
+            orig = ps_profile.read_text(encoding="utf-8", errors="ignore")
+            updated = re.sub(
+                r'^\s*\$env:(HTTPS?_PROXY)\s*=\s*"(https?)://127\.0\.0\.1:(\d+)"\s*$',
+                lambda m: f'if (-not $env:{m.group(1)}) {{ $env:{m.group(1)} = "{m.group(2)}://127.0.0.1:{everyday_port}" }}',
+                orig,
+                flags=re.M | re.I,
+            )
+            if updated != orig:
+                actions.append("将 PowerShell $PROFILE 硬编码代理改为条件保留写法")
+                if write:
+                    backup_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ps_profile, backup_dir / "Microsoft.PowerShell_profile.ps1.bak")
+                    ps_profile.write_text(updated, encoding="utf-8")
+
+    return {
+        "ok": True,
+        "mode": "applied" if write else "dry-run",
+        "backupDir": str(backup_dir) if write and actions else None,
+        "actions": actions,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="mclash-agent",
@@ -1610,6 +1895,13 @@ def build_parser() -> argparse.ArgumentParser:
     s_cfg.add_argument("--allow-running", action="store_true")
     s_cfg.add_argument("--json", action="store_true")
 
+    s_doc = sub.add_parser("doctor", help="跨平台检查终端 PATH 沙盒、Shell 旧端口冲突、自动时区锁与国内软件代理污染")
+    s_doc.add_argument("--json", action="store_true")
+
+    s_fix = sub.add_parser("fix-env", help="自动备份并修复终端 PATH 置顶、旧代理端口残留与 launchctl 污染（默认 dry-run）")
+    s_fix.add_argument("--write", action="store_true", help="Apply fixes after creating .bak backups")
+    s_fix.add_argument("--json", action="store_true")
+
     return p
 
 
@@ -1649,6 +1941,10 @@ def main(argv: list[str] | None = None) -> int:
                 write=args.write,
                 allow_running=args.allow_running,
             )
+        elif args.cmd == "doctor":
+            res = cmd_doctor(paths)
+        elif args.cmd == "fix-env":
+            res = cmd_fix_env(paths, write=args.write)
         else:
             raise AgentCliError(f"Unknown command: {args.cmd}", code=64)
 

@@ -246,6 +246,7 @@ class ServiceDiagnostics {
       isStart: isStart,
       realTun: realTun,
       patchConfig: patchCfg,
+      mixedPortOverride: mixedOverride,
       netProps: netProps,
       startupFailure: ref.read(coreStartupFailureProvider),
       tunBypassIntranet: homeProps.tunBypassIntranet,
@@ -279,6 +280,7 @@ class ServiceDiagnostics {
       isStart: isStart,
       realTun: realTun,
       patchConfig: patchCfg,
+      mixedPortOverride: mixedOverride,
       netProps: netProps,
       startupFailure: c.read(coreStartupFailureProvider),
       tunBypassIntranet: homeProps.tunBypassIntranet,
@@ -292,6 +294,7 @@ class ServiceDiagnostics {
     required bool isStart,
     required bool realTun,
     required PatchClashConfig patchConfig,
+    int? mixedPortOverride,
     required NetworkProps netProps,
     required CoreStartupFailure? startupFailure,
     required bool tunBypassIntranet,
@@ -462,7 +465,7 @@ class ServiceDiagnostics {
           : 'tun hijack + strict-route',
       systemProxy: netProps.systemProxy,
       routingMode: patchConfig.mode.name,
-      mixedPort: patchConfig.mixedPort,
+      mixedPort: mixedPortOverride ?? patchConfig.mixedPort,
       activeCorePath: activeCorePath,
       isPrivilegedActive: isPrivilegedActive,
       lastPrivilegedError: lastPrivilegedError,
@@ -1363,7 +1366,9 @@ class _ServiceDiagnosticsBodyState
     } else {
       state = _HopState.ok;
       badge = '日常代理 (系统代理) 已接管';
-      summary = '已接管浏览器与主流桌面应用（端口 :${patchCfg.mixedPort}），国内微信与网银自动直连。';
+      final effectiveMixedPort =
+          ref.watch(transientMixedPortOverrideProvider) ?? patchCfg.mixedPort;
+      summary = '已接管浏览器与主流桌面应用（端口 :$effectiveMixedPort），国内微信与网银自动直连。';
     }
 
     return _LedgerRowData(

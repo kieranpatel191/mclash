@@ -1,4 +1,3 @@
-import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
@@ -148,8 +147,7 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
                                 backgroundColor: theme.glow,
                                 foregroundColor: const Color(0xFF041017),
                               ),
-                              onPressed: (!bridge.isSidecarAvailable ||
-                                      runtime.isHostBusy)
+                              onPressed: runtime.isHostBusy
                                   ? null
                                   : ctrl.applyHostTelemetryShield,
                               child: Text(
@@ -167,8 +165,7 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
                                 foregroundColor: theme.ink,
                                 side: BorderSide(color: theme.line),
                               ),
-                              onPressed: (!bridge.isSidecarAvailable ||
-                                      runtime.isHostBusy)
+                              onPressed: runtime.isHostBusy
                                   ? null
                                   : ctrl.restoreHostTelemetryBaseline,
                               child: const Text(
@@ -326,43 +323,42 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
                         ],
                       ),
                     ),
-                    if (Platform.isMacOS && bridge.isSidecarAvailable)
-                      SizedBox(
-                        width: 380,
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Claude 深度静默模式（谨慎开启）',
-                                    style: TextStyle(
-                                      color: theme.ink,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                    SizedBox(
+                      width: 380,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Claude 深度静默模式（谨慎开启）',
+                                  style: TextStyle(
+                                    color: theme.ink,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
                                   ),
-                                  Text(
-                                    '追加 DISABLE_NONESSENTIAL_TRAFFIC=1，同时停用自动更新。',
-                                    style: TextStyle(
-                                      color: theme.muted,
-                                      fontSize: 10.5,
-                                    ),
+                                ),
+                                Text(
+                                  '追加 DISABLE_NONESSENTIAL_TRAFFIC=1，同时停用自动更新。',
+                                  style: TextStyle(
+                                    color: theme.muted,
+                                    fontSize: 10.5,
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
-                            Switch.adaptive(
-                              value: host?.claudeStrictMode ?? false,
-                              activeThumbColor: theme.glow,
-                              onChanged: runtime.isHostBusy
-                                  ? null
-                                  : ctrl.toggleClaudeStrictMode,
-                            ),
-                          ],
-                        ),
+                          ),
+                          Switch.adaptive(
+                            value: host?.claudeStrictMode ?? false,
+                            activeThumbColor: theme.glow,
+                            onChanged: runtime.isHostBusy
+                                ? null
+                                : ctrl.toggleClaudeStrictMode,
+                          ),
+                        ],
                       ),
+                    ),
                   ],
                 ),
               ),
@@ -382,6 +378,7 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
                   context: context,
                   theme: theme,
                   agent: agent,
+                  claudeStrictMode: host?.claudeStrictMode ?? false,
                   sidecarAvailable: bridge.isSidecarAvailable,
                   isHostBusy: runtime.isHostBusy,
                   ctrl: ctrl,
@@ -471,6 +468,7 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
     required BuildContext context,
     required MorewaterTheme theme,
     required AiHostAgentStatus agent,
+    required bool claudeStrictMode,
     required bool sidecarAvailable,
     required bool isHostBusy,
     required AiShieldController ctrl,
@@ -479,6 +477,15 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
     final pillColor = agent.needsRestartToApply
         ? theme.sand
         : (agent.telemetryProtected ? theme.aqua : theme.sand);
+    final isClaude = agent.id == 'claudeCode';
+    final effectiveManualTitle = isClaude &&
+            !agent.manualPathTitle.contains('claude.ai')
+        ? 'claude.ai → Settings → Privacy 关掉「帮助改进 Claude」'
+        : agent.manualPathTitle;
+    final effectiveExternalUrl = agent.manualExternalUrl ??
+        (isClaude ? 'https://claude.ai/settings/data-privacy-controls' : null);
+    final effectiveExternalLabel = agent.manualExternalUrlLabel ??
+        (isClaude ? '打开 Claude 隐私页' : null);
 
     return MorewaterPanel(
       padding: const EdgeInsets.all(14),
@@ -538,7 +545,7 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
                   ],
                 ),
               ),
-              if (sidecarAvailable)
+              if (agent.canAutomateLocal)
                 Transform.scale(
                   scale: 0.82,
                   child: Switch.adaptive(
@@ -572,135 +579,190 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
               ],
             ),
           ),
-          if (agent.hasManualStep || agent.needsRestartToApply) ...[
-            const SizedBox(height: 9),
-            Row(
-              children: [
-                if (agent.manualSteps.isNotEmpty)
-                  InkWell(
-                    onTap: () => setState(() {
-                      if (guideOpen) {
-                        _expandedGuides.remove(agent.id);
-                      } else {
-                        _expandedGuides.add(agent.id);
-                      }
-                    }),
-                    child: Row(
-                      children: [
-                        Icon(
-                          guideOpen
-                              ? Icons.keyboard_arrow_down_rounded
-                              : Icons.keyboard_arrow_right_rounded,
-                          size: 15,
-                          color: theme.glow,
-                        ),
-                        Text(
-                          agent.manualPathTitle,
+          if (isClaude || agent.hasManualStep || agent.needsRestartToApply) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: (agent.manualConfirmed ? theme.aqua : theme.sand)
+                    .withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: (agent.manualConfirmed ? theme.aqua : theme.sand)
+                      .withValues(alpha: 0.35),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          isClaude
+                              ? 'Claude 网页端隐私开关（集成闭环）'
+                              : '账号网页端隐私开关',
                           style: TextStyle(
-                            color: theme.glow,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
+                            color: agent.manualConfirmed
+                                ? theme.aqua
+                                : theme.sand,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      _pill(
+                        agent.manualConfirmed ? '云端已关闭' : '需网页端关一次',
+                        agent.manualConfirmed ? theme.aqua : theme.sand,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    effectiveManualTitle,
+                    style: TextStyle(
+                      color: theme.ink,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (effectiveExternalUrl != null &&
+                          effectiveExternalLabel != null)
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: theme.ink,
+                            side: BorderSide(color: theme.line),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () =>
+                              ctrl.openExternalUrl(effectiveExternalUrl),
+                          child: Text(
+                            '$effectiveExternalLabel ↗',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: agent.manualConfirmed
+                              ? theme.aqua
+                              : theme.glow,
+                          side: BorderSide(
+                            color: agent.manualConfirmed
+                                ? theme.aqua.withValues(alpha: 0.5)
+                                : theme.glow.withValues(alpha: 0.5),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () => ctrl.confirmManualAgentPrivacy(
+                          agent.id,
+                          !agent.manualConfirmed,
+                        ),
+                        child: Text(
+                          agent.manualConfirmed ? '✓ 已确认关闭' : '✓ 我已关闭',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (agent.needsRestartToApply && agent.canSafeRelaunch)
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: theme.sand,
+                            side: BorderSide(
+                              color: theme.sand.withValues(alpha: 0.5),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: isHostBusy
+                              ? null
+                              : () => ctrl.safeRestartHostAgent(
+                                  agent,
+                                  context: context,
+                                ),
+                          child: const Text(
+                            '安全重启生效',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      if (agent.manualSteps.isNotEmpty)
+                        InkWell(
+                          onTap: () => setState(() {
+                            if (guideOpen) {
+                              _expandedGuides.remove(agent.id);
+                            } else {
+                              _expandedGuides.add(agent.id);
+                            }
+                          }),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            child: Text(
+                              guideOpen ? '收起步骤 ▲' : '查看步骤 ▼',
+                              style: TextStyle(
+                                color: theme.muted,
+                                fontSize: 10.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (isClaude) ...[
+                    Divider(height: 14, color: theme.line),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Claude 深度静默（禁非必要后台请求与自动更新）',
+                            style: TextStyle(
+                              color: theme.soft,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Transform.scale(
+                          scale: 0.78,
+                          child: Switch.adaptive(
+                            value: claudeStrictMode,
+                            activeThumbColor: theme.glow,
+                            onChanged: isHostBusy
+                                ? null
+                                : ctrl.toggleClaudeStrictMode,
                           ),
                         ),
                       ],
                     ),
-                  ),
-                const Spacer(),
-                if (agent.needsRestartToApply && agent.canSafeRelaunch)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: theme.sand,
-                        side: BorderSide(
-                          color: theme.sand.withValues(alpha: 0.5),
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: isHostBusy
-                          ? null
-                          : () => ctrl.safeRestartHostAgent(
-                              agent,
-                              context: context,
-                            ),
-                      child: const Text(
-                        '安全重启生效',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  )
-                else if (agent.manualExternalUrl != null &&
-                    agent.manualExternalUrlLabel != null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: theme.ink,
-                        side: BorderSide(color: theme.line),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: () =>
-                          ctrl.openExternalUrl(agent.manualExternalUrl!),
-                      child: Text(
-                        agent.manualExternalUrlLabel!,
-                        style: const TextStyle(fontSize: 10.5),
-                      ),
-                    ),
-                  ),
-                if (agent.hasManualStep && sidecarAvailable)
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: agent.manualConfirmed
-                          ? theme.aqua
-                          : theme.soft,
-                      side: BorderSide(
-                        color: agent.manualConfirmed
-                            ? theme.aqua.withValues(alpha: 0.45)
-                            : theme.line,
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: () => ctrl.confirmManualAgentPrivacy(
-                      agent.id,
-                      !agent.manualConfirmed,
-                    ),
-                    child: Text(
-                      agent.manualConfirmed ? '✓ 已确认关闭' : '我已关闭',
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            if (guideOpen && agent.manualSteps.isNotEmpty) ...[
-              const SizedBox(height: 7),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  color: theme.background.withValues(alpha: 0.42),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                  ],
+                  if (guideOpen && agent.manualSteps.isNotEmpty) ...[
+                    const SizedBox(height: 6),
                     for (var i = 0; i < agent.manualSteps.length; i++)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 3),
@@ -714,9 +776,9 @@ class _AiTelemetryMatrixTabState extends ConsumerState<AiTelemetryMatrixTab> {
                         ),
                       ),
                   ],
-                ),
+                ],
               ),
-            ],
+            ),
           ],
         ],
       ),

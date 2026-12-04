@@ -1030,19 +1030,24 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
           ? (portOpen ? '专口隔离已启' : '按需启用')
           : ((host?.sandboxInstalled == true &&
                     (host?.installedWrappers.isNotEmpty ?? false))
-                ? '${host!.installedWrappers.length}/3 已同步'
+                ? (host!.wrapperPathActive
+                      ? '${host.installedWrappers.length}/3 已生效'
+                      : '待写入 PATH')
                 : '可一键同步'),
       severity: !Platform.isMacOS
           ? (portOpen ? 'ok' : 'idle')
           : ((host?.sandboxInstalled == true &&
-                    (host?.installedWrappers.isNotEmpty ?? false))
+                    (host?.installedWrappers.isNotEmpty ?? false) &&
+                    host?.wrapperPathActive == true)
                 ? 'ok'
                 : 'warn'),
       summary: !Platform.isMacOS
           ? 'Windows/Linux 终端工具通过 :${summary.dedicatedPort} PowerShell 专口变量或深度代理 Wintun 隧道隔离'
-          : ((host?.sandboxInstalled == true)
-                ? 'macOS Seatbelt 内核沙盒已封锁 CLI 外网直连、本机 DNS 与日常端口串线'
-                : '同步后可在系统内核层给 claude / codex / agy 套上防绕路围栏'),
+          : ((host?.sandboxInstalled == true && host?.wrapperPathActive == true)
+                ? 'macOS Seatbelt 内核沙盒已封锁 CLI 外网直连、本机 DNS 与日常端口串线，且终端 PATH 已置顶生效'
+                : (host?.sandboxInstalled == true
+                      ? '包装器已生成但终端 PATH 尚未置顶，点一次「同步命令行防线」即可自动写入 ~/.zshrc 并生效'
+                      : '同步后可在系统内核层给 claude / codex / agy 套上防绕路围栏')),
       technicalHint: Platform.isMacOS
           ? 'sandbox-exec (.sb) 阻断外网直连与 /var/run/mDNSResponder'
           : 'PowerShell HTTPS_PROXY 专口锁定 + Wintun 规则分流',
@@ -1109,14 +1114,25 @@ final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
     AiDomainStateItem(
       id: 'timeZoneAlign',
       layer: 'environment',
-      title: '系统时区与语言特征',
-      phaseLabel: host?.timeZoneId ?? '本机只读',
-      severity: (host?.timeZoneId.startsWith('America/') ?? false)
-          ? 'ok'
-          : 'idle',
-      summary:
-          '当前时区 ${host?.timeZoneId ?? 'Local'} · 首选语言 ${host?.preferredLanguage ?? 'System'}（只读提醒，绝不篡改系统设置）',
-      technicalHint: '浏览器与 Electron Intl API 可读取本机时区与语言请求头',
+      title: '系统时区与自动时区锁',
+      phaseLabel: host == null
+          ? '检测中'
+          : (host.autoTimeZoneActive == true
+                ? '${host.timeZoneId} · 自动未关'
+                : '${host.timeZoneId}${host.autoTimeZoneActive == false ? ' · 已锁死' : ''}'),
+      severity: host == null
+          ? 'idle'
+          : (host.autoTimeZoneActive == true
+                ? 'warn'
+                : (isCompliantOverseasTimeZone(host.timeZoneId)
+                      ? 'ok'
+                      : 'warn')),
+      summary: host == null
+          ? '正在检测系统时区及自动时区开关状态'
+          : (host.autoTimeZoneActive == true
+                ? '当前时区 ${host.timeZoneId}，但系统「自动设置时区」仍开启（Wi-Fi 定位可能切回国内），可下方一键关闭并锁定目标时区'
+                : '当前时区 ${host.timeZoneId}${host.autoTimeZoneActive == false ? '（自动时区已关闭锁死）' : ''} · 首选语言 ${host.preferredLanguage}'),
+      technicalHint: '复用首次系统授权（无需重复输密码）一键关闭自动时区并切换美/日/新/英等目标时区',
     ),
     AiDomainStateItem(
       id: 'locationAndDns',
@@ -1602,15 +1618,145 @@ class AiShieldController {
     return null;
   }
 
-  SmartProxyCandidate? _pickDefaultAiCandidate() {
-    final us = ref.read(smartProxyCandidatesProvider('US'));
-    if (us.isNotEmpty) return us.first;
+  SmartProxyCandidate? _pickDefaultAiCandidate({String? preferredCountryCode}) {
     final all = ref.read(beginnerHomeControllerProvider).laneAllCandidates();
+
+    SmartProxyCandidate? bestInCountry(String? rawCode) {
+      final code = (rawCode ?? '').trim().toUpperCase();
+      if (code.isEmpty || isAiSupportedRegion(code) != true) return null;
+      final scoped = ref.read(smartProxyCandidatesProvider(code));
+      if (scoped.isNotEmpty) return scoped.first;
+      for (final c in all) {
+        if (c.countryCode.toUpperCase() == code) return c;
+      }
+      return null;
+    }
+
+    // 1. 显式指定的目标国家（如用户点击「日本 / 新加坡 / 美国」快捷胶囊）
+    final explicitHit = bestInCountry(preferredCountryCode);
+    if (explicitHit != null) return explicitHit;
+
+    // 2. 尊重用户在首页主开关已选中的合规国家（例如用户日常已在用日本 JP / 新加坡 SG / 英国 GB，绝不强行改回美国！）
+    final profileKey = ref.read(currentProfileIdProvider)?.toString();
+    if (profileKey != null) {
+      final homePreset = ref.read(beginnerHomeProvider).profiles[profileKey];
+      final homeTarget = ref.read(realTunEnableProvider)
+          ? (homePreset?.deep ?? homePreset?.daily)
+          : (homePreset?.daily ?? homePreset?.deep);
+      final homeHit = bestInCountry(homeTarget?.countryCode);
+      if (homeHit != null) return homeHit;
+    }
+
+    // 3. 若本机系统时区已对齐某个海外合规国家（如 Asia/Tokyo -> JP、Asia/Singapore -> SG），优先匹配同国节点
+    final hostTz = ref.read(aiShieldRuntimeProvider).hostSnapshot?.timeZoneId;
+    if (hostTz != null && hostTz.isNotEmpty) {
+      final tzCountry = inferAiCountryFromTimeZone(hostTz);
+      final tzHit = bestInCountry(tzCountry);
+      if (tzHit != null) return tzHit;
+    }
+
+    // 4. 常规兜底优先级：US -> JP -> SG -> GB -> KR -> TW -> 任意合规海外地区
+    for (final code in const ['US', 'JP', 'SG', 'GB', 'KR', 'TW']) {
+      final hit = bestInCountry(code);
+      if (hit != null) return hit;
+    }
     for (final c in all) {
       if (isAiSupportedRegion(c.countryCode) == true) return c;
     }
     // 严禁回退至 HK / CN / RU 等受限地区节点！无合规节点时严格返回 null。
     return null;
+  }
+
+  /// 返回当前订阅与自定义家宽中可用的合规 AI 国家列表（用于人性化一键切换国家胶囊）。
+  List<({String countryCode, String label, int count})> availableAiCountries() {
+    const labels = <String, String>{
+      'US': '美国',
+      'JP': '日本',
+      'SG': '新加坡',
+      'GB': '英国',
+      'KR': '韩国',
+      'TW': '台湾',
+      'DE': '德国',
+      'CA': '加拿大',
+      'AU': '澳大利亚',
+    };
+    final counts = <String, int>{};
+    for (final entry in ref.read(aiShieldConfigProvider).customProxies) {
+      final code = entry.countryCode.trim().toUpperCase();
+      if (isAiSupportedRegion(code) == true) {
+        counts[code] = (counts[code] ?? 0) + 1;
+      }
+    }
+    for (final c in ref.read(beginnerHomeControllerProvider).laneAllCandidates()) {
+      final code = c.countryCode.trim().toUpperCase();
+      if (isAiSupportedRegion(code) == true) {
+        counts[code] = (counts[code] ?? 0) + 1;
+      }
+    }
+    // 始终至少展示主流四国（US / JP / SG / GB），即使 count == 0 点击后也可直接引导粘贴该国家宽或选节点。
+    for (final pinned in const ['US', 'JP', 'SG', 'GB', 'KR']) {
+      counts.putIfAbsent(pinned, () => 0);
+    }
+    final orderedCodes = <String>[
+      'US',
+      'JP',
+      'SG',
+      'GB',
+      'KR',
+      'TW',
+      for (final k in counts.keys)
+        if (!const ['US', 'JP', 'SG', 'GB', 'KR', 'TW'].contains(k)) k,
+    ];
+    return [
+      for (final code in orderedCodes)
+        if (counts.containsKey(code))
+          (
+            countryCode: code,
+            label: labels[code] ?? code,
+            count: counts[code] ?? 0,
+          ),
+    ];
+  }
+
+  /// 一键按国家/地区切换 AI 护航出口（优先选用该国已保存的独立家宽，其次选用该国最优评分节点；若无该国节点则弹出选节点/粘贴面板）。
+  Future<bool> quickSwitchAiCountry(
+    String countryCode, {
+    BuildContext? context,
+  }) async {
+    final code = countryCode.trim().toUpperCase();
+    if (isAiSupportedRegion(code) != true) {
+      globalState.showNotifier('AI 护航仅支持合规海外地区（如美国、日本、新加坡、英国、韩国）');
+      return false;
+    }
+
+    // 1. 优先匹配该国已保存的独立家宽节点
+    final matchingCustom = ref
+        .read(aiShieldConfigProvider)
+        .customProxies
+        .where((e) => e.countryCode.trim().toUpperCase() == code)
+        .firstOrNull;
+    if (matchingCustom != null) {
+      final res = await upsertAndActivateCustomProxy(
+        matchingCustom,
+        context: context,
+        replaceEntryId: matchingCustom.id,
+      );
+      return res.ok;
+    }
+
+    // 2. 匹配当前订阅下该国最佳候选节点
+    final candidate = _pickDefaultAiCandidate(preferredCountryCode: code);
+    if (candidate != null && candidate.countryCode.toUpperCase() == code) {
+      await selectAiNode(candidate, context: context);
+      return true;
+    }
+
+    // 3. 当前订阅没有该国节点时，友好引导粘贴该国家宽或查看全部节点
+    globalState.showNotifier('当前配置暂无 $code 节点，可粘贴该地区家宽代理或切换订阅');
+    if (context != null && context.mounted) {
+      await showAiNodePickerSheetForController(context, ref);
+    }
+    return false;
   }
 
   void selectTab(AiShieldSubTab tab) {
@@ -1676,6 +1822,18 @@ class AiShieldController {
         break;
       case 'disable_ipv6':
         await disableHostIpv6();
+        break;
+      case 'lock_timezone':
+        final activeCode = ref.read(aiShieldLiveSummaryProvider).exitCountry;
+        final currentTz =
+            ref.read(aiShieldRuntimeProvider).hostSnapshot?.timeZoneId ?? '';
+        final targetTz = isCompliantOverseasTimeZone(currentTz)
+            ? normalizeHostTimeZoneId(currentTz)
+            : recommendedTimeZoneForCountry(activeCode);
+        await setHostTimeZone(targetTz, disableAuto: true);
+        break;
+      case 'copy_agent_repair':
+        await copyAgentRepairPrompt();
         break;
       case 'switch_to_rule_mode':
         await ref.read(setupActionProvider.notifier).changeMode(Mode.rule);
@@ -3014,11 +3172,166 @@ class AiShieldController {
     }
   }
 
+  /// 统一复用首次特权核心授权执行系统级主机操作（时区锁定/切换、网卡 IPv6 开关）：
+  /// 若特权 Helper 已驻留（如开启深度代理 TUN 时已输过一次密码），全程 0 弹窗瞬时完成；
+  /// 若尚未授权，仅触发一次标准核心授权并升级驻留，后续所有 TUN / 时区 / IPv6 操作永久免二次密码。
+  Future<String> _runPrivilegedHostRpc(
+    Future<String> Function() rpcCall,
+  ) async {
+    var err = await rpcCall();
+    if (err != 'ERR_NOT_PRIVILEGED') {
+      return err;
+    }
+    coreController.preparePrivilegedAttempt();
+    final authCode = await system.authorizeCore();
+    if (authCode == AuthorizeCode.error) {
+      return '未授予系统管理员权限，操作已取消';
+    }
+    final restarted = await ref
+        .read(coreActionProvider.notifier)
+        .restartAfterAuthorization();
+    if (!restarted) {
+      return coreController.lastPrivilegedStartError ?? '特权服务启动未就绪，请稍后重试';
+    }
+    err = await rpcCall();
+    return err;
+  }
+
+  /// 一键关闭系统「自动设置时区」并可选切换目标时区（美西/美东/日本/新加坡/韩国/英国/恢复国内）。
+  Future<AiHostActionOutcome> setHostTimeZone(
+    String timeZone, {
+    bool disableAuto = true,
+  }) async {
+    final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    runtimeNotifier.setHostBusy(true);
+    try {
+      final trimmedTz = timeZone.trim();
+      final err = await _runPrivilegedHostRpc(
+        () => coreController.setSystemTimeZone(
+          timeZone: trimmedTz,
+          disableAuto: disableAuto,
+        ),
+      );
+      await refreshHostStatus();
+      final ok = err.isEmpty;
+      final title = ok
+          ? (trimmedTz.isEmpty
+                ? '已关闭系统自动时区并锁定当前时区'
+                : '已切换系统时区至 $trimmedTz${disableAuto ? '（自动时区已关闭）' : ''}')
+          : '修改系统时区未完成';
+      final detail = ok
+          ? '已通过 Mclash 特权核心原子更新系统时区状态，防止 Wi-Fi 定位自动切回国内时区。'
+          : err;
+      runtimeNotifier.pushEvent(
+        severity: ok ? 'ok' : 'warn',
+        title: title,
+        detail: detail,
+      );
+      globalState.showNotifier(ok ? title : '$title：$err');
+      return AiHostActionOutcome(ok: ok, title: title, detail: detail);
+    } finally {
+      if (!_disposed) runtimeNotifier.setHostBusy(false);
+    }
+  }
+
+  /// 生成跨平台、零密钥泄露的本机环境异常诊断与一键修复提示词，供用户的任意 AI Agent（Claude / Codex / Antigravity / Cursor）直接执行。
+  Future<void> copyAgentRepairPrompt() async {
+    final summary = ref.read(aiShieldLiveSummaryProvider);
+    final host = ref.read(aiShieldRuntimeProvider).hostSnapshot;
+    final everydayPort = _effectiveEverydayMixedPort();
+    final homeDir = await appPath.homeDirPath;
+    final osName = Platform.operatingSystem;
+    final issues = <String>[];
+
+    if (Platform.isMacOS &&
+        host != null &&
+        (!host.sandboxInstalled || !host.wrapperPathActive)) {
+      issues.add(
+        '- Seatbelt 包装器目录 `${host.wrappersDirPath.isNotEmpty ? host.wrappersDirPath : "$homeDir/ai-shield-host/bin"}` 尚未在交互式终端 `\$PATH` 置顶生效',
+      );
+    }
+    if (host != null && host.shellClobberCount > 0) {
+      issues.add(
+        '- 终端配置文件（${host.shellClobberFiles.join(', ')}）存在写死旧代理端口的环境变量，可能覆盖 AI 专口或撞到已关闭端口',
+      );
+    }
+    if (host != null && host.autoTimeZoneActive == true) {
+      issues.add(
+        '- 系统「自动设置时区」仍处于开启状态（当前时区 `${host.timeZoneId}`），Wi-Fi 定位可能随时切回国内时区',
+      );
+    }
+    if (host != null &&
+        summary.exitCountry != 'CN' &&
+        !isCompliantOverseasTimeZone(host.timeZoneId)) {
+      issues.add(
+        '- 当前系统时区 `${host.timeZoneId}` 与 AI 护航出口国家 `${summary.exitCountry ?? "US"}` 不一致（建议同步为 `${recommendedTimeZoneForCountry(summary.exitCountry)}`）',
+      );
+    }
+    if (host != null && host.ipv6EnabledCount > 0) {
+      issues.add(
+        '- 检测到 ${host.ipv6EnabledCount} 块物理网卡开启公网 IPv6（Mclash TUN 已拦截海外 IPv6，如需彻底关闭可在 Mclash 内点「一键关闭本机 IPv6」）',
+      );
+    }
+    if (issues.isEmpty) {
+      issues.add('- 当前未检测到高危冲突，请做一次只读巡检确认终端 `\$PATH`、代理端口与时区状态一致。');
+    }
+
+    final prompt = StringBuffer()
+      ..writeln('请帮我检查并修复本机 Mclash「AI 护航」运行环境（严禁配置会阻断国内直连/微信/本地服务的全局 PF 锁死防火墙，严禁把系统 DNS 硬编码改成 1.1.1.1）：')
+      ..writeln()
+      ..writeln('### 本机实时状态摘要')
+      ..writeln('- 操作系统：`$osName`')
+      ..writeln('- Mclash 数据目录：`$homeDir`')
+      ..writeln('- AI 护航独立专口：`127.0.0.1:${summary.dedicatedPort}`（当前出口国家：`${summary.exitCountry ?? "未锁定"}`）')
+      ..writeln('- Mclash 日常混合端口：`127.0.0.1:$everydayPort`')
+      ..writeln('- 当前系统时区：`${host?.timeZoneId ?? "未知"}`（自动时区：`${host?.autoTimeZoneActive == null ? "未知" : (host!.autoTimeZoneActive! ? "开启" : "已关闭")}`）')
+      ..writeln()
+      ..writeln('### 待核查与修复项')
+      ..writeln(issues.join('\n'))
+      ..writeln()
+      ..writeln('### 修复要求（安全红线）')
+      ..writeln(
+        Platform.isMacOS
+            ? '1. 确保交互式 Shell（`~/.zshrc` / `~/.zprofile`）将 `"$homeDir/ai-shield-host/bin"` 置于 `\$PATH` 最前面，使 `which claude codex agy` 命中 Seatbelt 包装器。\n'
+              '2. 检查 `~/.zshrc` 中的 `HTTP_PROXY` / `HTTPS_PROXY`：若指向已停用的旧端口（如旧 Clash 的 `:7890` 而当前日常端口为 `:$everydayPort`），请清理或改为条件保留写法 `export HTTP_PROXY="\${HTTP_PROXY:-http://127.0.0.1:$everydayPort}"`，并保留 `NO_PROXY="localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"`。\n'
+              '3. 检查是否有国内日常软件（如微信、Stype/openless）意外继承了 `HTTP_PROXY=http://127.0.0.1:${summary.dedicatedPort}` 或 `launchctl getenv HTTP_PROXY`，若有请清理 `launchctl unsetenv HTTP_PROXY HTTPS_PROXY ALL_PROXY` 并正常重启该国内软件，确保国内流量走 Mclash TUN 原生直连。\n'
+              '4. 修改任何配置文件前请先创建 `.bak` 备份，完成后验证 `claude --version` 与国内网页/微信连通性均正常。'
+            : '1. 检查 PowerShell `\$PROFILE` 与用户环境变量 `HKCU\\Environment` 中的 `HTTP_PROXY` / `HTTPS_PROXY`：避免硬编码指向已停用的旧端口，如需设置日常端口请使用 `if (-not \$env:HTTP_PROXY) { \$env:HTTP_PROXY = "http://127.0.0.1:$everydayPort" }`。\n'
+              '2. 确保国内日常软件未被注入 `:${summary.dedicatedPort}` AI 专口代理变量，保持国内流量走 Mclash 规则直连。\n'
+              '3. 修改任何配置文件前请先创建 `.bak` 备份。',
+      );
+
+    await Clipboard.setData(ClipboardData(text: prompt.toString()));
+    globalState.showNotifier('已复制「AI Agent 诊断与修复指令」，可直接粘贴给你的 Agent 执行');
+  }
+
   Future<AiHostActionOutcome> disableHostIpv6() async {
     final bridge = ref.read(aiHostProtectionBridgeProvider);
     final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
     runtimeNotifier.setHostBusy(true);
     try {
+      // 优先走已获一次授权的 Mclash 特权核心 RPC（免二次弹密码框，同时支持 macOS 与 Windows）
+      if (coreController.isCompleted) {
+        final err = await _runPrivilegedHostRpc(
+          () => coreController.setHardwareIpv6(disable: true),
+        );
+        if (err.isEmpty) {
+          await refreshHostStatus();
+          const title = '已关闭活跃物理网卡 IPv6';
+          const detail = '已复用 Mclash 系统授权在所有活跃物理网卡关闭 IPv6，无需重复输入密码。';
+          runtimeNotifier.pushEvent(
+            severity: 'ok',
+            title: title,
+            detail: detail,
+          );
+          globalState.showNotifier(title);
+          return const AiHostActionOutcome(
+            ok: true,
+            title: title,
+            detail: detail,
+          );
+        }
+      }
       final res = await bridge.disableHardwareIpv6();
       await refreshHostStatus();
       globalState.showNotifier(res.title);
