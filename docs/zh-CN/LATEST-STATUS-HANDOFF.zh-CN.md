@@ -1,18 +1,18 @@
 # Mclash 当前状态与交接卡 · 2026-12-04
 
-当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.19+2026120403`**（线上发行号与 Release 标签 `v0.9.19-2026120403`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
+当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.20+2026120404`**（线上发行号与 Release 标签 `v0.9.20-2026120404`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
 
 ## 1. 版本与内核权威核对表
 
-| 项目 | 当前权威值（`0.9.19+2026120403` 正式版） |
+| 项目 | 当前权威值（`0.9.20+2026120404` 正式版） |
 | :--- | :--- |
-| **客户端版本** | `pubspec.yaml`：`0.9.19+2026120403` · `website/VERSION`：`0.9.19-2026120403` |
+| **客户端版本** | `pubspec.yaml`：`0.9.20+2026120404` · `website/VERSION`：`0.9.20-2026120404` |
 | **代理内核基线** | `mihomo v1.19.34-mclash.1`（提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`，`sing-tun v0.4.29`） |
-| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.19-2026120403` |
-| **公证与校验制品摘要** | `macos-arm64.dmg`：`72c05e846d5d23b947de6e74b98435eaf6637447b774ad99afc41b296e50cd3f`<br/>`macos-x64.dmg`：`f98a8c48f10bac3c6f6ecce0d986c081edc6d70328f5a84950fd6a623c27abbc`<br/>`windows-x64-setup.exe`：`de5d9d989842cb36512a7ad77ef447810cd423c362b906906c97f3a45c90d484`<br/>`windows-x64-portable.zip`：`404494dccab2bb758d1036f248c5b8472879d73ab0d07b3996266f02111c1355` |
-| **自动化验证矩阵** | Flutter 根工程 **`565 / 565`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿（共 **`575 / 575`**）；`ai-exit-guard` `78 / 78` 全绿；Go `darwin/arm64`、`darwin/amd64`、`windows/amd64` 与 `linux/amd64` 编译单测全绿；Rust `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI 与 `mclash_agent_config.dart` Schema 校验通过 |
+| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.20-2026120404` |
+| **公证与校验制品摘要** | `macos-arm64.dmg`：`2966e4325a7023b4c21c8ead82c7cd9b39c38dfcde50c30836f19e1f4be5fd8f`<br/>`macos-x64.dmg`：`71783d1c60c8fb6a3447b3df4b5a89229a6eabafaf63b5134fdf5b588c99a48c`<br/>`windows-x64-setup.exe`：`2761644d98b0ca74a246cd7b17a3c12b2d7231c4e543046178b074412e59efd2`<br/>`windows-x64-portable.zip`：`452b3a7b9c9963c30f6cbbb7bb0331417d38b17e8506b10bab43ba6b2a67962d` |
+| **自动化验证矩阵** | Flutter 根工程 **`569 / 569`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿（共 **`579 / 579`**）；`ai-exit-guard` `78 / 78` 全绿；Go `darwin/arm64`、`darwin/amd64`、`windows/amd64` 与 `linux/amd64` 编译单测全绿；Rust `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI（含 `doctor / fix-env`）与 `mclash_agent_config.dart` Schema 校验通过 |
 
-## 2. `0.9.7 → 0.9.19` 已闭环关键能力里程碑
+## 2. `0.9.7 → 0.9.20` 已闭环关键能力里程碑
 
 1. **AI 护航 v6 四大正交核心板块与总汇实时状态机（`0.9.11`–`0.9.15`）**：
    - 将复杂的网络防漏工程收敛为「① AI 专线护航 · ② AI 环境与 IP 检测 · ③ 支持双向独立开关的自动断网保护 · ④ AI 隐私遥测静默」四大板块与实时交互状态机；
@@ -34,3 +34,7 @@
 7. **应用内 SHA-256 更新中心、`mclash-agent` 零依赖 CLI、官网剧场重构与熔断/TUN 全链路根治（`0.9.18`–`0.9.19`）**：
    - 新增双阶段 SHA-256 进度更新中心与零依赖 `tools/mclash-agent` CLI，升级官网双首屏 57s 有声导览与 KV 视觉体系；
    - 补齐 macOS Seatbelt `/private/var/run/mDNSResponder` 符号链接封堵与旧 `.sb` 自动升级自愈，修复 `strictFailClosed=false` 下 Mihomo `empty-fallback` 禁填策略组校验及冷启动首次 TUN 提权 `_inPrivilegeEscalation` 衔接。
+8. **国内分流海外 DoH 死锁根治、PR #1 端口漂移合入、Codex 全链路畅通与免二次密码时区锁（`0.9.20`）**：
+   - 自动清洗订阅未挂代理的海外被封 DoH 并补齐国内高速 DNS、放行三大运营商公网 IPv6 段（`2408::/2409::/240e::`）与微信/火山方舟 `fake-ip-filter` 豁免，实现淘宝、小红书、B 站、微信图片与 `Stype` 满速直连且 AI 零泄露；
+   - 合入并加固 PR `#1`（根除 `TIME_WAIT` 与自家 Helper 导致的 `:7890` 漂移），消除机场跨合规国分流误拉闸，补齐 Codex `.openai.org` 鉴权域并解除 `codex` 嵌套沙盒冲突；
+   - 新增复用首次授权（免二次输密码）的系统自动时区锁与多国时区一键切换、AI 多国出口继承与胶囊秒切、Claude 卡片内联云端隐私闭环及跨机 `mclash-agent doctor / fix-env` 一键诊断修复。
