@@ -117,21 +117,33 @@ codesign_retry() {
 notary_submit_reliable() {
   local file_path="$1"
   local attempt
-  for attempt in 1 2 3 4 5 6 7 8; do
+  for attempt in $(seq 1 12); do
+    local mode=$(( (attempt - 1) % 4 ))
+    local use_proxy=0
     local s3_flag="--no-s3-acceleration"
-    if [[ $((attempt % 4)) -eq 0 ]]; then
-      s3_flag="--s3-acceleration"
-    fi
-    echo "Submitting $(basename "$file_path") to Apple Notary (attempt $attempt/8, $s3_flag)..."
-    if python3 - "$file_path" "$NOTARY_PROFILE" "$NOTARY_TIMEOUT" "$s3_flag" <<'PY'
-import os, re, subprocess, sys
-path, profile, timeout_str, s3_flag = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+    case "$mode" in
+      0) use_proxy=1; s3_flag="--no-s3-acceleration" ;;
+      1) use_proxy=0; s3_flag="--no-s3-acceleration" ;;
+      2) use_proxy=1; s3_flag="--s3-acceleration" ;;
+      3) use_proxy=0; s3_flag="--s3-acceleration" ;;
+    esac
+    echo "Submitting $(basename "$file_path") to Apple Notary (attempt $attempt/12, proxy=$use_proxy, $s3_flag)..."
+    if python3 - "$file_path" "$NOTARY_PROFILE" "$NOTARY_TIMEOUT" "$s3_flag" "$use_proxy" <<'PY'
+import os, re, socket, subprocess, sys
+path, profile, timeout_str, s3_flag, use_proxy = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
 m = re.match(r"^(\d+)([smh]?)$", timeout_str.strip())
 mult = {"s": 1, "m": 60, "h": 3600, "": 1}
 py_timeout = (int(m.group(1)) * mult[m.group(2)] + 60) if m else 1860
 env = dict(os.environ)
 for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
     env.pop(k, None)
+if use_proxy == 1:
+    try:
+        with socket.create_connection(("127.0.0.1", 7890), timeout=0.5):
+            for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+                env[k] = "http://127.0.0.1:7890"
+    except OSError:
+        pass
 try:
     proc = subprocess.run(
         [

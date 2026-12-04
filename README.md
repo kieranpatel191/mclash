@@ -125,10 +125,10 @@ SKY_HOST=localhost tools/mclash-ctl diagnose --json
 
 | 适用平台 | 安装包文件名 | 体积 | SHA-256 校验值 |
 | :--- | :--- | :---: | :--- |
-| **macOS 13+ · Apple Silicon (`M1–M4`)** | `Mclash-0.9.15-2026120301-macos-arm64.dmg` | 63.28 MiB | `6a2afb0b657fec1db9588cba3f1a52616af37c3c0f437b4da8d30351229c5699` |
-| **macOS 13+ · Intel (`x86_64`)** | `Mclash-0.9.15-2026120301-macos-x64.dmg` | 67.41 MiB | `cefabffb4133893da675161bfb159fe2a38cf8b13ffa0dd0e0ae12abfe50d4cd` |
-| **Windows 10/11 · 64 位安装版 (`x64`)** | `Mclash-0.9.15-2026120301-windows-x64-setup.exe` | 40.42 MiB | `30c7fa07601272a94b917b873b3f73aad27dd5004a0612d5a59fc2583633461b` |
-| **Windows 10/11 · 免安装便携版 (`x64 ZIP`)** | `Mclash-0.9.15-2026120301-windows-x64-portable.zip` | 64.09 MiB | `f6adb073924e82777b2c5fec9fd02ea52680114e0c40f1e13188ee751f4ab435` |
+| **macOS 13+ · Apple Silicon (`M1–M4`)** | `Mclash-0.9.16-2026120302-macos-arm64.dmg` | 42.56 MiB | `1bf5827dabd1e494ff726bed55ea7324d7ee37ebd9e47e21d289ac868e9da9a4` |
+| **macOS 13+ · Intel (`x86_64`)** | `Mclash-0.9.16-2026120302-macos-x64.dmg` | 46.76 MiB | `e16c6c6d855c30a25be34c52b989cea7983965ae7184a1696e9be961597a667a` |
+| **Windows 10/11 · 64 位安装版 (`x64`)** | `Mclash-0.9.16-2026120302-windows-x64-setup.exe` | 40.44 MiB | `9acecf88a37a7c69bab85a0fe6e246600329ca6cc4d7a20bd6dd4000af278a93` |
+| **Windows 10/11 · 免安装便携版 (`x64 ZIP`)** | `Mclash-0.9.16-2026120302-windows-x64-portable.zip` | 64.12 MiB | `6f0ded43588e384eda4c2e0a9c6e4ea605769d76b1aca464fe1448aa6398b935` |
 
 > 每个 Release 均附带完整的 `SHA256SUMS.txt` 与机器可读构建清单 `release.json`。
 
@@ -189,7 +189,7 @@ gh workflow run windows-x64.yml
 
 - **[AI Agent 接入、使用与自动化配置全指南](docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md)** — 数据面 `:27890` / 沙盒 / SDK 接入、静态家宽两跳配置与控制面 CLI
 - **[L0 文档中心总览](docs/zh-CN/README.md)** — 30 秒按角色定位全部规范文档
-- **[当前状态与交接卡](docs/zh-CN/LATEST-STATUS-HANDOFF.zh-CN.md)** — `v0.9.15+2026120301` 权威哈希、制品与验收矩阵
+- **[当前状态与交接卡](docs/zh-CN/LATEST-STATUS-HANDOFF.zh-CN.md)** — `v0.9.16+2026120302` 权威哈希、制品与验收矩阵
 - **[阶段台账与无损回滚手册](docs/zh-CN/ROLLBACK-AND-RELEASES.zh-CN.md)** — 历次发布锚点与源码/应用/Helper 回滚指令
 - **[产品需求规范 (PRD)](docs/zh-CN/PRD.zh-CN.md)** & **[系统高层设计 (HLD)](docs/zh-CN/HLD.zh-CN.md)** — 核心业务契约与并发安全设计
 

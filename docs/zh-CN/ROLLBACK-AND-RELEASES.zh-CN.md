@@ -1,6 +1,6 @@
 # Mclash 阶段版本台账与完整可回滚手册
 
-**更新日期**：2026-12-03 · **当前生效版本**：`0.9.15+2026120301`（线上发行号 `v0.9.15-2026120301`）
+**更新日期**：2026-12-03 · **当前生效版本**：`0.9.16+2026120302`（线上发行号 `v0.9.16-2026120302`）
 
 本文档是 Mclash 全生命周期各阶段版本的**可重放锚点与无损回滚总入口**。任何后续大版本迭代前，均须在此登记新的 Git Tag、内核树哈希与制品摘要。
 
@@ -10,8 +10,9 @@
 
 | 阶段标签 (Git Tag / Release) | 客户端版本 | 内核版本 / 提交 / 树哈希 | 验证基线与定位 | 对应制品与 SHA-256 摘要 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v0.9.15-2026120301`** *(当前线上正式版)* | `0.9.15+2026120301` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`563/563` 测试全绿**；AI 护航四大正交板块、独享家宽两跳中转、三师协同双栈防漏加固与 AI Agent 接入文档体系 | `macos-arm64.dmg` (`6a2afb0b...`)<br/>`macos-x64.dmg` (`cefabffb...`)<br/>`windows-x64-setup.exe` (`30c7fa07...`)<br/>`windows-x64-portable.zip` (`f6adb073...`) |
-| **`v0.9.7-2026120102`** *(上一稳定锚点)* | `0.9.7+2026120102` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`538/538` 测试全绿**；四维独立 Swarm 零包袱安全/并发/AI 护航/跨端精修收口，双平台四包公证上线 `mclash.morewater.top` | `macos-arm64.dmg` (`050e6942...`)<br/>`macos-x64.dmg` (`7c161551...`)<br/>`windows-x64-setup.exe` (`8f78f4e3...`)<br/>`windows-x64-portable.zip` (`9e12e5e9...`) |
+| **`v0.9.16-2026120302`** *(当前线上正式版)* | `0.9.16+2026120302` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`566/566` 测试全绿**；开启 AI 护航自动联动深度代理（TUN）双向同步、跨电脑首次导入订阅零越界修复（根除 `escapes data root`）与 `ULMO` 高密 DMG 封装 | `macos-arm64.dmg` (`1bf5827d...`)<br/>`macos-x64.dmg` (`e16c6c6d...`)<br/>`windows-x64-setup.exe` (`9acecf88...`)<br/>`windows-x64-portable.zip` (`6f0ded43...`) |
+| **`v0.9.15-2026120301`** *(上一稳定锚点)* | `0.9.15+2026120301` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`563/563` 测试全绿**；AI 护航四大正交板块、独享家宽两跳中转、三师协同双栈防漏加固与 AI Agent 接入文档体系 | `macos-arm64.dmg` (`6a2afb0b...`)<br/>`macos-x64.dmg` (`cefabffb...`)<br/>`windows-x64-setup.exe` (`30c7fa07...`)<br/>`windows-x64-portable.zip` (`f6adb073...`) |
+| **`v0.9.7-2026120102`** | `0.9.7+2026120102` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`538/538` 测试全绿**；四维独立 Swarm 零包袱安全/并发/AI 护航/跨端精修收口，双平台四包公证上线 `mclash.morewater.top` | `macos-arm64.dmg` (`050e6942...`)<br/>`macos-x64.dmg` (`7c161551...`)<br/>`windows-x64-setup.exe` (`8f78f4e3...`)<br/>`windows-x64-portable.zip` (`9e12e5e9...`) |
 | **`v0.9.6-2026120101`** *(双平台首版基线)* | `0.9.6+2026120101` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | 跨机 Intel TUN 双向握手加固、服务状态日志中心上线、Windows `x64` 首次双包同发 | `macos-arm64.dmg` (`39fa1a0e...`)<br/>`macos-x64.dmg` (`3f38b99e...`) |
 | **`stage/ai-shield-full-workbench-v094`** | `0.9.4+2026113003` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | AI 护航 6 页签工作台、3D 路由拓扑、双通道示波器与 `:7890` 并存模式闭环 | 可由对应 Tag 重建 |
 | **`release/v0.9.2-2026113001`** | `0.9.2+2026113001` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`493/493` 测试全绿**；深度代理 TUN 五重根因根治与 L0–L3 文档体系建立 | `Mclash-0.9.2-2026113001-macos.dmg` (`558e3282...`) |
