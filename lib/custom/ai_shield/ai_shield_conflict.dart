@@ -73,8 +73,12 @@ class AiShieldConflictDetector {
     }
 
     final tcpOccupied = await _tcpProbe('127.0.0.1', port);
-    final bindable = tcpOccupied ? false : await _canBindPort(port);
-    if (!tcpOccupied && bindable) {
+    if (!tcpOccupied) {
+      // 端口上没有任何监听者，说明不存在「外部代理占用」。
+      // 此时 bind 探测失败通常是快速重启后的 TIME_WAIT / 端口未完全释放
+      // （macOS 上实测：进程全部退出、lsof/netstat 无记录，SO_REUSEADDR
+      // 仍可能 EADDRINUSE 数秒），不能据此把主混合端口避让到 :7892/:7893。
+      // 若内核后续确实绑定失败，启动流程会以明确的错误暴露。
       return AiPortConflictInfo(
         hasConflict: false,
         port: port,
