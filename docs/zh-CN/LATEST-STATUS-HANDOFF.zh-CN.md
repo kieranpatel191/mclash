@@ -1,16 +1,16 @@
 # Mclash 当前状态与交接卡 · 2026-12-04
 
-当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.17+2026120401`**（线上发行号与 Release 标签 `v0.9.17-2026120401`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
+当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.18+2026120402`**（线上发行号与 Release 标签 `v0.9.18-2026120402`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
 
 ## 1. 版本与内核权威核对表
 
-| 项目 | 当前权威值（`0.9.17+2026120401` 正式版） |
+| 项目 | 当前权威值（`0.9.18+2026120402` 正式版） |
 | :--- | :--- |
-| **客户端版本** | `pubspec.yaml`：`0.9.17+2026120401` · `website/VERSION`：`0.9.17-2026120401` |
+| **客户端版本** | `pubspec.yaml`：`0.9.18+2026120402` · `website/VERSION`：`0.9.18-2026120402` |
 | **代理内核基线** | `mihomo v1.19.34-mclash.1`（提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`，`sing-tun v0.4.29`） |
-| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.17-2026120401` |
-| **公证与校验制品摘要** | `macos-arm64.dmg`：`dbd2abfcd4d145acaefa21e9afefb5b47f6585e1c81eb4660f8821e670a527f3`<br/>`macos-x64.dmg`：`8f24a413429bec0034db86ca91bd608e7457a1f25d666afbaacc5b7b4bc67ee3`<br/>`windows-x64-setup.exe`：`472976a673aed7119f1609198261a7d0176f34ea19f5653f1b440f4e88386f38`<br/>`windows-x64-portable.zip`：`86304899bfc6d1f056aac0dcd75e79f70627c7dc2b5258519bf298f15e47ae61` |
-| **自动化验证矩阵** | Flutter 根工程 **`560 / 560`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿（共 **`570 / 570`**）；Go `darwin/arm64`、`darwin/amd64`、`windows/amd64` 与 `linux/amd64` 编译单测全绿；Rust `services/helper` 单测全绿；`mclash_agent_config.dart` Schema 校验通过 |
+| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.18-2026120402` |
+| **公证与校验制品摘要** | `macos-arm64.dmg`：`5cfebd3e6195b24dca2fab6cd2fdd68b7816ed234784923df913c20cd97177fc`<br/>`macos-x64.dmg`：`1b2b71edd5f55cbda30b65e102c0494573f3c0471682f94495519cf40847eb18`<br/>`windows-x64-setup.exe`：`d4c1847ebc741aad5f3e0d7b37284f7235e4e23d6e41f96866df8ba249695aad`<br/>`windows-x64-portable.zip`：`3a6c654a611fc66ae37ec2643fdc8e2ef8ceffcbf61f3cf49a89605ea4cce591` |
+| **自动化验证矩阵** | Flutter 根工程 **`563 / 563`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿（共 **`573 / 573`**）；Go `darwin/arm64`、`darwin/amd64`、`windows/amd64` 与 `linux/amd64` 编译单测全绿；Rust `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI 与 `mclash_agent_config.dart` Schema 校验通过 |
 
 ## 2. `0.9.7 → 0.9.17` 已闭环关键能力里程碑
 
