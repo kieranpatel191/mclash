@@ -1,6 +1,7 @@
 # Mclash Agent 配置与运维工具集
 
-> 完整的 AI Agent 接入数据面（`:27890` 专口 / 沙盒 / SDK）、配置独享家宽两跳中转及自动化控制指南，请参阅 **[../docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md](../docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md)**。
+> - **裸机一键安装 + 订阅入库 + 自动部署 AI 护航（零依赖推荐入口）**：请直接使用 `python3 tools/mclash-agent`（无需安装 Dart / Flutter / SSH，macOS 正式包内置于 `/Applications/Mclash.app/Contents/Resources/tools/mclash-agent`），操作手册见 **[../docs/zh-CN/AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md](../docs/zh-CN/AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)**。
+> - **完整的 AI Agent 数据面接入（`:27890` 专口 / 沙盒 / SDK）与策略指南**：请参阅 **[../docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md](../docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md)**。
 
 `mclash_agent_config.dart` 是给 Codex、Claude Code、Antigravity 或其它 Agent 使用的本地持久化配置接口。
 它只处理应用配置 JSON，不直接改数据库、不直接启动或停止代理。

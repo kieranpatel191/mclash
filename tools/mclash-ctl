@@ -32,20 +32,19 @@ import time
 # ──────────────────────────────────────────────────────────────────────────
 # 配置(可被环境变量覆盖)
 # ──────────────────────────────────────────────────────────────────────────
-SKY_HOST = os.environ.get("SKY_HOST", "skymini")
+SKY_HOST = os.environ.get("SKY_HOST", "localhost")
 BUNDLE_ID = "com.follow.mclash"
 PROXY_PORT = int(os.environ.get("MCLASH_PROXY_PORT", "7890"))  # mixed-port,用于"经代理测外网"
 
-# 远端路径(用 $HOME 在远端展开,避免硬编码用户名)
+# 远端/本机路径(用 $HOME 展开,避免硬编码用户名)
 APPSUP = '"$HOME/Library/Application Support/com.follow.mclash"'
 DB_PATH = APPSUP + "/database.sqlite"
 CONFIG_YAML = APPSUP + "/config.yaml"
 PROFILES_DIR = APPSUP + "/profiles"
 PLIST_PATH = '"$HOME/Library/Preferences/com.follow.mclash.plist"'
 
-# app 可执行文件:进程实际路径是 .../Applications/Mclash.app(大写 M);
-# macOS 文件系统大小写不敏感,统一用此路径启动。
-APP_BIN = '"$HOME/Applications/Mclash.app/Contents/MacOS/mclash"'
+# app 可执行文件:优先系统 /Applications/Mclash.app,回退 $HOME/Applications/Mclash.app
+APP_BIN = '"/Applications/Mclash.app/Contents/MacOS/mclash"'
 
 GOOGLE204 = "https://www.google.com/generate_204"
 IPIFY = "https://api.ipify.org"
@@ -64,14 +63,15 @@ class CtlError(Exception):
 
 
 def ssh(remote_cmd, timeout=40, check=True):
-    """在 SKY_HOST 上跑一段 bash(remote_cmd 是完整 bash 脚本文本)。返回 (rc, stdout, stderr)。
-
-    实现要点(踩过的坑):远端默认登录 shell 是 zsh,若用 `ssh host bash -lc '<str>'`,
-    `<str>` 会被远端 zsh 先解析一次,导致裸 `$HOME` 被那层(非登录态、HOME 未设)展开成空。
-    故改为把脚本从 stdin 喂给远端 `bash -l -s`:脚本只被这一层登录态 bash 解析,$HOME 正确。
-    """
+    """在 SKY_HOST 上跑一段 bash(当 SKY_HOST 为 localhost/127.0.0.1 时直接本机免 SSH 执行)。"""
+    is_local = SKY_HOST.strip().lower() in ("localhost", "127.0.0.1", "::1", "local", "")
+    cmd_argv = (
+        ["/bin/bash", "-l", "-s"]
+        if is_local
+        else ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", SKY_HOST, "bash", "-l", "-s"]
+    )
     proc = subprocess.run(
-        ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", SKY_HOST, "bash", "-l", "-s"],
+        cmd_argv,
         input=remote_cmd,
         capture_output=True,
         text=True,
@@ -96,7 +96,7 @@ def ssh_out(remote_cmd, timeout=40):
 # ──────────────────────────────────────────────────────────────────────────
 def _pid():
     """mclash 主进程 pid(0=未运行)。"""
-    rc, out, _ = ssh("pgrep -x mclash || true", check=False)
+    rc, out, _ = ssh("pgrep -x Mclash || pgrep -x mclash || true", check=False)
     out = out.strip()
     return int(out.splitlines()[0]) if out else 0
 

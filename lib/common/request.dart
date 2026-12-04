@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:fl_clash/common/common.dart';
@@ -16,6 +17,7 @@ import 'package:flutter/foundation.dart';
 
 class Request {
   static const int maxSubscriptionBytes = 16 * 1024 * 1024;
+  static const int maxInstallerBytes = 256 * 1024 * 1024;
   static const int _maxRedirects = 5;
 
   late final Dio dio;
@@ -330,22 +332,145 @@ class Request {
     return MemoryImage(data);
   }
 
-  Future<MclashRelease?> checkForUpdate() async {
-    final response = await dio.get(
-      MclashRelease.manifest.toString(),
-      options: Options(responseType: ResponseType.json),
-    );
-    if (response.statusCode != 200) {
+  Future<MclashRelease> fetchLatestReleaseManifest() async {
+    Response<dynamic>? response;
+    Object? lastErr;
+    for (final client in <Dio>[dio, _clashDio]) {
+      try {
+        response = await client.get<dynamic>(
+          MclashRelease.manifest.toString(),
+          options: Options(
+            responseType: ResponseType.json,
+            sendTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 15),
+          ),
+        );
+        if (response.statusCode == 200 && response.data != null) {
+          break;
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (response == null || response.statusCode != 200 || response.data == null) {
+      if (lastErr != null) throw lastErr;
       throw const FormatException('Update manifest is unavailable');
     }
-    final release = MclashRelease.fromJson(
-      response.data as Map<String, dynamic>,
-    );
+    final payload = response.data is String
+        ? json.decode(response.data as String) as Map<String, dynamic>
+        : Map<String, dynamic>.from(response.data as Map);
+    return MclashRelease.fromJson(payload);
+  }
+
+  Future<MclashRelease?> checkForUpdate() async {
+    final release = await fetchLatestReleaseManifest();
     final info = globalState.packageInfo;
     final version = '${info.version}+${info.buildNumber}';
     final hasUpdate = utils.compareVersions(release.version, version) > 0;
     if (!hasUpdate) return null;
     return release;
+  }
+
+  Future<File> downloadVerifiedReleaseArtifact({
+    required MclashReleaseArtifact artifact,
+    required File destinationFile,
+    CancelToken? cancelToken,
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final url = artifact.url;
+    if (url.scheme != 'https' || url.host != MclashRelease.website.host) {
+      throw const FormatException('拒绝从非官方发布源下载更新包');
+    }
+    final expectedSha = artifact.sha256?.trim().toLowerCase();
+    if (expectedSha == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedSha)) {
+      throw const FormatException('官方清单缺少有效的 SHA-256 签名摘要，已拦截下载');
+    }
+    if (artifact.fileName.contains('/') ||
+        artifact.fileName.contains(r'\') ||
+        artifact.fileName.contains('..')) {
+      throw const FormatException('非法更新包文件名');
+    }
+
+    await destinationFile.parent.create(recursive: true);
+    final partFile = File('${destinationFile.path}.part');
+    if (await partFile.exists()) {
+      try {
+        await partFile.delete();
+      } catch (_) {}
+    }
+
+    Response<ResponseBody>? streamResp;
+    Object? lastErr;
+    for (final client in <Dio>[dio, _clashDio]) {
+      try {
+        streamResp = await client.getUri<ResponseBody>(
+          url,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.stream,
+            sendTimeout: const Duration(seconds: 15),
+            receiveTimeout: const Duration(minutes: 10),
+          ),
+        );
+        if (streamResp.statusCode == 200 && streamResp.data != null) {
+          break;
+        }
+      } catch (e) {
+        if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+        lastErr = e;
+      }
+    }
+    if (streamResp == null || streamResp.statusCode != 200 || streamResp.data == null) {
+      if (lastErr != null) throw lastErr;
+      throw const FormatException('无法获取更新安装包数据流');
+    }
+
+    final headerLen = int.tryParse(
+      streamResp.headers.value(Headers.contentLengthHeader) ?? '',
+    );
+    final expectedTotal = (headerLen != null && headerLen > 0)
+        ? headerLen
+        : (artifact.sizeBytes ?? 0);
+
+    final sink = partFile.openWrite();
+    var received = 0;
+    try {
+      await for (final chunk in streamResp.data!.stream) {
+        received += chunk.length;
+        if (received > maxInstallerBytes) {
+          throw const FormatException('更新安装包体积异常超出安全上限，已中止下载');
+        }
+        sink.add(chunk);
+        onProgress?.call(received, expectedTotal);
+      }
+      await sink.flush();
+      await sink.close();
+    } catch (_) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      if (await partFile.exists()) {
+        try {
+          await partFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+
+    final actualSha = (await sha256.bind(partFile.openRead()).first)
+        .toString()
+        .toLowerCase();
+    if (actualSha != expectedSha) {
+      try {
+        await partFile.delete();
+      } catch (_) {}
+      throw const FormatException('安装包 SHA-256 完整性校验失败，已自动清理损坏文件');
+    }
+
+    if (await destinationFile.exists()) {
+      await destinationFile.delete();
+    }
+    return partFile.rename(destinationFile.path);
   }
 
   final Map<String, IpInfo Function(Map<String, dynamic>)> _ipInfoSources = {

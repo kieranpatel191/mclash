@@ -331,6 +331,11 @@ notarize_and_package_flavor() {
     cp -f "$engine_src" "$staged_app/Contents/Helpers/ssafe-engine"
     chmod 755 "$staged_app/Contents/Helpers/ssafe-engine"
   fi
+  if [[ -f "$ROOT_DIR/tools/mclash-agent" ]]; then
+    mkdir -p "$staged_app/Contents/Resources/tools"
+    cp -f "$ROOT_DIR/tools/mclash-agent" "$staged_app/Contents/Resources/tools/mclash-agent"
+    chmod 755 "$staged_app/Contents/Resources/tools/mclash-agent"
+  fi
 
   assert_bundle_architectures "$staged_app" "$flavor"
   sign_app_bundle "$staged_app"

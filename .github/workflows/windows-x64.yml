@@ -181,6 +181,9 @@ jobs:
           $portableName = "Mclash-$verDash-windows-x64-portable.zip"
           Copy-Item $exePkg.FullName (Join-Path "out" $setupName) -Force
           Copy-Item $zipPkg.FullName (Join-Path "out" $portableName) -Force
+          if (Test-Path "tools/mclash-agent") {
+            Copy-Item "tools/mclash-agent" (Join-Path "out" "mclash-agent.py") -Force
+          }
 
           $setupSha = (Get-FileHash -Path "out/$setupName" -Algorithm SHA256).Hash.ToLowerInvariant()
           $portableSha = (Get-FileHash -Path "out/$portableName" -Algorithm SHA256).Hash.ToLowerInvariant()

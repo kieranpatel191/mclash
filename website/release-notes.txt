@@ -1,4 +1,4 @@
-0.9.17：全栈特权边界安全加固、全入口原子 TUN 切换回滚与性能提速（macOS Apple Silicon / Intel + Windows x64 四包同发）。
-1. 特权内核与网络边界纵深防御：恢复全局标准 TLS 根证书链校验并脱敏请求日志；特权内核升级 os.Root 全限域读取，阻断符号链接、Windows NTFS Junction 重解析点与高危入站原语（tunnels / tuic-server / 非回环 listeners）；订阅导入新增 16MB 流式上限、公网到内网 SSRF 重定向拦截、YAML 锚点炸弹防护与 JSON 接口报错直出；Windows MclashHelperService 升级为 PowerShell UTF-16LE 安全提权与 ProgramData 密钥重解析点锁死。
-2. 全入口原子 TUN 切换与 AI 护航并发自愈：网络设置页、仪表盘与系统托盘的「虚拟网卡 (TUN)」开关全面接入原子状态事务（先确权就绪再拆系统代理，取消或失败 0 秒无损回滚日常代理）；AI 护航补齐首帧同步重入锁防双击竞态，紧急断网保护触发时强制校正回规则分流模式杜绝直连旁路，并以不可变 ID 精准托管纯独立家宽底座。
-3. 低功耗轮询与 SQLite 批量索引提速：AI 护航未开启时自动暂停后台宿主子进程轮询，细粒度订阅消除 5 秒遥测刷新引发的驾驶舱重算；节点测速改为单批落库并补齐 created_at 索引（兼容旧版无损回滚）；mclash_agent_config CLI 补齐端口与受限地区前置校验。
+0.9.18：新增应用内双阶段 SHA-256 进度更新中心、零依赖 mclash-agent 一键自动部署 CLI 与 59 秒有声导览教程（macOS Apple Silicon / Intel + Windows x64 四包同发）。
+1. 应用内 SHA-256 校验更新中心与版本状态胶囊：新手首页顶栏、底部状态栏及「工具 → 关于」页同步展示当前版本号与新版本小蓝点提醒；支持在应用内带实时进度条下载对应系统架构安装包，执行落盘与拉起安装器前双阶段 SHA-256 完整性防篡改校验，并可随时开关启动自动检查更新。
+2. 零依赖 mclash-agent 全自动部署与控制 CLI：新增仅依赖系统 Python 3 标准库、免 Flutter/Dart 与免 SSH 的跨平台统一控制入口 tools/mclash-agent（并随 macOS 公证包内置于 Contents/Resources/tools/mclash-agent），支持一键验签安装 Mclash、导入订阅或静态家宽、自动优选合规美/日/新节点、启动 AI 护航与 127.0.0.1:27890 连通核验。
+3. 59 秒有声功能与 Agent 配置教程上线：官网首屏与 GitHub 首页新增 59 秒高清有声导览（涵盖八大核心功能拆解与小白三步交给 Agent 自动配置实操），支持章节直达与流媒体即点即播。

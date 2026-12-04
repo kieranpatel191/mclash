@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'ai_shield/ai_shield.dart';
+import 'app_updater.dart';
 import 'core_startup_guard.dart';
 import 'morewater_theme.dart';
 import 'service_diagnostics.dart';

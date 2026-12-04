@@ -1,6 +1,6 @@
 # Mclash 源码模块与运行链路速查（Architecture Map）
 
-2026-12-04 按 `0.9.17+2026120401` 基线同步。应用标识为 `com.follow.mclash`，内核版本为 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`）。深层状态机、特权安全与并发门闩设计见 [系统高层设计 HLD](HLD.zh-CN.md) 与 [分层架构详解](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md)，产品交互与分流规则见 [产品需求 PRD](PRD.zh-CN.md)，版本状态见 [交接入口](LATEST-STATUS-HANDOFF.zh-CN.md)。
+2026-12-04 按 `0.9.18+2026120402` 基线同步。应用标识为 `com.follow.mclash`，内核版本为 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`）。深层状态机、特权安全与并发门闩设计见 [系统高层设计 HLD](HLD.zh-CN.md) 与 [分层架构详解](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md)，产品交互与分流规则见 [产品需求 PRD](PRD.zh-CN.md)，版本状态见 [交接入口](LATEST-STATUS-HANDOFF.zh-CN.md)。
 
 ## 从一次点击到一次网络请求
 

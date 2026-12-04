@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/custom/app_updater.dart';
+import 'package:fl_clash/custom/morewater_theme.dart';
 import 'package:fl_clash/custom/service_diagnostics.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
@@ -306,14 +308,44 @@ class _DisclaimerItem extends ConsumerWidget {
   }
 }
 
-class _InfoItem extends StatelessWidget {
+class _InfoItem extends ConsumerWidget {
   const _InfoItem();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = MorewaterTheme.of(context);
+    final (shortVer, hasUpdate, latestShort) = ref.watch(
+      appUpdateProvider.select(
+        (s) => (
+          s.shortInstalledVersion,
+          s.hasUpdate,
+          s.latestRelease?.shortVersion,
+        ),
+      ),
+    );
     return ListItem.open(
-      leading: const Icon(Icons.info),
-      title: Text(context.appLocalizations.about),
+      leading: const Icon(Icons.info_outline_rounded),
+      title: Row(
+        children: [
+          Flexible(child: Text(context.appLocalizations.about)),
+          if (hasUpdate) ...[
+            const SizedBox(width: 8),
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: theme.glow,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ],
+        ],
+      ),
+      subtitle: Text(
+        hasUpdate && latestShort != null
+            ? '当前 $shortVer · 发现新版本 v$latestShort，点击一键下载升级'
+            : '当前版本 $shortVer · 点击检查更新或管理自动更新',
+      ),
       delegate: const OpenDelegate(widget: AboutView()),
     );
   }

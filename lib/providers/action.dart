@@ -6,6 +6,7 @@ import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_conflict.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
+import 'package:fl_clash/custom/app_updater.dart';
 import 'package:fl_clash/custom/core_startup_guard.dart';
 import 'package:fl_clash/custom/host_proxy_radar.dart';
 import 'package:fl_clash/custom/smart_proxy/smart_proxy.dart';
@@ -78,7 +79,9 @@ class CommonAction extends _$CommonAction {
   Future<void> autoCheckUpdate() async {
     if (!ref.read(appSettingProvider).autoCheckUpdate) return;
     try {
-      final res = await request.checkForUpdate();
+      final res = await ref
+          .read(appUpdateProvider.notifier)
+          .checkForUpdate(silent: true);
       await checkUpdateResultHandle(data: res);
     } catch (_) {
       commonPrint.log('Mclash update check failed', logLevel: LogLevel.warning);
@@ -94,8 +97,10 @@ class CommonAction extends _$CommonAction {
       final submits = data.notes
           .split('\n')
           .where((line) => line.trim().isNotEmpty);
-      final context = globalState.navigatorKey.currentContext!;
+      final context = globalState.navigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
       final textTheme = context.textTheme;
+      final canInApp = ref.read(appUpdateProvider).canDirectDownload;
       final res = await globalState.showMessage(
         title: currentAppLocalizations.discoverNewVersion,
         message: TextSpan(
@@ -107,11 +112,21 @@ class CommonAction extends _$CommonAction {
               TextSpan(text: '- $submit \n', style: textTheme.bodyMedium),
           ],
         ),
-        confirmText: currentAppLocalizations.goDownload,
+        confirmText: canInApp ? '一键下载并校验更新' : currentAppLocalizations.goDownload,
         cancelText: isUser ? null : currentAppLocalizations.noLongerRemind,
       );
       if (res == true) {
-        launchUrl(MclashRelease.website);
+        final latestCtx = globalState.navigatorKey.currentContext;
+        if (canInApp && latestCtx != null && latestCtx.mounted) {
+          unawaited(
+            ref.read(appUpdateProvider.notifier).downloadAndInstall(
+              autoLaunch: true,
+            ),
+          );
+          await showAppUpdateSheet(latestCtx, triggerCheckIfIdle: false);
+        } else {
+          launchUrl(MclashRelease.website);
+        }
       } else if (!isUser && res == false) {
         ref
             .read(appSettingProvider.notifier)

@@ -1,6 +1,6 @@
 # Mclash 系统高层架构设计（HLD · 权威规范）
 
-**文档状态**：Living Canonical Architecture（基线版本 `0.9.17+2026120401` / 内核 `mihomo v1.19.34-mclash.1`）  
+**文档状态**：Living Canonical Architecture（基线版本 `0.9.18+2026120402` / 内核 `mihomo v1.19.34-mclash.1`）  
 **关联文档**：[产品需求文档 PRD](PRD.zh-CN.md) · [分层架构详解](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md) · [源码模块地图](ARCHITECTURE.zh-CN.md) · [内核锁定与补丁契约](../../core/ENGINE.md) · [上游无损升级规范](UPSTREAM-UPGRADE-STRATEGY.zh-CN.md)
 
 ---

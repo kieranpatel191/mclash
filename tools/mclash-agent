@@ -1,0 +1,1668 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+mclash-agent — Zero-dependency Cross-Platform CLI for AI Agents & Rapid Onboarding.
+
+Requires ONLY Python 3.9+ standard library (zero pip packages, zero Dart/Flutter SDK, zero SSH).
+Works out-of-the-box on macOS (Apple Silicon / Intel), Windows 10/11 (x64), and Linux.
+
+Core capabilities:
+  1. `schema`    : Self-discover Mclash architecture, paths, AI Shield 4-pillar config, and redlines.
+  2. `status`    : Inspect installed app version, running processes, :27890 listener, TUN, profiles & live exit region.
+  3. `install`   : Download latest official release from mclash.morewater.top, verify SHA-256, and install Mclash.
+  4. `bootstrap` : One-shot deployment from a raw subscription URL and/or static residential proxy:
+                   safely quits app -> backs up DB/prefs -> imports subscription into Drift SQLite v3 ->
+                   auto-selects supported overseas AI node (US/JP/SG/GB, strictly excluding CN/HK/MO/RU) ->
+                   enables AI Shield (:27890 + Fail-Closed + Deep TUN or Daily/Coexist) -> launches & verifies!
+  5. `config`    : Dry-run-first `get` / `set` / `patch` on com.follow.mclash preferences (.plist or .json).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import copy
+import datetime
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import platform
+import plistlib
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BUNDLE_ID = "com.follow.mclash"
+MANIFEST_URL = "https://mclash.morewater.top/latest.json"
+WEBSITE_HOST = "mclash.morewater.top"
+MAX_SUB_BYTES = 16 * 1024 * 1024
+MAX_PKG_BYTES = 256 * 1024 * 1024
+DEFAULT_AI_PORT = 27890
+DEFAULT_MIXED_PORT = 7890
+DEFAULT_AUTO_UPDATE_MILLIS = 86_400_000  # 24h
+
+RESTRICTED_AI_COUNTRIES = frozenset({"CN", "HK", "MO", "RU", "BY", "IR", "KP", "SY", "CU"})
+PREFERRED_AI_COUNTRIES = ("US", "JP", "SG", "GB", "DE", "NL", "CA", "AU", "KR", "TW", "FR")
+PREFERRED_DAILY_COUNTRIES = ("SG", "JP", "HK", "TW", "KR", "US", "DE", "GB")
+SUPPORTED_CUSTOM_PROTOCOLS = frozenset(
+    {
+        "socks5",
+        "http",
+        "ssr",
+        "hysteria",
+        "wireguard",
+        "ssh",
+        "anytls",
+        "vless",
+        "vmess",
+        "hysteria2",
+        "trojan",
+        "ss",
+        "tuic",
+    }
+)
+
+DRIFT_SCHEMA_V3_DDL = """
+CREATE TABLE IF NOT EXISTS "profiles" (
+  "id" INTEGER NOT NULL,
+  "label" TEXT NOT NULL,
+  "current_group_name" TEXT NULL,
+  "url" TEXT NOT NULL,
+  "last_update_date" INTEGER NULL,
+  "overwrite_type" TEXT NOT NULL,
+  "script_id" INTEGER NULL,
+  "auto_update_duration_millis" INTEGER NOT NULL,
+  "subscription_info" TEXT NULL,
+  "auto_update" INTEGER NOT NULL CHECK ("auto_update" IN (0, 1)),
+  "selected_map" TEXT NOT NULL,
+  "unfold_set" TEXT NOT NULL,
+  "order" INTEGER NULL,
+  PRIMARY KEY ("id")
+);
+CREATE TABLE IF NOT EXISTS "scripts" (
+  "id" INTEGER NOT NULL,
+  "label" TEXT NOT NULL,
+  "last_update_time" INTEGER NOT NULL,
+  PRIMARY KEY ("id")
+);
+CREATE TABLE IF NOT EXISTS "rules" (
+  "id" INTEGER NOT NULL,
+  "rule_action" TEXT NOT NULL,
+  "content" TEXT NULL,
+  "rule_target" TEXT NULL,
+  "rule_provider" TEXT NULL,
+  "sub_rule" TEXT NULL,
+  "no_resolve" INTEGER NOT NULL DEFAULT 0 CHECK ("no_resolve" IN (0, 1)),
+  "src" INTEGER NOT NULL DEFAULT 0 CHECK ("src" IN (0, 1)),
+  PRIMARY KEY ("id")
+);
+CREATE TABLE IF NOT EXISTS "profile_rule_mapping" (
+  "id" TEXT NOT NULL,
+  "profile_id" INTEGER NULL REFERENCES profiles (id) ON DELETE CASCADE,
+  "rule_id" INTEGER NOT NULL REFERENCES rules (id) ON DELETE CASCADE,
+  "scene" TEXT NULL,
+  "order" TEXT NULL,
+  PRIMARY KEY ("id")
+);
+CREATE TABLE IF NOT EXISTS "proxy_groups" (
+  "id" INTEGER NOT NULL,
+  "profile_id" INTEGER NULL REFERENCES profiles (id) ON DELETE CASCADE,
+  "name" TEXT NOT NULL,
+  "type" TEXT NOT NULL,
+  "proxies" TEXT NULL,
+  "use" TEXT NULL,
+  "url" TEXT NULL,
+  "interval" INTEGER NULL,
+  "timeout" INTEGER NULL,
+  "max_failed_times" INTEGER NULL,
+  "lazy" INTEGER NULL CHECK ("lazy" IN (0, 1)),
+  "disable_u_d_p" INTEGER NULL CHECK ("disable_u_d_p" IN (0, 1)),
+  "filter" TEXT NULL,
+  "exclude_filter" TEXT NULL,
+  "exclude_type" TEXT NULL,
+  "expected_status" TEXT NULL,
+  "include_all" INTEGER NULL CHECK ("include_all" IN (0, 1)),
+  "include_all_proxies" INTEGER NULL CHECK ("include_all_proxies" IN (0, 1)),
+  "include_all_providers" INTEGER NULL CHECK ("include_all_providers" IN (0, 1)),
+  "hidden" INTEGER NULL CHECK ("hidden" IN (0, 1)),
+  "icon" TEXT NULL,
+  "order" TEXT NULL,
+  PRIMARY KEY ("id")
+);
+CREATE TABLE IF NOT EXISTS "icon_records" (
+  "url" TEXT NOT NULL,
+  "last_accessed" INTEGER NOT NULL,
+  PRIMARY KEY ("url")
+);
+CREATE TABLE IF NOT EXISTS "smart_proxy_probe_records" (
+  "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "profile_id" TEXT NOT NULL,
+  "group_name" TEXT NOT NULL,
+  "proxy_name" TEXT NOT NULL,
+  "country_code" TEXT NOT NULL,
+  "provider_name" TEXT NULL,
+  "event_type" TEXT NOT NULL,
+  "test_url" TEXT NULL,
+  "delay_ms" INTEGER NULL,
+  "success" INTEGER NOT NULL CHECK ("success" IN (0, 1)),
+  "failure_reason" TEXT NULL,
+  "created_at" INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rule_target ON rules (rule_target);
+CREATE INDEX IF NOT EXISTS idx_profile_scene_order ON profile_rule_mapping (profile_id, scene, "order");
+CREATE INDEX IF NOT EXISTS idx_profile_name_order ON proxy_groups (profile_id, name, "order");
+CREATE INDEX IF NOT EXISTS last_accessed_url ON icon_records (last_accessed, url);
+CREATE INDEX IF NOT EXISTS idx_probe_profile_country_time ON smart_proxy_probe_records (profile_id, country_code, created_at);
+CREATE INDEX IF NOT EXISTS idx_probe_profile_proxy_time ON smart_proxy_probe_records (profile_id, group_name, proxy_name, created_at);
+CREATE INDEX IF NOT EXISTS idx_probe_created_at ON smart_proxy_probe_records (created_at);
+"""
+
+COUNTRY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("US", re.compile(r"🇺🇸|美国|美西|美东|洛杉矶|圣何塞|硅谷|西雅图|纽约|芝加哥|达拉斯|\b(?:US|USA|United\s*States|Los\s*Angeles|San\s*Jose|Seattle|Silicon)\b", re.I)),
+    ("JP", re.compile(r"🇯🇵|日本|东京|大阪|名古屋|\b(?:JP|JPN|Japan|Tokyo|Osaka)\b", re.I)),
+    ("SG", re.compile(r"🇸🇬|新加坡|狮城|\b(?:SG|SGP|Singapore)\b", re.I)),
+    ("GB", re.compile(r"🇬🇧|英国|伦敦|\b(?:UK|GB|GBR|United\s*Kingdom|London)\b", re.I)),
+    ("DE", re.compile(r"🇩🇪|德国|法兰克福|\b(?:DE|DEU|Germany|Frankfurt)\b", re.I)),
+    ("NL", re.compile(r"🇳🇱|荷兰|阿姆斯特丹|\b(?:NL|NLD|Netherlands|Amsterdam)\b", re.I)),
+    ("CA", re.compile(r"🇨🇦|加拿大|多伦多|温哥华|\b(?:CA|CAN|Canada|Toronto|Vancouver)\b", re.I)),
+    ("AU", re.compile(r"🇦🇺|澳大利亚|澳洲|悉尼|\b(?:AU|AUS|Australia|Sydney)\b", re.I)),
+    ("FR", re.compile(r"🇫🇷|法国|巴黎|\b(?:FR|FRA|France|Paris)\b", re.I)),
+    ("KR", re.compile(r"🇰🇷|韩国|首尔|\b(?:KR|KOR|Korea|Seoul)\b", re.I)),
+    ("TW", re.compile(r"🇹🇼|台湾|台北|新北|彰化|\b(?:TW|TWN|Taiwan|Taipei)\b", re.I)),
+    ("HK", re.compile(r"🇭🇰|香港|\b(?:HK|HKG|Hong\s*Kong)\b", re.I)),
+    ("MO", re.compile(r"🇲🇴|澳门|\b(?:MO|MAC|Macau|Macao)\b", re.I)),
+    ("CN", re.compile(r"🇨🇳|中国大陆|回国|\b(?:CN|CHN|China)\b", re.I)),
+    ("RU", re.compile(r"🇷🇺|俄罗斯|莫斯科|\b(?:RU|RUS|Russia|Moscow)\b", re.I)),
+]
+
+
+class AgentCliError(Exception):
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code
+
+
+def resolve_paths(home_override: str | None = None, appdata_override: str | None = None) -> dict[str, Path]:
+    sys_name = platform.system()
+    home = Path(home_override) if home_override else Path.home()
+    if sys_name == "Darwin":
+        data_dir = home / "Library" / "Application Support" / BUNDLE_ID
+        prefs_file = home / "Library" / "Preferences" / f"{BUNDLE_ID}.plist"
+        app_path = Path("/Applications/Mclash.app")
+        if not app_path.exists() and (home / "Applications/Mclash.app").exists():
+            app_path = home / "Applications/Mclash.app"
+    elif sys_name == "Windows":
+        appdata = Path(appdata_override or os.environ.get("APPDATA") or (home / "AppData" / "Roaming"))
+        data_dir = appdata / "com.follow" / "mclash"
+        prefs_file = data_dir / "shared_preferences.json"
+        pf = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Mclash" / "Mclash.exe"
+        local_pf = Path(os.environ.get("LOCALAPPDATA", str(home / "AppData" / "Local"))) / "Programs" / "Mclash" / "Mclash.exe"
+        app_path = pf if pf.exists() else local_pf
+    else:
+        data_dir = home / ".local" / "share" / BUNDLE_ID
+        prefs_file = data_dir / "shared_preferences.json"
+        app_path = Path("/usr/bin/mclash")
+
+    return {
+        "home": home,
+        "dataDir": data_dir,
+        "dbFile": data_dir / "database.sqlite",
+        "profilesDir": data_dir / "profiles",
+        "tempDir": data_dir / "temp",
+        "prefsFile": prefs_file,
+        "appPath": app_path,
+    }
+
+
+def detect_host_arch() -> str:
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        try:
+            res = subprocess.run(
+                ["/usr/sbin/sysctl", "-n", "hw.optional.arm64"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if res.returncode == 0 and res.stdout.strip() == "1":
+                return "arm64"
+        except Exception:
+            pass
+    machine = platform.machine().lower()
+    if machine in ("arm64", "aarch64"):
+        return "arm64"
+    return "x86_64"
+
+
+def installed_app_version(paths: dict[str, Path]) -> str | None:
+    app_path = paths["appPath"]
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        info_plist = app_path / "Contents" / "Info.plist"
+        if not info_plist.exists():
+            return None
+        try:
+            data = plistlib.loads(info_plist.read_bytes())
+            short_v = str(data.get("CFBundleShortVersionString", "")).strip()
+            build_v = str(data.get("CFBundleVersion", "")).strip()
+            if short_v:
+                return f"{short_v}+{build_v}" if build_v else short_v
+        except Exception:
+            return None
+    elif sys_name == "Windows":
+        if app_path.exists():
+            return "installed"
+    return None
+
+
+def is_mclash_running() -> bool:
+    sys_name = platform.system()
+    if sys_name == "Windows":
+        try:
+            res = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq Mclash.exe", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            return res.returncode == 0 and "mclash.exe" in res.stdout.lower()
+        except Exception:
+            return False
+    for name in ("Mclash", "mclash", "FlClash"):
+        try:
+            res = subprocess.run(["pgrep", "-x", name], capture_output=True, timeout=3)
+            if res.returncode == 0:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def stop_mclash_gracefully(timeout_sec: float = 12.0) -> None:
+    if not is_mclash_running():
+        return
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        subprocess.run(
+            ["osascript", "-e", 'tell application "Mclash" to quit'],
+            capture_output=True,
+            timeout=5,
+        )
+    elif sys_name == "Windows":
+        subprocess.run(["taskkill", "/IM", "Mclash.exe"], capture_output=True, timeout=5)
+    else:
+        subprocess.run(["pkill", "-TERM", "-x", "mclash"], capture_output=True, timeout=5)
+
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        if not is_mclash_running():
+            time.sleep(0.4)
+            return
+        time.sleep(0.4)
+
+    if sys_name == "Windows":
+        subprocess.run(["taskkill", "/F", "/IM", "Mclash.exe"], capture_output=True, timeout=5)
+    else:
+        for name in ("Mclash", "mclash"):
+            subprocess.run(["pkill", "-KILL", "-x", name], capture_output=True, timeout=3)
+    time.sleep(0.5)
+
+
+def launch_mclash(paths: dict[str, Path]) -> bool:
+    app_path = paths["appPath"]
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        if not app_path.exists():
+            raise AgentCliError("未找到 /Applications/Mclash.app，请先追加 --install 自动安装", code=65)
+        res = subprocess.run(["open", "-a", str(app_path)], capture_output=True, timeout=10)
+        return res.returncode == 0
+    if sys_name == "Windows":
+        if not app_path.exists():
+            raise AgentCliError(f"未找到 Mclash.exe ({app_path})，请先安装或传入 --install", code=65)
+        subprocess.Popen([str(app_path)], creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        return True
+    if app_path.exists():
+        subprocess.Popen([str(app_path)], start_new_session=True)
+        return True
+    return False
+
+
+def is_port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.6) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def is_private_or_loopback_host(host: str) -> bool:
+    clean = host.strip().lower().strip("[]")
+    if not clean or clean == "localhost" or clean.endswith(".localhost") or clean.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(clean)
+        return ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_unspecified
+    except ValueError:
+        return False
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme not in ("http", "https") or is_private_or_loopback_host(parsed.hostname or ""):
+            raise AgentCliError(f"已拦截指向内网或非 HTTP 的不安全重定向: {parsed.scheme}://{parsed.hostname}", code=66)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _detect_local_proxy_url() -> str | None:
+    for env_key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            return val
+    if is_port_open(7890):
+        return "http://127.0.0.1:7890"
+    if is_port_open(7897):
+        return "http://127.0.0.1:7897"
+    return None
+
+
+def http_fetch_bytes(url: str, *, max_bytes: int, block_private_redirects: bool = True, timeout: float = 25.0) -> tuple[bytes, dict[str, str]]:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise AgentCliError("订阅链接必须以 https:// 或 http:// 开头", code=64)
+
+    proxy_url = _detect_local_proxy_url()
+    opener_specs: list[list[urllib.request.BaseHandler]] = [[]]
+    if proxy_url:
+        opener_specs.append([urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})])
+    # Always try direct without environment proxy as well
+    opener_specs.insert(1, [urllib.request.ProxyHandler({})])
+
+    last_err: Exception | None = None
+    for handlers in opener_specs:
+        chain = list(handlers)
+        if block_private_redirects and not is_private_or_loopback_host(parsed.hostname or ""):
+            chain.append(_SafeRedirectHandler())
+        opener = urllib.request.build_opener(*chain)
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mclash/v0.9.18 clash-verge clash.meta"},
+        )
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                headers = {k.lower(): v for k, v in resp.headers.items()}
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise AgentCliError(f"下载体积超出安全上限 ({max_bytes // (1024 * 1024)} MB)", code=66)
+                    chunks.append(chunk)
+                return b"".join(chunks), headers
+        except AgentCliError:
+            raise
+        except Exception as exc:
+            last_err = exc
+    raise AgentCliError(f"下载失败 ({parsed.scheme}://{parsed.hostname}): {last_err}", code=68)
+
+
+def infer_country_code(name: str) -> str:
+    for code, pattern in COUNTRY_PATTERNS:
+        if pattern.search(name):
+            return code
+    return "UNKNOWN"
+
+
+def _unquote_yaml_scalar(raw: str) -> str:
+    s = raw.strip()
+    if len(s) >= 2 and ((s[0] == '"' and s[-1] == '"') or (s[0] == "'" and s[-1] == "'")):
+        return s[1:-1]
+    return s
+
+
+def _try_decode_base64_uris(raw_bytes: bytes) -> list[dict[str, object]] | None:
+    text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff").strip()
+    if "proxies:" in text:
+        return None
+    compact = re.sub(r"\s+", "", text)
+    decoded_text = text
+    if "://" not in text and len(compact) >= 16:
+        padded = compact + ("=" * ((4 - len(compact) % 4) % 4))
+        try:
+            decoded_text = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8", errors="replace")
+        except Exception:
+            try:
+                decoded_text = base64.b64decode(padded.encode("ascii")).decode("utf-8", errors="replace")
+            except Exception:
+                return None
+
+    proxies: list[dict[str, object]] = []
+    seen_names: set[str] = set()
+    for line in decoded_text.splitlines():
+        uri = line.strip()
+        if not uri or "://" not in uri:
+            continue
+        parsed = _parse_single_proxy_uri(uri)
+        if not parsed:
+            continue
+        base_name = str(parsed["name"]).strip() or f"Node-{len(proxies) + 1}"
+        final_name = base_name
+        idx = 2
+        while final_name in seen_names:
+            final_name = f"{base_name}-{idx}"
+            idx += 1
+        seen_names.add(final_name)
+        parsed["name"] = final_name
+        proxies.append(parsed)
+    return proxies if proxies else None
+
+
+def _parse_single_proxy_uri(uri: str) -> dict[str, object] | None:
+    scheme = uri.split("://", 1)[0].lower()
+    if scheme == "vmess":
+        body = uri[len("vmess://") :].strip()
+        padded = body + ("=" * ((4 - len(body) % 4) % 4))
+        try:
+            obj = json.loads(base64.b64decode(padded).decode("utf-8", errors="replace"))
+            host = str(obj.get("add", "")).strip()
+            port = int(obj.get("port", 0))
+            uuid = str(obj.get("id", "")).strip()
+            if not host or port <= 0 or not uuid:
+                return None
+            out: dict[str, object] = {
+                "name": str(obj.get("ps") or f"VMess-{host}"),
+                "type": "vmess",
+                "server": host,
+                "port": port,
+                "uuid": uuid,
+                "alterId": int(obj.get("aid") or 0),
+                "cipher": str(obj.get("scy") or "auto"),
+                "udp": True,
+            }
+            if str(obj.get("tls", "")).lower() == "tls":
+                out["tls"] = True
+                if obj.get("sni"):
+                    out["servername"] = str(obj["sni"])
+            net = str(obj.get("net") or "tcp").lower()
+            if net in ("ws", "grpc", "h2"):
+                out["network"] = net
+                if net == "ws":
+                    out["ws-opts"] = {"path": str(obj.get("path") or "/")}
+            return out
+        except Exception:
+            return None
+
+    try:
+        u = urllib.parse.urlsplit(uri)
+    except Exception:
+        return None
+    name = urllib.parse.unquote(u.fragment).strip() if u.fragment else ""
+    qs = urllib.parse.parse_qs(u.query)
+
+    if scheme in ("socks5", "socks", "http", "https"):
+        if not u.hostname or not u.port:
+            return None
+        out = {
+            "name": name or f"{scheme.upper()}-{u.hostname}",
+            "type": "socks5" if scheme.startswith("socks") else "http",
+            "server": u.hostname,
+            "port": u.port,
+            "udp": scheme.startswith("socks"),
+        }
+        if u.username:
+            out["username"] = urllib.parse.unquote(u.username)
+        if u.password:
+            out["password"] = urllib.parse.unquote(u.password)
+        if scheme == "https":
+            out["tls"] = True
+        return out
+
+    if scheme in ("hysteria2", "hy2"):
+        if not u.hostname or not u.port:
+            return None
+        out = {
+            "name": name or f"Hy2-{u.hostname}",
+            "type": "hysteria2",
+            "server": u.hostname,
+            "port": u.port,
+            "password": urllib.parse.unquote(u.username or ""),
+            "udp": True,
+        }
+        if "sni" in qs and qs["sni"]:
+            out["sni"] = qs["sni"][0]
+        return out
+
+    if scheme == "trojan":
+        if not u.hostname or not u.port:
+            return None
+        out = {
+            "name": name or f"Trojan-{u.hostname}",
+            "type": "trojan",
+            "server": u.hostname,
+            "port": u.port,
+            "password": urllib.parse.unquote(u.username or ""),
+            "udp": True,
+        }
+        if "sni" in qs and qs["sni"]:
+            out["sni"] = qs["sni"][0]
+        return out
+
+    if scheme == "vless":
+        if not u.hostname or not u.port or not u.username:
+            return None
+        out = {
+            "name": name or f"VLESS-{u.hostname}",
+            "type": "vless",
+            "server": u.hostname,
+            "port": u.port,
+            "uuid": urllib.parse.unquote(u.username),
+            "udp": True,
+        }
+        sec = (qs.get("security") or [""])[0].lower()
+        if sec in ("tls", "reality"):
+            out["tls"] = True
+            if "sni" in qs and qs["sni"]:
+                out["servername"] = qs["sni"][0]
+            if "flow" in qs and qs["flow"]:
+                out["flow"] = qs["flow"][0]
+            if sec == "reality":
+                out["reality-opts"] = {
+                    "public-key": (qs.get("pbk") or [""])[0],
+                    "short-id": (qs.get("sid") or [""])[0],
+                }
+        net = (qs.get("type") or ["tcp"])[0].lower()
+        if net in ("ws", "grpc"):
+            out["network"] = net
+        return out
+
+    if scheme == "ss":
+        raw_body = uri[len("ss://") :].split("#", 1)[0].split("?", 1)[0]
+        if "@" in raw_body:
+            userinfo, hostport = raw_body.rsplit("@", 1)
+            padded = userinfo + ("=" * ((4 - len(userinfo) % 4) % 4))
+            try:
+                userinfo = base64.urlsafe_b64decode(padded).decode("utf-8")
+            except Exception:
+                userinfo = urllib.parse.unquote(userinfo)
+        else:
+            padded = raw_body + ("=" * ((4 - len(raw_body) % 4) % 4))
+            try:
+                decoded = base64.urlsafe_b64decode(padded).decode("utf-8")
+            except Exception:
+                return None
+            if "@" not in decoded:
+                return None
+            userinfo, hostport = decoded.rsplit("@", 1)
+        if ":" not in userinfo or ":" not in hostport:
+            return None
+        cipher, password = userinfo.split(":", 1)
+        host, port_s = hostport.rsplit(":", 1)
+        return {
+            "name": name or f"SS-{host}",
+            "type": "ss",
+            "server": host.strip("[]"),
+            "port": int(port_s),
+            "cipher": cipher,
+            "password": password,
+            "udp": True,
+        }
+
+    return None
+
+
+def _build_clash_yaml_from_proxies(proxies: list[dict[str, object]]) -> str:
+    names = [json.dumps(str(p["name"]), ensure_ascii=False) for p in proxies]
+    lines = [
+        "mixed-port: 7890",
+        "allow-lan: false",
+        "mode: rule",
+        "log-level: info",
+        "proxies:",
+    ]
+    for p in proxies:
+        lines.append("  - " + json.dumps(p, ensure_ascii=False))
+    lines.extend(
+        [
+            "proxy-groups:",
+            "  - name: PROXY",
+            "    type: select",
+            "    proxies:",
+        ]
+    )
+    for n in names:
+        lines.append(f"      - {n}")
+    lines.append("      - DIRECT")
+    lines.extend(["rules:", "  - MATCH,PROXY", ""])
+    return "\n".join(lines)
+
+
+def parse_subscription_payload(raw_bytes: bytes) -> tuple[bytes, list[dict[str, str]], str]:
+    """
+    Returns (normalized_yaml_bytes, nodes=[{name, country}], primary_selector_group).
+    Supports UTF-8 BOM, Clash YAML, and Base64 URI subscriptions; rejects HTML/JSON errors.
+    """
+    text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff")
+    stripped = text.strip()
+    if not stripped:
+        raise AgentCliError("订阅返回内容为空", code=66)
+    low_head = stripped[:256].lower()
+    if low_head.startswith("<!doctype html") or low_head.startswith("<html"):
+        raise AgentCliError("订阅链接返回了 HTML 网页而非代理配置，请确认使用的是 Clash 订阅地址", code=66)
+    if stripped.startswith("{") and "proxies" not in stripped:
+        try:
+            err_obj = json.loads(stripped)
+            for k in ("msg", "message", "error", "ret"):
+                if isinstance(err_obj.get(k), str) and err_obj[k].strip():
+                    raise AgentCliError(f"订阅接口返回错误：{err_obj[k].strip()}", code=66)
+        except AgentCliError:
+            raise
+        except Exception:
+            pass
+
+    converted = _try_decode_base64_uris(raw_bytes)
+    if converted is not None:
+        yaml_str = _build_clash_yaml_from_proxies(converted)
+        nodes = [{"name": str(p["name"]), "country": infer_country_code(str(p["name"]))} for p in converted]
+        return yaml_str.encode("utf-8"), nodes, "PROXY"
+
+    # Extract proxy names and primary select group from Clash YAML without PyYAML dependency
+    nodes: list[dict[str, str]] = []
+    selector_groups: list[str] = []
+    section = ""
+    current_group_name: str | None = None
+    current_group_type: str | None = None
+
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if not line[0].isspace():
+            if current_group_name and current_group_type == "select":
+                selector_groups.append(current_group_name)
+            current_group_name = None
+            current_group_type = None
+            key = line.split(":", 1)[0].strip()
+            section = key
+            continue
+
+        if section == "proxies":
+            # Inline flow map: - {name: "US 01", ...}
+            m_flow = re.search(r"""['"]?name['"]?\s*:\s*([^,}]+)""", line)
+            if line.lstrip().startswith("-") and m_flow and "{" in line:
+                n = _unquote_yaml_scalar(m_flow.group(1))
+                if n:
+                    nodes.append({"name": n, "country": infer_country_code(n)})
+                continue
+            m_block = re.match(r"""^\s*-\s*name\s*:\s*(.+)$""", line)
+            if m_block:
+                n = _unquote_yaml_scalar(m_block.group(1))
+                if n:
+                    nodes.append({"name": n, "country": infer_country_code(n)})
+            elif re.match(r"""^\s+name\s*:\s*(.+)$""", line) and (not nodes or nodes[-1].get("_open")):
+                pass
+        elif section == "proxy-groups":
+            if line.lstrip().startswith("-"):
+                if current_group_name and current_group_type == "select":
+                    selector_groups.append(current_group_name)
+                current_group_name = None
+                current_group_type = None
+                m_gname = re.search(r"""['"]?name['"]?\s*:\s*([^,}]+)""", line)
+                m_gtype = re.search(r"""['"]?type['"]?\s*:\s*([^,}]+)""", line)
+                if m_gname:
+                    current_group_name = _unquote_yaml_scalar(m_gname.group(1))
+                if m_gtype:
+                    current_group_type = _unquote_yaml_scalar(m_gtype.group(1)).lower()
+            else:
+                m_gname = re.match(r"""^\s+name\s*:\s*(.+)$""", line)
+                m_gtype = re.match(r"""^\s+type\s*:\s*(.+)$""", line)
+                if m_gname and not current_group_name:
+                    current_group_name = _unquote_yaml_scalar(m_gname.group(1))
+                if m_gtype and not current_group_type:
+                    current_group_type = _unquote_yaml_scalar(m_gtype.group(1)).lower()
+
+    if current_group_name and current_group_type == "select":
+        selector_groups.append(current_group_name)
+
+    if not nodes and "proxy-providers:" not in text:
+        raise AgentCliError("订阅内容未检出任何代理节点（proxies 为空）", code=66)
+
+    primary_group = selector_groups[0] if selector_groups else "GLOBAL"
+    for preferred in ("PROXY", "节点选择", "🚀 节点选择", "Proxy"):
+        if preferred in selector_groups:
+            primary_group = preferred
+            break
+    return text.encode("utf-8"), nodes, primary_group
+
+
+def parse_static_proxy_spec(raw: str, country_code: str, relay_via_daily: bool) -> dict[str, object]:
+    cc = country_code.strip().upper()
+    if cc in RESTRICTED_AI_COUNTRIES or len(cc) != 2:
+        raise AgentCliError(f"AI 独享静态家宽地区不能为受限区或无效代码: {cc}", code=64)
+    s = raw.strip()
+    proto = "socks5"
+    host = ""
+    port = 0
+    username = ""
+    password = ""
+    if "://" in s:
+        u = urllib.parse.urlsplit(s)
+        proto = "socks5" if u.scheme.lower().startswith("socks") else u.scheme.lower()
+        host = u.hostname or ""
+        port = u.port or 0
+        username = urllib.parse.unquote(u.username or "")
+        password = urllib.parse.unquote(u.password or "")
+    elif "@" in s:
+        creds, hp = s.rsplit("@", 1)
+        username, password = creds.split(":", 1)
+        host, port_s = hp.rsplit(":", 1)
+        port = int(port_s.strip())
+    else:
+        parts = [p.strip() for p in re.split(r"[:\s]+", s) if p.strip()]
+        if len(parts) < 2:
+            raise AgentCliError("无法识别静态家宽格式，支持 host:port:user:pass 或 socks5://user:pass@host:port", code=64)
+        host, port = parts[0], int(parts[1])
+        if len(parts) >= 4:
+            username, password = parts[2], parts[3]
+
+    if proto not in SUPPORTED_CUSTOM_PROTOCOLS or not host or port <= 0 or port > 65535:
+        raise AgentCliError("静态家宽协议或端口无效", code=64)
+
+    now_ms = int(time.time() * 1000)
+    entry_id = f"custom-{now_ms % 1_000_000}"
+    masked_host = "***.***.***" if re.match(r"^\d+\.\d+\.\d+\.\d+$", host) else host[:3] + "***"
+    proxy_cfg: dict[str, object] = {
+        "type": proto,
+        "server": host,
+        "port": port,
+        "udp": proto == "socks5",
+    }
+    if username:
+        proxy_cfg["username"] = username
+    if password:
+        proxy_cfg["password"] = password
+
+    return {
+        "id": entry_id,
+        "name": f"{cc} 独享静态家宽",
+        "protocol": proto,
+        "countryCode": cc,
+        "relayViaDailyProxy": relay_via_daily,
+        "proxyConfig": proxy_cfg,
+        "endpointHint": f"{proto}://{masked_host}:{port}",
+        "createdAtMs": now_ms,
+    }
+
+
+def read_preferences(prefs_file: Path) -> tuple[dict[str, object], dict[str, object]]:
+    """Returns (outer_container, flutter_config_dict)."""
+    if not prefs_file.exists():
+        return {}, {}
+    if prefs_file.suffix.lower() == ".plist":
+        outer = plistlib.loads(prefs_file.read_bytes())
+        raw_cfg = outer.get("flutter.config")
+        cfg = json.loads(raw_cfg) if isinstance(raw_cfg, str) else {}
+        return outer, cfg
+    outer = json.loads(prefs_file.read_text(encoding="utf-8"))
+    for k in ("flutter.config", "config"):
+        if isinstance(outer.get(k), str):
+            return outer, json.loads(str(outer[k]))
+    return outer, copy.deepcopy(outer)
+
+
+def validate_config_dict(cfg: dict[str, object]) -> None:
+    bh = cfg.get("beginnerHomeProps")
+    if not isinstance(bh, dict):
+        return
+    pm = bh.get("preferredMode")
+    if pm is not None and pm not in ("daily", "deep"):
+        raise AgentCliError(f'preferredMode 必须为 "daily" 或 "deep"，当前为 {pm!r}', code=64)
+    shield = bh.get("aiShield")
+    if isinstance(shield, dict):
+        port = shield.get("dedicatedPort")
+        if port is not None and (not isinstance(port, int) or isinstance(port, bool) or not (1024 <= port <= 65535)):
+            raise AgentCliError(f"dedicatedPort 必须在 1024..65535 之间，当前为 {port!r}", code=64)
+        cps = shield.get("customProxies")
+        if isinstance(cps, list):
+            for idx, item in enumerate(cps):
+                if isinstance(item, dict):
+                    cc = str(item.get("countryCode") or "").strip().upper()
+                    if cc in RESTRICTED_AI_COUNTRIES:
+                        raise AgentCliError(f"禁止将受限地区 {cc} 设为 AI 护航出口 (customProxies[{idx}])", code=64)
+    profiles = bh.get("profiles")
+    if isinstance(profiles, dict):
+        for pid, preset in profiles.items():
+            if not isinstance(preset, dict):
+                continue
+            lanes = preset.get("lanes")
+            if not isinstance(lanes, list):
+                continue
+            for lane in lanes:
+                if isinstance(lane, dict) and lane.get("scene") == "ai":
+                    target = lane.get("target")
+                    if isinstance(target, dict):
+                        cc = str(target.get("countryCode") or "").strip().upper()
+                        if cc in RESTRICTED_AI_COUNTRIES:
+                            raise AgentCliError(f"禁止将受限地区 {cc} 绑定为订阅 {pid} 的 AI 护航出口", code=64)
+
+
+def write_preferences(prefs_file: Path, outer: dict[str, object], cfg: dict[str, object], *, create_backup: bool = True) -> Path | None:
+    validate_config_dict(cfg)
+    prefs_file.parent.mkdir(parents=True, exist_ok=True)
+    bak_path: Path | None = None
+    if create_backup and prefs_file.exists():
+        stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+        bak_path = prefs_file.with_name(f"{prefs_file.name}.{stamp}.bak")
+        shutil.copy2(prefs_file, bak_path)
+
+    tmp_file = prefs_file.with_name(f"{prefs_file.name}.tmp.{os.getpid()}")
+    try:
+        if prefs_file.suffix.lower() == ".plist":
+            new_outer = dict(outer)
+            new_outer["flutter.config"] = json.dumps(cfg, ensure_ascii=False)
+            tmp_file.write_bytes(plistlib.dumps(new_outer, fmt=plistlib.FMT_BINARY))
+            tmp_file.replace(prefs_file)
+            if platform.system() == "Darwin" and prefs_file.parent == (Path.home() / "Library" / "Preferences"):
+                subprocess.run(["/usr/bin/defaults", "read", BUNDLE_ID], capture_output=True, timeout=3)
+        else:
+            if "flutter.config" in outer or not outer:
+                new_outer = dict(outer)
+                new_outer["flutter.config"] = json.dumps(cfg, ensure_ascii=False)
+                tmp_file.write_text(json.dumps(new_outer, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            elif "config" in outer:
+                new_outer = dict(outer)
+                new_outer["config"] = json.dumps(cfg, ensure_ascii=False)
+                tmp_file.write_text(json.dumps(new_outer, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            else:
+                tmp_file.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            tmp_file.replace(prefs_file)
+    finally:
+        if tmp_file.exists():
+            tmp_file.unlink(missing_ok=True)
+    return bak_path
+
+
+def ensure_drift_db(db_file: Path) -> None:
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_file))
+    try:
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA busy_timeout = 5000;")
+        conn.executescript(DRIFT_SCHEMA_V3_DDL)
+        ver = conn.execute("PRAGMA user_version;").fetchone()[0]
+        if ver == 0:
+            conn.execute("PRAGMA user_version = 3;")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def parse_subscription_userinfo(header_val: str | None) -> str | None:
+    if not header_val:
+        return None
+    kv: dict[str, int] = {}
+    for seg in header_val.split(";"):
+        if "=" not in seg:
+            continue
+        k, v = seg.strip().split("=", 1)
+        try:
+            kv[k.lower()] = int(v.strip())
+        except ValueError:
+            pass
+    if not kv:
+        return None
+    return json.dumps(
+        {
+            "upload": kv.get("upload", 0),
+            "download": kv.get("download", 0),
+            "total": kv.get("total", 0),
+            "expire": kv.get("expire", 0),
+        }
+    )
+
+
+def upsert_profile_in_db(
+    db_file: Path,
+    profiles_dir: Path,
+    *,
+    label: str,
+    url: str,
+    yaml_bytes: bytes,
+    selected_map: dict[str, str],
+    sub_info_json: str | None = None,
+) -> int:
+    ensure_drift_db(db_file)
+    profiles_dir.mkdir(parents=True, exist_ok=True)
+    now_sec = int(time.time())
+    conn = sqlite3.connect(str(db_file))
+    try:
+        existing = None
+        if url:
+            existing = conn.execute("SELECT id FROM profiles WHERE url = ? LIMIT 1;", (url,)).fetchone()
+        elif label == "AI 独立代理底座":
+            existing = conn.execute("SELECT id FROM profiles WHERE label = ? LIMIT 1;", (label,)).fetchone()
+
+        if existing:
+            profile_id = int(existing[0])
+            conn.execute(
+                """
+                UPDATE profiles
+                   SET label = ?,
+                       last_update_date = ?,
+                       subscription_info = COALESCE(?, subscription_info),
+                       selected_map = ?
+                 WHERE id = ?;
+                """,
+                (label, now_sec, sub_info_json, json.dumps(selected_map, ensure_ascii=False), profile_id),
+            )
+        else:
+            profile_id = int(time.time() * 1000)
+            max_order_row = conn.execute('SELECT COALESCE(MAX("order"), -1) FROM profiles;').fetchone()
+            next_order = int(max_order_row[0]) + 1 if max_order_row else 0
+            conn.execute(
+                """
+                INSERT INTO profiles (
+                  id, label, current_group_name, url, last_update_date,
+                  overwrite_type, script_id, auto_update_duration_millis,
+                  subscription_info, auto_update, selected_map, unfold_set, "order"
+                ) VALUES (?, ?, NULL, ?, ?, 'standard', NULL, ?, ?, 1, ?, '[]', ?);
+                """,
+                (
+                    profile_id,
+                    label,
+                    url,
+                    now_sec,
+                    DEFAULT_AUTO_UPDATE_MILLIS,
+                    sub_info_json,
+                    json.dumps(selected_map, ensure_ascii=False),
+                    next_order,
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    yaml_path = profiles_dir / f"{profile_id}.yaml"
+    yaml_path.write_bytes(yaml_bytes)
+    return profile_id
+
+
+def probe_ai_exit_country(port: int) -> str | None:
+    if not is_port_open(port):
+        return None
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{port}", "https": f"http://127.0.0.1:{port}"})
+    )
+    for trace_url in ("https://cloudflare.com/cdn-cgi/trace", "https://chatgpt.com/cdn-cgi/trace"):
+        try:
+            req = urllib.request.Request(trace_url, headers={"User-Agent": "curl/8.6.0"})
+            with opener.open(req, timeout=8) as resp:
+                body = resp.read(4096).decode("utf-8", errors="replace")
+                for line in body.splitlines():
+                    if line.startswith("loc="):
+                        return line.split("=", 1)[1].strip().upper()
+        except Exception:
+            continue
+    return None
+
+
+def cmd_schema(paths: dict[str, Path]) -> dict[str, object]:
+    return {
+        "ok": True,
+        "bundleId": BUNDLE_ID,
+        "hostOs": platform.system(),
+        "hostArch": detect_host_arch(),
+        "paths": {k: str(v) for k, v in paths.items()},
+        "aiShieldArchitecture": {
+            "defaultDedicatedPort": DEFAULT_AI_PORT,
+            "defaultEverydayMixedPort": DEFAULT_MIXED_PORT,
+            "supportedModes": {
+                "deep": "Recommended: activates TUN virtual NIC + :27890 no-UDP dedicated port + Fail-Closed REJECT",
+                "daily": "Zero-admin-password mode: activates OS system proxy + :27890 dedicated port",
+                "coexist": "Coexistence with external TUN/Clash Verge: binds only 127.0.0.1:27890 without touching OS proxy/TUN",
+            },
+            "restrictedAiCountries": sorted(RESTRICTED_AI_COUNTRIES),
+            "preferredAiCountries": list(PREFERRED_AI_COUNTRIES),
+            "agentEnvExports": {
+                "HTTPS_PROXY": f"http://127.0.0.1:{DEFAULT_AI_PORT}",
+                "HTTP_PROXY": f"http://127.0.0.1:{DEFAULT_AI_PORT}",
+                "ALL_PROXY": f"socks5://127.0.0.1:{DEFAULT_AI_PORT}",
+                "NO_PROXY": "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+            },
+        },
+        "oneShotCommands": {
+            "installAndBootstrapFromSub": 'python3 tools/mclash-agent bootstrap --install --sub "<SUBSCRIPTION_URL>" --start --json',
+            "bootstrapWithTwoHopStaticIsp": 'python3 tools/mclash-agent bootstrap --install --sub "<SUBSCRIPTION_URL>" --static-proxy "host:port:user:pass" --ai-country US --start --json',
+            "statusCheck": "python3 tools/mclash-agent status --json",
+        },
+    }
+
+
+def cmd_status(paths: dict[str, Path]) -> dict[str, object]:
+    _, cfg = read_preferences(paths["prefsFile"])
+    bh = cfg.get("beginnerHomeProps") if isinstance(cfg.get("beginnerHomeProps"), dict) else {}
+    shield = bh.get("aiShield") if isinstance(bh.get("aiShield"), dict) else {}
+    ai_port = int(shield.get("dedicatedPort") or DEFAULT_AI_PORT)
+
+    profiles_summary: list[dict[str, object]] = []
+    if paths["dbFile"].exists():
+        try:
+            conn = sqlite3.connect(str(paths["dbFile"]))
+            rows = conn.execute('SELECT id, label, url FROM profiles ORDER BY "order", id;').fetchall()
+            conn.close()
+            for pid, label, url in rows:
+                ypath = paths["profilesDir"] / f"{pid}.yaml"
+                node_count = 0
+                ai_ready_count = 0
+                if ypath.exists():
+                    try:
+                        _, nodes, _ = parse_subscription_payload(ypath.read_bytes())
+                        node_count = len(nodes)
+                        ai_ready_count = sum(
+                            1 for n in nodes if n["country"] != "UNKNOWN" and n["country"] not in RESTRICTED_AI_COUNTRIES
+                        )
+                    except Exception:
+                        pass
+                profiles_summary.append(
+                    {
+                        "id": pid,
+                        "label": label,
+                        "hasUrl": bool(url),
+                        "nodeCount": node_count,
+                        "supportedAiNodeCount": ai_ready_count,
+                    }
+                )
+        except Exception:
+            pass
+
+    cur_pid = str(cfg.get("currentProfileId") or "")
+    cur_preset = (bh.get("profiles") or {}).get(cur_pid) if isinstance(bh.get("profiles"), dict) else None
+    ai_lane = None
+    if isinstance(cur_preset, dict) and isinstance(cur_preset.get("lanes"), list):
+        for lane in cur_preset["lanes"]:
+            if isinstance(lane, dict) and lane.get("scene") == "ai":
+                ai_lane = lane
+                break
+
+    ai_port_listening = is_port_open(ai_port)
+    exit_loc = probe_ai_exit_country(ai_port) if ai_port_listening else None
+
+    return {
+        "ok": True,
+        "installedVersion": installed_app_version(paths),
+        "appPath": str(paths["appPath"]),
+        "running": is_mclash_running(),
+        "dedicatedPort": ai_port,
+        "dedicatedPortOpen": ai_port_listening,
+        "everydayPortOpen": is_port_open(DEFAULT_MIXED_PORT),
+        "verifiedAiExitCountry": exit_loc,
+        "currentProfileId": cfg.get("currentProfileId"),
+        "preferredMode": bh.get("preferredMode", "daily"),
+        "aiLaneEnabled": bool(ai_lane and ai_lane.get("enable")),
+        "aiPinnedTarget": ai_lane.get("target") if isinstance(ai_lane, dict) else None,
+        "strictFailClosed": shield.get("strictFailClosed", True),
+        "emergencyKillSwitch": shield.get("emergencyKillSwitch", False),
+        "profiles": profiles_summary,
+    }
+
+
+def cmd_install(paths: dict[str, Path], *, force: bool = False) -> dict[str, object]:
+    raw_manifest, _ = http_fetch_bytes(MANIFEST_URL, max_bytes=1024 * 1024, block_private_redirects=True)
+    manifest = json.loads(raw_manifest.decode("utf-8"))
+    if manifest.get("project") != "mclash" or manifest.get("channel") != "stable":
+        raise AgentCliError("官方版本清单校验失败", code=66)
+    latest_ver = str(manifest["version"]).replace("-", "+", 1)
+    cur_ver = installed_app_version(paths)
+    if not force and cur_ver == latest_ver:
+        return {
+            "ok": True,
+            "action": "already_up_to_date",
+            "version": latest_ver,
+            "appPath": str(paths["appPath"]),
+        }
+
+    sys_name = platform.system()
+    arch = detect_host_arch()
+    if sys_name == "Darwin":
+        suffix = "-macos-arm64.dmg" if arch == "arm64" else "-macos-x64.dmg"
+    elif sys_name == "Windows":
+        suffix = "-windows-x64-setup.exe"
+    else:
+        raise AgentCliError(f"当前系统 ({sys_name}) 请从官网下载对应制品: https://{WEBSITE_HOST}/", code=65)
+
+    chosen = None
+    for item in manifest.get("downloads", []):
+        if isinstance(item, dict) and str(item.get("url", "")).endswith(suffix):
+            chosen = item
+            break
+    if not chosen:
+        raise AgentCliError(f"未在清单中找到适配 {sys_name}/{arch} 的安装包 ({suffix})", code=66)
+
+    expected_sha = str(chosen.get("sha256") or "").strip().lower()
+    if not re.match(r"^[0-9a-f]{64}$", expected_sha):
+        raise AgentCliError("官方清单缺少有效的 64 位 SHA-256 校验值", code=66)
+
+    dl_url = urllib.parse.urljoin(f"https://{WEBSITE_HOST}/", str(chosen["url"]))
+    if urllib.parse.urlparse(dl_url).hostname != WEBSITE_HOST:
+        raise AgentCliError("拒绝从非官方域名下载安装包", code=66)
+
+    pkg_bytes, _ = http_fetch_bytes(dl_url, max_bytes=MAX_PKG_BYTES, block_private_redirects=True, timeout=180.0)
+    actual_sha = hashlib.sha256(pkg_bytes).hexdigest().lower()
+    if actual_sha != expected_sha:
+        raise AgentCliError(f"安装包 SHA-256 校验不匹配 (expected={expected_sha}, actual={actual_sha})，已拒绝安装", code=66)
+
+    if paths["home"].resolve() == Path.home().resolve():
+        stop_mclash_gracefully()
+    with tempfile.TemporaryDirectory(prefix="mclash-install-") as tmp:
+        pkg_file = Path(tmp) / Path(urllib.parse.urlparse(dl_url).path).name
+        pkg_file.write_bytes(pkg_bytes)
+        if sys_name == "Darwin":
+            mnt = Path(tmp) / "mnt"
+            mnt.mkdir()
+            subprocess.run(
+                ["hdiutil", "attach", str(pkg_file), "-mountpoint", str(mnt), "-nobrowse", "-readonly", "-quiet"],
+                check=True,
+                timeout=45,
+            )
+            try:
+                src_app = mnt / "Mclash.app"
+                if not src_app.exists():
+                    raise AgentCliError("DMG 内未找到 Mclash.app", code=66)
+                dest_app = Path("/Applications/Mclash.app")
+                if dest_app.exists():
+                    shutil.rmtree(dest_app)
+                subprocess.run(["ditto", str(src_app), str(dest_app)], check=True, timeout=60)
+                subprocess.run(["codesign", "--verify", "--deep", "--strict", str(dest_app)], check=True, timeout=30)
+            finally:
+                subprocess.run(["hdiutil", "detach", str(mnt), "-quiet"], capture_output=True, timeout=20)
+            return {
+                "ok": True,
+                "action": "installed",
+                "version": latest_ver,
+                "sha256": actual_sha,
+                "appPath": "/Applications/Mclash.app",
+            }
+
+        # Windows Inno Setup
+        subprocess.run(
+            [str(pkg_file), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+            check=True,
+            timeout=120,
+        )
+        return {
+            "ok": True,
+            "action": "installed",
+            "version": latest_ver,
+            "sha256": actual_sha,
+            "installer": str(pkg_file.name),
+        }
+
+
+def _pick_node_by_country(nodes: list[dict[str, str]], preferred_countries: tuple[str, ...], *, forbid_restricted: bool) -> dict[str, str] | None:
+    pool = [
+        n
+        for n in nodes
+        if not (forbid_restricted and (n["country"] in RESTRICTED_AI_COUNTRIES or n["country"] == "UNKNOWN"))
+    ]
+    for cc in preferred_countries:
+        for n in pool:
+            if n["country"] == cc:
+                return n
+    return pool[0] if pool else None
+
+
+def cmd_bootstrap(
+    paths: dict[str, Path],
+    *,
+    sub: str | None,
+    label: str,
+    static_proxy: str | None,
+    ai_country: str | None,
+    daily_country: str | None,
+    mode: str,
+    do_install: bool,
+    do_start: bool,
+    wait_seconds: int,
+    dry_run: bool,
+) -> dict[str, object]:
+    if not sub and not static_proxy:
+        raise AgentCliError("请至少提供 --sub <订阅链接/本地YAML> 或 --static-proxy <独享家宽>", code=64)
+    if mode not in ("deep", "daily", "coexist"):
+        raise AgentCliError("--mode 仅支持 deep | daily | coexist", code=64)
+
+    install_result = None
+    if do_install and not dry_run:
+        install_result = cmd_install(paths, force=False)
+
+    yaml_bytes: bytes
+    nodes: list[dict[str, str]] = []
+    primary_group = "PROXY"
+    sub_url_for_db = ""
+    sub_info_json: str | None = None
+
+    if sub:
+        candidate_file = Path(sub).expanduser()
+        if candidate_file.exists() and candidate_file.is_file():
+            raw = candidate_file.read_bytes()
+            if len(raw) > MAX_SUB_BYTES:
+                raise AgentCliError("本地订阅文件超过 16MB 安全上限", code=66)
+        else:
+            raw, headers = http_fetch_bytes(sub.strip(), max_bytes=MAX_SUB_BYTES, block_private_redirects=True)
+            sub_url_for_db = sub.strip()
+            sub_info_json = parse_subscription_userinfo(headers.get("subscription-userinfo"))
+        yaml_bytes, nodes, primary_group = parse_subscription_payload(raw)
+    else:
+        minimal = (
+            "mixed-port: 7890\nmode: rule\ndns:\n  enable: true\n  ipv6: false\n"
+            "  nameserver:\n    - https://doh.pub/dns-query\nproxies: []\n"
+            "proxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - DIRECT\n"
+            "rules:\n  - MATCH,DIRECT\n"
+        )
+        yaml_bytes = minimal.encode("utf-8")
+        label = "AI 独立代理底座"
+
+    ai_pref_order = (
+        (ai_country.strip().upper(),) + tuple(c for c in PREFERRED_AI_COUNTRIES if c != ai_country.strip().upper())
+        if ai_country
+        else PREFERRED_AI_COUNTRIES
+    )
+    if ai_country and ai_country.strip().upper() in RESTRICTED_AI_COUNTRIES:
+        raise AgentCliError(f"AI 护航严禁选择受限国家/地区: {ai_country}", code=64)
+
+    daily_pref_order = (
+        (daily_country.strip().upper(),) + tuple(c for c in PREFERRED_DAILY_COUNTRIES if c != daily_country.strip().upper())
+        if daily_country
+        else PREFERRED_DAILY_COUNTRIES
+    )
+
+    custom_entry = None
+    if static_proxy:
+        static_cc = (ai_country or "US").strip().upper()
+        custom_entry = parse_static_proxy_spec(
+            static_proxy,
+            country_code=static_cc,
+            relay_via_daily=bool(sub),
+        )
+
+    picked_ai_node = None if custom_entry else _pick_node_by_country(nodes, ai_pref_order, forbid_restricted=True)
+    if not custom_entry and not picked_ai_node:
+        raise AgentCliError(
+            "订阅中未检出美/日/新/英/德/韩/台等合规海外 AI 节点（仅含受限区节点），请追加 --static-proxy 绑定独享海外家宽或更换订阅",
+            code=66,
+        )
+
+    picked_daily_node = _pick_node_by_country(nodes, daily_pref_order, forbid_restricted=False) or picked_ai_node
+
+    ai_target = (
+        {
+            "groupName": "Mclash-AI-Base",
+            "proxyName": str(custom_entry["name"]),
+            "type": "manual",
+            "countryCode": str(custom_entry["countryCode"]),
+            "profileId": None,
+            "failoverTargets": [],
+        }
+        if custom_entry
+        else {
+            "groupName": primary_group,
+            "proxyName": picked_ai_node["name"],
+            "type": "autoCountry",
+            "countryCode": picked_ai_node["country"],
+            "profileId": None,
+            "failoverTargets": [],
+        }
+    )
+
+    daily_target = (
+        {
+            "groupName": primary_group,
+            "proxyName": picked_daily_node["name"],
+            "type": "autoCountry" if picked_daily_node["country"] != "UNKNOWN" else "manual",
+            "countryCode": None if picked_daily_node["country"] == "UNKNOWN" else picked_daily_node["country"],
+            "profileId": None,
+            "failoverTargets": [],
+        }
+        if picked_daily_node
+        else None
+    )
+
+    plan_summary = {
+        "ok": True,
+        "dryRun": dry_run,
+        "mode": mode,
+        "totalParsedNodes": len(nodes),
+        "primarySelectorGroup": primary_group,
+        "selectedDailyTarget": daily_target,
+        "selectedAiTarget": ai_target,
+        "twoHopRelayEnabled": bool(custom_entry and custom_entry.get("relayViaDailyProxy")),
+        "dedicatedPort": DEFAULT_AI_PORT,
+    }
+    if dry_run:
+        return plan_summary
+
+    if paths["home"].resolve() == Path.home().resolve():
+        stop_mclash_gracefully()
+    if paths["dbFile"].exists():
+        stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+        shutil.copy2(paths["dbFile"], paths["dbFile"].with_name(f"database.sqlite.{stamp}.bak"))
+
+    selected_map = {primary_group: daily_target["proxyName"]} if daily_target else {}
+    profile_id = upsert_profile_in_db(
+        paths["dbFile"],
+        paths["profilesDir"],
+        label=label,
+        url=sub_url_for_db,
+        yaml_bytes=yaml_bytes,
+        selected_map=selected_map,
+        sub_info_json=sub_info_json,
+    )
+
+    outer, cfg = read_preferences(paths["prefsFile"])
+    cfg["currentProfileId"] = profile_id
+
+    app_props = cfg.get("appSettingProps") if isinstance(cfg.get("appSettingProps"), dict) else {}
+    app_props["autoRun"] = True
+    app_props["disclaimerAccepted"] = True
+    cfg["appSettingProps"] = app_props
+
+    net_props = cfg.get("networkProps") if isinstance(cfg.get("networkProps"), dict) else {}
+    net_props["systemProxy"] = mode == "daily"
+    cfg["networkProps"] = net_props
+
+    patch_cfg = cfg.get("patchClashConfig") if isinstance(cfg.get("patchClashConfig"), dict) else {}
+    patch_cfg["mode"] = "rule"
+    tun_cfg = patch_cfg.get("tun") if isinstance(patch_cfg.get("tun"), dict) else {}
+    tun_cfg["enable"] = mode == "deep"
+    patch_cfg["tun"] = tun_cfg
+    cfg["patchClashConfig"] = patch_cfg
+
+    bh = cfg.get("beginnerHomeProps") if isinstance(cfg.get("beginnerHomeProps"), dict) else {}
+    bh["preferredMode"] = "deep" if mode == "deep" else "daily"
+    bh["onboardingDismissed"] = True
+
+    shield = bh.get("aiShield") if isinstance(bh.get("aiShield"), dict) else {}
+    shield["dedicatedIngressEnabled"] = True
+    shield["dedicatedPort"] = int(shield.get("dedicatedPort") or DEFAULT_AI_PORT)
+    shield["strictFailClosed"] = True
+    shield["emergencyKillSwitch"] = False
+    shield["killSwitchReason"] = None
+    shield["pinBrowserAuthDomains"] = True
+    shield["blockAgentTelemetryDomains"] = True
+    shield["autoVerifyPurityOnSwitch"] = True
+    if not sub:
+        shield["standaloneBootstrapProfileId"] = profile_id
+        shield["startedStandaloneByAiShield"] = True
+    else:
+        shield["standaloneBootstrapProfileId"] = None
+        shield["startedStandaloneByAiShield"] = False
+
+    if custom_entry:
+        existing_cps = [
+            c
+            for c in (shield.get("customProxies") if isinstance(shield.get("customProxies"), list) else [])
+            if isinstance(c, dict) and c.get("endpointHint") != custom_entry["endpointHint"]
+        ]
+        existing_cps.insert(0, custom_entry)
+        shield["customProxies"] = existing_cps
+    bh["aiShield"] = shield
+
+    profiles_map = bh.get("profiles") if isinstance(bh.get("profiles"), dict) else {}
+    preset = profiles_map.get(str(profile_id)) if isinstance(profiles_map.get(str(profile_id)), dict) else {}
+    if daily_target:
+        preset["daily"] = daily_target
+        preset["deep"] = daily_target
+    lanes = [
+        lane
+        for lane in (preset.get("lanes") if isinstance(preset.get("lanes"), list) else [])
+        if isinstance(lane, dict) and lane.get("scene") != "ai"
+    ]
+    lanes.append({"scene": "ai", "enable": True, "target": ai_target, "extraDomains": []})
+    preset["lanes"] = lanes
+    profiles_map[str(profile_id)] = preset
+    bh["profiles"] = profiles_map
+    cfg["beginnerHomeProps"] = bh
+
+    bak_prefs = write_preferences(paths["prefsFile"], outer, cfg, create_backup=True)
+
+    ai_port = int(shield["dedicatedPort"])
+    started = False
+    port_ready = False
+    exit_country = None
+    admin_hint = None
+
+    if do_start:
+        started = launch_mclash(paths)
+        deadline = time.time() + max(5, wait_seconds)
+        while time.time() < deadline:
+            if is_port_open(ai_port):
+                port_ready = True
+                break
+            time.sleep(0.8)
+        if port_ready:
+            exit_country = probe_ai_exit_country(ai_port)
+        elif mode == "deep":
+            admin_hint = (
+                "Mclash 已启动；若屏幕正弹出首次虚拟网卡管理员密码/UAC 授权框，请提示用户输入开机密码或点击「是」完成一次性授权"
+            )
+
+    return {
+        **plan_summary,
+        "installResult": install_result,
+        "profileId": profile_id,
+        "prefsBackup": str(bak_prefs) if bak_prefs else None,
+        "started": started,
+        "dedicatedPort": ai_port,
+        "dedicatedPortReady": port_ready,
+        "verifiedAiExitCountry": exit_country,
+        "adminPromptHint": admin_hint,
+        "agentEnv": {
+            "HTTPS_PROXY": f"http://127.0.0.1:{ai_port}",
+            "HTTP_PROXY": f"http://127.0.0.1:{ai_port}",
+            "ALL_PROXY": f"socks5://127.0.0.1:{ai_port}",
+            "NO_PROXY": "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+        },
+    }
+
+
+def _deep_merge(target: dict[str, object], patch: dict[str, object]) -> None:
+    for k, v in patch.items():
+        if isinstance(target.get(k), dict) and isinstance(v, dict):
+            _deep_merge(target[k], v)  # type: ignore[arg-type]
+        else:
+            target[k] = v
+
+
+def _read_dot_path(root: object, path: str) -> object:
+    cur = root
+    for seg in [s for s in path.split(".") if s]:
+        if isinstance(cur, dict) and seg in cur:
+            cur = cur[seg]
+        elif isinstance(cur, list):
+            cur = cur[int(seg)]
+        else:
+            raise AgentCliError(f"配置路径不存在: {path}", code=64)
+    return cur
+
+
+def _write_dot_path(root: dict[str, object], path: str, value: object) -> None:
+    segs = [s for s in path.split(".") if s]
+    cur: object = root
+    for i in range(len(segs) - 1):
+        seg, nxt = segs[i], segs[i + 1]
+        if isinstance(cur, dict):
+            if seg not in cur or cur[seg] is None:
+                cur[seg] = [] if nxt.isdigit() else {}
+            cur = cur[seg]
+        elif isinstance(cur, list):
+            cur = cur[int(seg)]
+        else:
+            raise AgentCliError(f"无法写入标量字段子路径: {seg}", code=64)
+    last = segs[-1]
+    if isinstance(cur, dict):
+        cur[last] = value
+    elif isinstance(cur, list):
+        cur[int(last)] = value
+    else:
+        raise AgentCliError(f"无法写入路径: {path}", code=64)
+
+
+def cmd_config(
+    paths: dict[str, Path],
+    *,
+    subcmd: str,
+    file_override: str | None,
+    dot_path: str | None,
+    raw_value: str | None,
+    patch_json: str | None,
+    write: bool,
+    allow_running: bool,
+) -> object:
+    target_file = Path(file_override).expanduser().resolve() if file_override else paths["prefsFile"]
+    outer, cfg = read_preferences(target_file)
+    if subcmd == "get":
+        return _read_dot_path(cfg, dot_path) if dot_path else cfg
+
+    if subcmd == "set":
+        if not dot_path or raw_value is None:
+            raise AgentCliError("config set 需要 --path 与 --value", code=64)
+        try:
+            parsed_val = json.loads(raw_value)
+        except Exception:
+            parsed_val = raw_value
+        _write_dot_path(cfg, dot_path, parsed_val)
+    elif subcmd == "patch":
+        if not patch_json:
+            raise AgentCliError("config patch 需要 --json", code=64)
+        patch_obj = json.loads(patch_json)
+        if not isinstance(patch_obj, dict):
+            raise AgentCliError("--json 必须是 JSON 对象", code=64)
+        _deep_merge(cfg, patch_obj)
+    else:
+        raise AgentCliError(f"未知 config 子命令: {subcmd}", code=64)
+
+    validate_config_dict(cfg)
+    if not write:
+        return {"ok": True, "dryRun": True, "file": str(target_file), "config": cfg}
+    if not allow_running and is_mclash_running():
+        raise AgentCliError("Mclash 正在运行；请先退出 Mclash 再执行 --write，或改用 bootstrap 自动停启编排", code=64)
+    bak = write_preferences(target_file, outer, cfg, create_backup=True)
+    return {"ok": True, "dryRun": False, "saved": str(target_file), "backup": str(bak) if bak else None}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="mclash-agent",
+        description="Mclash 零依赖 AI Agent 一键安装、订阅导入与 AI 护航自动部署 CLI",
+    )
+    p.add_argument("--home", help="Override user HOME directory (for isolated testing)")
+    p.add_argument("--appdata", help="Override Windows APPDATA directory (for isolated testing)")
+    p.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
+
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s_schema = sub.add_parser("schema", help="输出 Mclash 完整配置架构、路径与 AI 护航红线规范")
+    s_schema.add_argument("--json", action="store_true")
+
+    s_status = sub.add_parser("status", help="检查本机 Mclash 安装版本、运行状态、:27890 专口与出口国家")
+    s_status.add_argument("--json", action="store_true")
+
+    s_install = sub.add_parser("install", help="自动下载最新签名版 Mclash、校验 SHA-256 并完成安装")
+    s_install.add_argument("--force", action="store_true", help="Reinstall even if already at latest version")
+    s_install.add_argument("--json", action="store_true")
+
+    s_boot = sub.add_parser("bootstrap", help="一键导入订阅/独享家宽、自动挑选合规海外节点开启 AI 护航并验证")
+    s_boot.add_argument("--sub", help="Subscription HTTPS URL or local Clash YAML / Base64 file path")
+    s_boot.add_argument("--label", default="Agent 自动配置订阅", help="Display label for the imported subscription")
+    s_boot.add_argument("--static-proxy", help="Optional dedicated residential proxy (host:port:user:pass or socks5://...)")
+    s_boot.add_argument("--ai-country", help="Preferred ISO-3166 country for AI Shield (e.g. US, JP, SG, GB)")
+    s_boot.add_argument("--daily-country", help="Preferred country for everyday browsing (e.g. SG, JP, HK)")
+    s_boot.add_argument(
+        "--mode",
+        choices=("deep", "daily", "coexist"),
+        default="deep",
+        help="deep=TUN full capture (default), daily=OS system proxy (zero password), coexist=:27890 port only",
+    )
+    s_boot.add_argument("--install", action="store_true", help="Auto-download & install Mclash first if missing/outdated")
+    s_boot.add_argument("--start", action="store_true", help="Launch Mclash and verify :27890 readiness")
+    s_boot.add_argument("--wait-seconds", type=int, default=45, help="Max seconds to wait for :27890 listener startup")
+    s_boot.add_argument("--dry-run", action="store_true", help="Preview node selection & config without modifying disk")
+    s_boot.add_argument("--json", action="store_true")
+
+    s_cfg = sub.add_parser("config", help="Dry-run-first get / set / patch on Mclash preferences")
+    s_cfg.add_argument("subcmd", choices=("get", "set", "patch"))
+    s_cfg.add_argument("--file", help="Explicit .plist or shared_preferences.json path")
+    s_cfg.add_argument("--path", dest="dot_path", help="Dot path, e.g. beginnerHomeProps.aiShield.dedicatedPort")
+    s_cfg.add_argument("--value", dest="raw_value", help="JSON or string value for `set`")
+    s_cfg.add_argument("--json-patch", "--patch", dest="patch_json", help="JSON object string for `patch`")
+    s_cfg.add_argument("--write", action="store_true", help="Persist changes (default is dry-run)")
+    s_cfg.add_argument("--allow-running", action="store_true")
+    s_cfg.add_argument("--json", action="store_true")
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    paths = resolve_paths(home_override=args.home, appdata_override=args.appdata)
+    try:
+        if args.cmd == "schema":
+            res = cmd_schema(paths)
+        elif args.cmd == "status":
+            res = cmd_status(paths)
+        elif args.cmd == "install":
+            res = cmd_install(paths, force=args.force)
+        elif args.cmd == "bootstrap":
+            res = cmd_bootstrap(
+                paths,
+                sub=args.sub,
+                label=args.label,
+                static_proxy=args.static_proxy,
+                ai_country=args.ai_country,
+                daily_country=args.daily_country,
+                mode=args.mode,
+                do_install=args.install,
+                do_start=args.start,
+                wait_seconds=args.wait_seconds,
+                dry_run=args.dry_run,
+            )
+        elif args.cmd == "config":
+            res = cmd_config(
+                paths,
+                subcmd=args.subcmd,
+                file_override=args.file,
+                dot_path=args.dot_path,
+                raw_value=args.raw_value,
+                patch_json=args.patch_json,
+                write=args.write,
+                allow_running=args.allow_running,
+            )
+        else:
+            raise AgentCliError(f"Unknown command: {args.cmd}", code=64)
+
+        sys.stdout.write(json.dumps(res, ensure_ascii=False, indent=2) + "\n")
+        return 0
+    except AgentCliError as err:
+        payload = {"ok": False, "error": str(err), "code": err.code}
+        sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        return err.code
+    except Exception as exc:
+        payload = {"ok": False, "error": str(exc), "code": 1}
+        sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

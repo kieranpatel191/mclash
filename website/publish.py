@@ -34,6 +34,8 @@ VERIFIED_ROUTES = (
     "assets/media/showcase-cockpit.jpg",
     "assets/media/showcase-ai-shield.jpg",
     "assets/media/showcase-blueprint.jpg",
+    "assets/media/mclash-intro.mp4",
+    "assets/media/mclash-intro-poster.jpg",
     "vendor/three.module.min.js",
     "vendor/three.core.min.js",
     "vendor/lucide.min.js",

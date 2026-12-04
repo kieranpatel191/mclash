@@ -75,6 +75,8 @@ class _MinimalBeginnerHomeBody extends ConsumerWidget {
                   const _DualSceneBoosterRow(),
                   SizedBox(height: spacing),
                   const _MclashTelemetryStrip(),
+                  const SizedBox(height: 10),
+                  const _MclashBottomVersionStatusBar(),
                 ],
               ),
             ),
@@ -110,7 +112,23 @@ class _MclashMinimalTopBar extends ConsumerWidget {
         ? trimmedLabel
         : (currentProfile != null ? '已配置订阅' : '未添加订阅');
 
-    final isCompactTopBar = MediaQuery.sizeOf(context).width < 520;
+    final isCompactTopBar = MediaQuery.sizeOf(context).width < 560;
+    final (
+      shortVer,
+      hasUpdate,
+      latestShort,
+      isUpdateBusy,
+    ) = ref.watch(
+      appUpdateProvider.select(
+        (s) => (
+          s.shortInstalledVersion,
+          s.hasUpdate,
+          s.latestRelease?.shortVersion,
+          s.phase == AppUpdatePhase.checking ||
+              s.phase == AppUpdatePhase.downloading,
+        ),
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6),
       child: Row(
@@ -135,7 +153,51 @@ class _MclashMinimalTopBar extends ConsumerWidget {
                     letterSpacing: -0.2,
                   ),
                 ),
-                if (!isCompactTopBar) ...[
+                if (isCompactTopBar) ...[
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: InkWell(
+                      key: const ValueKey('home-top-version-compact'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => showAppUpdateSheet(context),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (hasUpdate) ...[
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: theme.glow,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            Flexible(
+                              child: Text(
+                                shortVer,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.textTheme.labelSmall?.copyWith(
+                                  color: hasUpdate ? theme.glow : theme.muted,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else ...[
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
@@ -151,6 +213,30 @@ class _MclashMinimalTopBar extends ConsumerWidget {
               ],
             ),
           ),
+          if (!isCompactTopBar) ...[
+            const SizedBox(width: 6),
+            MorewaterHoverPopover(
+              title: hasUpdate ? '发现新版本 v$latestShort' : '版本与自动更新中心',
+              message: hasUpdate
+                  ? '点击打开应用内更新面板，直接下载对应芯片架构安装包并自动完成 SHA-256 校验与安装。'
+                  : '当前已安装 $shortVer，点击可手动检查更新或管理自动更新开关。',
+              preferBelow: true,
+              targetAnchor: Alignment.bottomRight,
+              followerAnchor: Alignment.topRight,
+              child: MorewaterStateCapsule(
+                key: const ValueKey('home-top-version-pill'),
+                label: hasUpdate && latestShort != null
+                    ? '新版本 v$latestShort'
+                    : shortVer,
+                tone: hasUpdate
+                    ? MorewaterCapsuleTone.active
+                    : MorewaterCapsuleTone.idle,
+                busy: isUpdateBusy,
+                showIndicator: hasUpdate,
+                onTap: () => showAppUpdateSheet(context),
+              ),
+            ),
+          ],
           const SizedBox(width: 6),
           MorewaterHoverPopover(
             title: '五跳水脉与端口冲突声呐',
@@ -191,6 +277,95 @@ class _MclashMinimalTopBar extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MclashBottomVersionStatusBar extends ConsumerWidget {
+  const _MclashBottomVersionStatusBar();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = _MclashTheme.of(context);
+    final autoCheck = ref.watch(
+      appSettingProvider.select((s) => s.autoCheckUpdate),
+    );
+    final (shortVer, hasUpdate, latestShort, phase, pct) = ref.watch(
+      appUpdateProvider.select(
+        (s) => (
+          s.shortInstalledVersion,
+          s.hasUpdate,
+          s.latestRelease?.shortVersion,
+          s.phase,
+          (s.progress * 100).round(),
+        ),
+      ),
+    );
+
+    final rightText = switch (phase) {
+      AppUpdatePhase.checking => '正在检查更新…',
+      AppUpdatePhase.downloading => '正在校验下载 $pct%…',
+      AppUpdatePhase.readyToInstall => '更新包已就绪 · 点击安装 ›',
+      _ =>
+        hasUpdate && latestShort != null
+            ? '发现新版本 v$latestShort · 一键更新 ›'
+            : '检查更新 ›',
+    };
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: InkWell(
+        key: const ValueKey('home-bottom-version-bar'),
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => showAppUpdateSheet(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Mclash $shortVer · ${autoCheck ? "自动更新提醒已开启" : "手动检查更新"}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: theme.muted,
+                    fontSize: 11.5,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasUpdate || phase == AppUpdatePhase.readyToInstall) ...[
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: phase == AppUpdatePhase.readyToInstall
+                            ? theme.aqua
+                            : theme.glow,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                  Text(
+                    rightText,
+                    style: TextStyle(
+                      color: hasUpdate ? theme.glow : theme.soft,
+                      fontSize: 11.5,
+                      fontWeight: hasUpdate ? FontWeight.w700 : FontWeight.w500,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

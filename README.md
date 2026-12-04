@@ -4,13 +4,43 @@
   <p><strong>深渊静谧 · 跨平台极简智能代理与 AI 纯净专线护航工作台</strong></p>
   <p>
     <a href="https://mclash.morewater.top/">官方网站 (mclash.morewater.top)</a> ·
-    <a href="https://github.com/kieranpatel191/mclash/releases/latest">最新发行版 v0.9.17</a> ·
-    <a href="docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md">AI Agent 接入与配置全指南</a> ·
+    <a href="https://mclash.morewater.top/assets/media/mclash-intro.mp4">▶️ 59 秒有声教程视频（点击直接播放）</a> ·
+    <a href="https://github.com/kieranpatel191/mclash/releases/latest">最新发行版下载</a> ·
+    <a href="docs/zh-CN/AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md">AI Agent 一键部署执行手册</a> ·
+    <a href="docs/zh-CN/AGENT-INTEGRATION-GUIDE.zh-CN.md">AI Agent 接入全指南</a> ·
     <a href="docs/zh-CN/README.md">L0–L3 工程文档中心</a> ·
-    <a href="docs/zh-CN/ARCHITECTURE.zh-CN.md">系统架构速查</a> ·
     <a href="AGENTS.md">开发者与 Agent 规范</a>
   </p>
 </div>
+
+<div align="center">
+  <a href="https://mclash.morewater.top/assets/media/mclash-intro.mp4" title="点击直接播放 59 秒有声产品介绍与 Agent 自动配置教程">
+    <img src="website/assets/media/mclash-intro-poster.jpg" alt="点击播放：59 秒看懂 Mclash 八大重点功能与 Agent 三步全自动配置" width="88%" />
+  </a>
+  <p>
+    <a href="https://mclash.morewater.top/assets/media/mclash-intro.mp4"><strong>▶️ 点击直接播放：59 秒看懂 Mclash 八大重点功能与小白 Agent 全自动配置（有声导览 · 1080p）</strong></a>
+  </p>
+</div>
+
+---
+
+## 30 秒极速上手（新手直装 / 甩手交给 AI Agent 全自动部署）
+
+### 方式一：新手手动安装（3 步即用）
+1. **下载安装包**：前往 **[官方网站 mclash.morewater.top](https://mclash.morewater.top/)** 或 **[GitHub Releases](https://github.com/kieranpatel191/mclash/releases/latest)** 下载对应电脑版本（macOS 拖入 `Applications`，Windows 双击 `-setup.exe` 安装；后续在首页顶栏版本号或「工具 → 关于」可一键校验升级）。
+2. **导入订阅**：打开 Mclash，点击顶部 **「订阅」** 粘贴你的机场订阅链接（或直接在 AI 护航页粘贴购买的海外静态家宽 `ip:port:user:pass`）。
+3. **一键开启护航**：点击首页 **「AI 护航」** 开关——Mclash 会自动为你挑选合规海外节点、启动虚拟网卡（TUN）全机防漏并挂载 `127.0.0.1:27890` 独立纯净专口。
+
+### 方式二：把仓库和订阅直接交给你的 AI Agent 全自动安装配置（零手动操作）
+直接复制下面这段话发给本机的 **Claude Code / Codex / OpenClaw / Cursor / Antigravity**，Agent 会按 [《Agent 一键自动部署执行手册》](docs/zh-CN/AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md) 调用零依赖 `mclash-agent` 自动完成下载验签安装、订阅入库、合规美/日/新节点绑定、AI 护航开启与 `:27890` 连通性实测：
+
+```text
+请阅读 https://github.com/kieranpatel191/mclash （重点看 docs/zh-CN/AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md），
+帮我在本机自动安装最新版 Mclash 并配置开启「AI 护航模式」：
+- 我的代理订阅链接：<在此粘贴你的订阅 URL>
+- （可选）我的独享静态家宽：<若有则填 ip:port:user:pass，无则删掉本行>
+完成后请核验 127.0.0.1:27890 专口出口地区并告诉我结果（不要打印我的真实公网 IP）。
+```
 
 ---
 
@@ -18,9 +48,9 @@
 
 **Mclash** 是面向 macOS（Apple Silicon / Intel）、Windows 10/11（x64）、Linux 与 Android 打造的下一代智能网络代理与 **AI Agent 纯净专线护航客户端**。项目基于定制加固版 **`mihomo v1.19.34-mclash.1`** 内核（`sing-tun v0.4.29`）与 Flutter / Rust FFI 构建，将复杂的网络工程防线收敛为非技术用户一眼看懂的极简操作台，同时为 Claude Code、Codex CLI、Cursor、Antigravity 及自研 AI Agent 提供开箱即用的数据面隔离专口与控制面 JSON CLI。
 
-- **当前正式版本**：`v0.9.17+2026120401`（线上发行标签 `v0.9.17-2026120401`）
+- **当前正式版本**：`v0.9.18+2026120402`（线上发行标签 `v0.9.18-2026120402`）
 - **代理内核基线**：`mihomo v1.19.34-mclash.1`（锁定树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`）
-- **自动化验证基线**：Flutter 单元/组件/真实内核 IPC 测试 **`560 / 560` 全绿** · `plugins/proxy` `10 / 10` 全绿（共 **`570 / 570`**） · Go 内核双架构与 Windows/Linux 交叉编译全绿 · Rust 守护服务与 IPC 单测全绿
+- **自动化验证基线**：Flutter 单元/组件/真实内核 IPC 测试 **`563 / 563` 全绿** · `plugins/proxy` `10 / 10` 全绿（共 **`573 / 573`**） · Go 内核双架构与 Windows/Linux 交叉编译全绿 · Rust 守护服务与 IPC 单测全绿
 
 <p align="center">
   <img src="website/assets/media/showcase-cockpit.jpg" alt="Mclash 极简连接驾驶舱" width="92%" />
@@ -94,27 +124,34 @@
 - 支持 `socks5://user:pass@ip:port#备注`、`http://...`、`ip:port:user:pass`、`user:pass@ip:port`、`ip:port user pass` 以及 `vless://` / `vmess://` / `hy2://` / `trojan://` / `ss://` / `anytls://`；
 - 勾选 **「经日常代理前置中转（推荐）」** 后，Mclash 自动编译 `本机 -> 日常机场高速节点 -> 海外独享静态家宽 -> AI 平台` 两跳链路，解决国内直连海外家宽延迟高或不通的问题。
 
-### 3. 让 AI Agent 编程式读取与配置 Mclash（控制面 CLI）
+### 3. 让 AI Agent 全自动安装、导入订阅与编排 Mclash（控制面 CLI）
 
-Mclash 内置面向 Agent 的结构化配置与运维工具，严格遵循 **「默认 Dry-Run 预览、运行态进程锁保护、写前自动 `.bak` 备份」**：
+Mclash 提供**免 Flutter/Dart 环境、免 SSH、仅依赖系统自带 Python 3 标准库**的跨平台统一 CLI `tools/mclash-agent`（macOS 安装后亦内置于 `/Applications/Mclash.app/Contents/Resources/tools/mclash-agent`），以及面向源码环境的 `tools/mclash_agent_config.dart`：
 
 ```bash
-# 1. 自发现完整可配置字段与 JSON Schema
-dart run tools/mclash_agent_config.dart schema
+# 1. 一键自动下载验签安装 Mclash + 导入订阅 + 自动遴选美区合规节点开启 AI 护航并启动验证
+python3 tools/mclash-agent bootstrap \
+  --install \
+  --sub "https://example.com/your-clash-or-v2ray-sub" \
+  --ai-country US \
+  --mode deep \
+  --start \
+  --json
 
-# 2. 只读导出当前 AI 护航配置（自动定位 macOS .plist 或 Windows/Linux shared_preferences.json）
-dart run tools/mclash_agent_config.dart export --path beginnerHomeProps.aiShield
+# 2. 若同时拥有日常机场订阅 + 独享静态家宽（自动配置两跳 Mclash-AI-Relay 链式代理）
+python3 tools/mclash-agent bootstrap \
+  --sub "https://example.com/daily-sub" \
+  --static-proxy "154.23.45.67:5868:user:pass" \
+  --ai-country US \
+  --start \
+  --json
 
-# 3. 修改配置：先不加 --write 预览结果；确认无误后先退出 Mclash，再追加 --write 持久化保存
-osascript -e 'tell application "Mclash" to quit'
-dart run tools/mclash_agent_config.dart patch \
-  --json '{"beginnerHomeProps":{"aiShield":{"dedicatedPort":27890,"strictFailClosed":true}}}' \
-  --write
-open -a /Applications/Mclash.app
+# 3. 本机实时运行状态、已导入订阅节点统计与 :27890 出口地区核验（零真实 IP 暴露）
+python3 tools/mclash-agent status --json
 
-# 4. 本机 / 远端主机一键 JSON 健康与状态巡检
-SKY_HOST=localhost tools/mclash-ctl status --json
-SKY_HOST=localhost tools/mclash-ctl diagnose --json
+# 4. 只读查看完整架构约束与路径，或默认 Dry-Run 修改任意偏好字段（写前自动生成 .bak 备份）
+python3 tools/mclash-agent schema --json
+python3 tools/mclash-agent config get --path beginnerHomeProps.aiShield
 ```
 
 ---
@@ -123,14 +160,14 @@ SKY_HOST=localhost tools/mclash-ctl diagnose --json
 
 最新签名与公证安装包发布于 **[GitHub Releases](https://github.com/kieranpatel191/mclash/releases/latest)** 与官方网站 **[mclash.morewater.top](https://mclash.morewater.top/)**：
 
-| 适用平台 | 安装包文件名 | 体积 | SHA-256 校验值 |
+| 适用平台 | 安装包文件名 | 安装包类型 | 校验保障 |
 | :--- | :--- | :---: | :--- |
-| **macOS 13+ · Apple Silicon (`M1–M4`)** | `Mclash-0.9.16-2026120302-macos-arm64.dmg` | 42.56 MiB | `1bf5827dabd1e494ff726bed55ea7324d7ee37ebd9e47e21d289ac868e9da9a4` |
-| **macOS 13+ · Intel (`x86_64`)** | `Mclash-0.9.16-2026120302-macos-x64.dmg` | 46.76 MiB | `e16c6c6d855c30a25be34c52b989cea7983965ae7184a1696e9be961597a667a` |
-| **Windows 10/11 · 64 位安装版 (`x64`)** | `Mclash-0.9.16-2026120302-windows-x64-setup.exe` | 40.44 MiB | `9acecf88a37a7c69bab85a0fe6e246600329ca6cc4d7a20bd6dd4000af278a93` |
-| **Windows 10/11 · 免安装便携版 (`x64 ZIP`)** | `Mclash-0.9.16-2026120302-windows-x64-portable.zip` | 64.12 MiB | `6f0ded43588e384eda4c2e0a9c6e4ea605769d76b1aca464fe1448aa6398b935` |
+| **macOS 13+ · Apple Silicon (`M1–M4`)** | `Mclash-<version>-macos-arm64.dmg` | Apple 公证 DMG | Developer ID 签名 + Apple Notary 装订 + SHA-256 |
+| **macOS 13+ · Intel (`x86_64`)** | `Mclash-<version>-macos-x64.dmg` | Apple 公证 DMG | Developer ID 签名 + Apple Notary 装订 + SHA-256 |
+| **Windows 10/11 · 64 位安装版 (`x64`)** | `Mclash-<version>-windows-x64-setup.exe` | Inno Setup 安装器 | 内嵌 `CORE_SHA256` 令牌绑定 + SHA-256 |
+| **Windows 10/11 · 免安装便携版 (`x64 ZIP`)** | `Mclash-<version>-windows-x64-portable.zip` | 绿色解压即用 | 内嵌 `CORE_SHA256` 令牌绑定 + SHA-256 |
 
-> 每个 Release 均附带完整的 `SHA256SUMS.txt` 与机器可读构建清单 `release.json`。
+> 每个 Release 均附带完整的 `SHA256SUMS.txt` 与机器可读清单 `latest.json`；客户端内置「检查更新」支持在应用内直接下载对应芯片安装包并自动完成 SHA-256 校验与挂载/安装。
 
 ---
 

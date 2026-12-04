@@ -225,7 +225,14 @@ curl -fsSL -x http://127.0.0.1:27890 https://chatgpt.com/cdn-cgi/trace | grep -E
 
 ## 5. 第三部分 · 如何让 AI Agent 自动控制与配置 Mclash？（控制面 CLI）
 
-Mclash 提供两套遵循 **「只读优先、默认 Dry-Run、写前自动备份、运行态防覆盖保护」** 原则的命令行接口，方便本地或远程 AI Agent 自主查询状态与编排配置。
+> **裸机一键全自动安装 + 导入订阅开启 AI 护航**：若用户在全新电脑上直接把本仓库与一条订阅交给 Agent，请优先使用零依赖跨平台 CLI **`tools/mclash-agent`**（完整步骤见 **[AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)**）：
+> ```bash
+> python3 tools/mclash-agent bootstrap --install --sub "<订阅URL>" --ai-country US --mode deep --start --json
+> python3 tools/mclash-agent status --json
+> ```
+> macOS 安装包已将该工具内置于 `/Applications/Mclash.app/Contents/Resources/tools/mclash-agent`，无需安装 Dart/Flutter 或开启 SSH 即可在任意电脑直接运行。
+
+Mclash 同时提供源码级 Dart Schema CLI 与远程 SSH 巡检工具，均遵循 **「只读优先、默认 Dry-Run、写前自动备份、运行态防覆盖保护」** 原则。
 
 ### 5.1 本地配置 Schema CLI：`tools/mclash_agent_config.dart`（跨平台 · 默认 Dry-Run）
 

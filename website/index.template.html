@@ -22,10 +22,39 @@ $header
         <a class="button button-outline download" href="$download_x64" data-download="x64" download><i data-lucide="cpu"></i>Intel 芯片版<span>x86_64</span></a>
         $win_hero_button
       </div>
-      <div class="hero-release"><span>v$short_version</span><span>$date 发布</span><a href="#showcase">查看真实界面<i data-lucide="arrow-down-right"></i></a></div>
+      <div class="hero-release"><span>v$short_version</span><span>$date 发布</span><a href="#showcase">查看真实界面<i data-lucide="arrow-down-right"></i></a><button type="button" class="hero-video-inline-btn" id="open-intro-video-inline"><i data-lucide="play-circle"></i>57 秒糖糖语音教程</button></div>
       <p class="hero-compatibility">支持 macOS 13+（Apple Silicon / Intel）与 Windows 10/11（x64） · 需自备有效订阅</p>
+      <button type="button" class="hero-video-card" id="open-intro-video" aria-label="播放 57 秒 Mclash 八大重点功能与 Agent 三步自动配置有声视频">
+        <span class="hero-video-thumb">
+          <img src="/assets/media/mclash-intro-poster.jpg?v=$asset_rev" width="320" height="180" alt="">
+          <span class="hero-video-play"><i data-lucide="play"></i></span>
+          <span class="hero-video-duration mono">0:57</span>
+        </span>
+        <span class="hero-video-meta">
+          <span class="hero-video-kicker mono">VIDEO GUIDE · 糖糖语音导览</span>
+          <strong>一分钟看懂 8 大重点功能与 Agent 自动配置</strong>
+          <small>00:00 八大核心功能实拍 · 00:41 小白三步交给 Agent</small>
+        </span>
+      </button>
     </div>
     <div class="hero-bottom"><span>少开四个后台工具，多留整块创作心流。</span><span class="mono">MCLASH / v$short_version</span></div>
+    <dialog class="showcase-lightbox video-lightbox" id="intro-video-dialog" aria-label="Mclash 一分钟产品介绍与 Agent 配置教程视频">
+      <div class="lightbox-head video-lightbox-head">
+        <div class="video-lightbox-title">
+          <span>Mclash · 57 秒重点功能与 Agent 零门槛配置教程（糖糖语音）</span>
+          <div class="video-chapters" role="group" aria-label="视频章节直达">
+            <button type="button" class="video-chapter-btn" data-video-seek="0">00:00 八大重点功能</button>
+            <button type="button" class="video-chapter-btn" data-video-seek="41.5">00:41 Agent 三步配置</button>
+          </div>
+        </div>
+        <button type="button" class="icon-button lightbox-close" id="close-intro-video" aria-label="关闭视频播放器"><i data-lucide="x"></i></button>
+      </div>
+      <div class="video-lightbox-stage">
+        <video id="intro-video-player" controls playsinline preload="metadata" poster="/assets/media/mclash-intro-poster.jpg?v=$asset_rev">
+          <source src="/assets/media/mclash-intro.mp4?v=$asset_rev" type="video/mp4">
+        </video>
+      </div>
+    </dialog>
   </section>
 
   <div class="release-strip"><div class="wrap"><span><i data-lucide="layers"></i>5 套底层引擎合一</span><span><i data-lucide="shield-check"></i>$trust</span><span><i data-lucide="cpu"></i>mihomo 1.19.34-mclash.1 + Swift 护航审计核</span><a href="/architecture.html#release">查看 v$short_version 更新<i data-lucide="arrow-right"></i></a></div></div>

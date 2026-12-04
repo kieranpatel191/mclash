@@ -109,6 +109,34 @@
     if (event.target === lightbox) lightbox.close();
   });
 
+  const introDialog = $('#intro-video-dialog');
+  const introPlayer = $('#intro-video-player');
+  const openIntroVideo = (seekSec) => {
+    if (!introDialog || typeof introDialog.showModal !== 'function') {
+      window.open(`/assets/media/mclash-intro.mp4${rev}`, '_blank', 'noopener');
+      return;
+    }
+    if (!introDialog.open) introDialog.showModal();
+    if (introPlayer) {
+      if (typeof seekSec === 'number' && !Number.isNaN(seekSec)) {
+        try { introPlayer.currentTime = seekSec; } catch {}
+      }
+      introPlayer.play?.().catch(() => {});
+    }
+  };
+  $('#open-intro-video')?.addEventListener('click', () => openIntroVideo(0));
+  $('#open-intro-video-inline')?.addEventListener('click', () => openIntroVideo(0));
+  all('[data-video-seek]').forEach(btn => btn.addEventListener('click', () => {
+    openIntroVideo(Number(btn.dataset.videoSeek || 0));
+  }));
+  $('#close-intro-video')?.addEventListener('click', () => introDialog?.close());
+  introDialog?.addEventListener('click', event => {
+    if (event.target === introDialog) introDialog.close();
+  });
+  introDialog?.addEventListener('close', () => {
+    introPlayer?.pause?.();
+  });
+
   const modes = {
     daily: ['SYSTEM PROXY', '常用访问，轻量即开即用。', '适合浏览器、桌面客户端和跟随 macOS 系统代理的应用。开启系统代理并保留国内外智能分流，免管理员密码授权。', '系统代理', ['系统代理开启，TUN 虚拟网卡关闭', '60,000+ 国内域名与网银自动走本地宽带', '可与 :27890 AI 护航专口同时独立运行']],
     deep: ['NATIVE TUN MODE', '全机接管，零死 DNS 残留。', '适合终端命令行与不跟随系统代理的应用。采用定制 mihomo 原生 SCDynamicStore 动态 DNS 与原子切换，虚拟网卡就绪前不断开旧连接。', 'TUN 接管', ['utun 虚拟网卡开启，退出零 DNS 残留', '日常切往深度取消授权可自动无损回退', '全机接管后依然严格执行国内外与场景分流']],
