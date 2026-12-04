@@ -80,7 +80,9 @@ class AiShieldConflictDetector {
       );
     }
 
-    final tcpOccupied = await _tcpProbe('127.0.0.1', port);
+    final tcpOccupied =
+        await _tcpProbe('127.0.0.1', port) ||
+        (!_hasCustomProbes && await _tcpProbe('::1', port));
     if (!tcpOccupied) {
       // 端口上没有任何监听者，说明不存在「外部代理占用」。
       // 此时 bind 探测失败通常是快速重启后的 TIME_WAIT / 端口未完全释放
@@ -135,6 +137,31 @@ class AiShieldConflictDetector {
           hasExternalGuard = true;
         }
       } catch (_) {}
+
+      // macOS 上自家特权核心 `com.follow.mclash.core` 以 root 运行，普通用户 `lsof` 看不到其监听项：
+      // 若未检出任何外部客户端特征且自家特权核心正在运行，判定为自家监听而非外部占用。
+      if (! _hasCustomProbes &&
+          lsofCommandName.isEmpty &&
+          !hasClashVerge &&
+          !hasExternalGuard) {
+        try {
+          final selfPs = await _runProcess('/usr/bin/pgrep', [
+            '-f',
+            'com.follow.mclash.core|FlClashCore',
+          ]);
+          if (selfPs.exitCode == 0 &&
+              selfPs.stdout.toString().trim().isNotEmpty) {
+            return AiPortConflictInfo(
+              hasConflict: false,
+              port: port,
+              ownerLabel: '',
+              hasClashVerge: false,
+              hasExternalGuardProcess: false,
+              suggestedBackupPort: backupPort,
+            );
+          }
+        } catch (_) {}
+      }
     } else if (Platform.isWindows) {
       try {
         int? ownerPid;

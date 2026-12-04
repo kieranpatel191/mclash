@@ -653,7 +653,7 @@ class _ActivePillarWorkspace extends ConsumerWidget {
             ),
           ),
           _kvRow(
-            left: '断网保护期间锁死 AI 域名 DNS（内核 rcode://refused 零外泄）',
+            left: '断网保护期间锁死 AI 流量与防解析泄漏（0ms REJECT + 零真实 IP 返回）',
             right: cfg.strictFailClosed || killEngaged ? '联动生效' : '随总开关停用',
             rightColor:
                 cfg.strictFailClosed || killEngaged ? theme.aqua : theme.muted,

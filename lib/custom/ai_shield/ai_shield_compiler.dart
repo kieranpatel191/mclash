@@ -30,12 +30,16 @@ const List<String> kAiShieldBrowserAuthDomains = [
   'claude.gg',
   'auth.openai.com',
   'auth0.openai.com',
+  'openai.org',
+  'auth.api.openai.org',
+  'api.openai.org',
   'chatgpt.com',
   'openai.com',
 ];
 
 const List<String> kAiShieldBootstrapDomains = [
   '+.openai.com',
+  '+.openai.org',
   '+.chatgpt.com',
   '+.oaistatic.com',
   '+.oaiusercontent.com',

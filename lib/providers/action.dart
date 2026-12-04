@@ -540,7 +540,7 @@ class SetupAction extends _$SetupAction {
         final configuredMixed = ref.read(patchClashConfigProvider).mixedPort;
         final mainConflict = await AiShieldConflictDetector().inspect(
           port: configuredMixed,
-          ownedByMclash: false,
+          ownedByMclash: _core.isPrivilegedHelperActive && isStart,
         );
         if (mainConflict.hasConflict) {
           final aiPort = ref.read(beginnerHomeProvider).aiShield.dedicatedPort;

@@ -862,14 +862,9 @@ String? detectAutoLeakCutoffReason({
   if (report.purity.torOrAbuseFlag == true) {
     return '实测出口 IP 命中 Tor / 高危黑名单污染段';
   }
-  final countries = report.domainChecks
-      .map((c) => c.country?.trim().toUpperCase())
-      .whereType<String>()
-      .where((c) => c.isNotEmpty)
-      .toSet();
-  if (countries.length > 1) {
-    return '检测到核心 AI 域名出现跨国出口 IP 分裂泄露（${countries.join("/")}）';
-  }
+  // 注：主流机场订阅（如 SSRDOG / PPVPN）常在服务端将 OpenAI 与 Claude 分流至不同合规海外落地国（如 JP/KR 或 JP/US）；
+  // 只要上方 `supportedRegion == false` 未命中（即全部属于安全合规海外地区，0 大陆/香港/俄罗斯泄露），
+  // 绝不能因跨合规国解锁而误触发 REJECT 断网锁死导致 Codex / Claude 无法连接，仅在体检评分中做提示扣分。
   if (report.domainChecks.any((c) => c.detail.contains('双栈出口漂移'))) {
     return '检测到 IPv4 / IPv6 双栈出口 IP 漂移泄露';
   }
@@ -2708,25 +2703,40 @@ class AiShieldController {
           !latestCfg.emergencyKillSwitch &&
           (_currentAiLane()?.enable ?? false)) {
         await engageEmergencyKillSwitch(autoReason: autoLeakReason);
-      } else if (latestCfg.allowSameCountryFailover &&
-          report.channelStatus != AiShieldChannelStatus.circuitBroken &&
-          currentExit != null &&
-          currentExit != 'REJECT' &&
-          pinnedName != null &&
-          currentExit != pinnedName &&
-          !report.isFailoverEligible) {
-        runtimeNotifier.quarantineProxy(currentExit);
-        await ref
-            .read(setupActionProvider.notifier)
-            .applyProfileChecked(force: true, silence: true);
-        runtimeNotifier.pushEvent(
-          severity: 'bad',
-          title: '不合格备线已自动隔离熔断',
-          detail: '备线「$currentExit」纯净度未达标，已阻断回落。',
-        );
-        globalState.showNotifier(
-          '备线「$currentExit」纯净度未达标，已自动隔离并触发防漏保护',
-        );
+      } else {
+        final okCountries = report.domainChecks
+            .where((c) => c.supportedRegion == true)
+            .map((c) => c.country?.trim().toUpperCase())
+            .whereType<String>()
+            .where((c) => c.isNotEmpty)
+            .toSet();
+        if (okCountries.length > 1) {
+          runtimeNotifier.pushEvent(
+            severity: 'warn',
+            title: '机场多地区海外分流（${okCountries.join("/")}）· 连接保持畅通',
+            detail: '当前订阅在服务端将不同 AI 平台分流至多个合规海外地区（无国内泄露），Codex / Claude 正常可用；如需单 IP 满分可粘贴独立家宽。',
+          );
+        }
+        if (latestCfg.allowSameCountryFailover &&
+            report.channelStatus != AiShieldChannelStatus.circuitBroken &&
+            currentExit != null &&
+            currentExit != 'REJECT' &&
+            pinnedName != null &&
+            currentExit != pinnedName &&
+            !report.isFailoverEligible) {
+          runtimeNotifier.quarantineProxy(currentExit);
+          await ref
+              .read(setupActionProvider.notifier)
+              .applyProfileChecked(force: true, silence: true);
+          runtimeNotifier.pushEvent(
+            severity: 'bad',
+            title: '不合格备线已自动隔离熔断',
+            detail: '备线「$currentExit」纯净度未达标，已阻断回落。',
+          );
+          globalState.showNotifier(
+            '备线「$currentExit」纯净度未达标，已自动隔离并触发防漏保护',
+          );
+        }
       }
       return report;
     } catch (_) {

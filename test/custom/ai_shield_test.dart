@@ -2152,6 +2152,169 @@ void main() {
         expect(claudeAfter.manualConfirmed, isTrue);
       },
     );
+
+    test(
+      'v0.9.20 Codex connectivity & airport split resilience: pins openai.org OAuth domains, enforces rcode://refused bypass on circuit break, and never false-trips kill-switch on compliant JP/US airport unlock',
+      () async {
+        // 1) Airport compliant JP/US multi-region unlock keeps Codex/Claude alive (null cutoff),
+        //    while any restricted region (HK/CN) still immediately trips kill-switch!
+        final compliantAuditSvc = AiShieldAuditService(
+          portProbe: (_, _) async => true,
+          httpGet: (uri, {required proxyPort, required timeout}) async {
+            if (uri.host == 'api.ipapi.is') {
+              return (
+                statusCode: 200,
+                body: '{"location": {"country_code": "JP"}, "is_datacenter": true}',
+                latencyMs: 30,
+              );
+            }
+            if (uri.host == 'chatgpt.com') {
+              return (
+                statusCode: 200,
+                body: 'ip=198.51.100.200\nloc=US\ncolo=LAX\n',
+                latencyMs: 32,
+              );
+            }
+            return (
+              statusCode: 200,
+              body: 'ip=203.0.113.88\nloc=JP\ncolo=NRT\n',
+              latencyMs: 28,
+            );
+          },
+        );
+        final compliantSplitReport = await compliantAuditSvc.runAudit(
+          port: 27890,
+          currentGroupExit: 'SSRDOG-JP-01',
+          dedicatedIngressEnabled: true,
+          allowAnonymousPurityCheck: true,
+          isNonRuleMode: false,
+        );
+        expect(detectAutoLeakCutoffReason(report: compliantSplitReport), isNull);
+
+        final leakedHkAuditSvc = AiShieldAuditService(
+          portProbe: (_, _) async => true,
+          httpGet: (uri, {required proxyPort, required timeout}) async {
+            if (uri.host == 'api.ipapi.is') {
+              return (
+                statusCode: 200,
+                body: '{"location": {"country_code": "JP"}, "is_datacenter": true}',
+                latencyMs: 30,
+              );
+            }
+            if (uri.host == 'chatgpt.com') {
+              return (
+                statusCode: 200,
+                body: 'ip=203.0.113.99\nloc=HK\ncolo=HKG\n',
+                latencyMs: 18,
+              );
+            }
+            return (
+              statusCode: 200,
+              body: 'ip=203.0.113.88\nloc=JP\ncolo=NRT\n',
+              latencyMs: 28,
+            );
+          },
+        );
+        final leakedHkSplitReport = await leakedHkAuditSvc.runAudit(
+          port: 27890,
+          currentGroupExit: 'SSRDOG-JP-01',
+          dedicatedIngressEnabled: true,
+          allowAnonymousPurityCheck: true,
+          isNonRuleMode: false,
+        );
+        expect(
+          detectAutoLeakCutoffReason(report: leakedHkSplitReport),
+          contains('HK'),
+        );
+
+        // 2) openai.org OAuth domain binding + circuit-break fake-ip-filter rcode://refused enforcement
+        final normalPrepared = await makeRealProfileTask(
+          MakeRealProfileState(
+            profilesPath: '/tmp/mclash-v0920-codex',
+            profileId: 99,
+            rawConfig: {
+              'proxies': [
+                {'name': 'JP-01', 'type': 'socks5', 'server': '198.51.100.88', 'port': 1080},
+              ],
+              'proxy-groups': [
+                {'name': 'PROXY', 'type': 'select', 'proxies': ['JP-01']},
+              ],
+              'dns': {'enable': true, 'enhanced-mode': 'fake-ip'},
+              'rules': ['MATCH,PROXY'],
+            },
+            realPatchConfig: const PatchClashConfig(mode: Mode.rule, tun: Tun(enable: true)),
+            overrideDns: false,
+            appendSystemDns: false,
+            proxyGroups: const [],
+            rules: const [],
+            addedRules: const [],
+            defaultUA: 'MclashTest/0.9.20',
+            lanes: const [
+              ProxyLane(
+                scene: LaneScene.ai,
+                enable: true,
+                target: BeginnerProxyTarget(
+                  groupName: 'PROXY',
+                  proxyName: 'JP-01',
+                  countryCode: 'JP',
+                ),
+              ),
+            ],
+            aiShield: const AiShieldConfig(),
+          ),
+        );
+        final normalDoc = loadYaml(normalPrepared.yaml) as YamlMap;
+        final normalPolicy = (normalDoc['dns'] as YamlMap)['nameserver-policy'] as YamlMap;
+        expect(normalPolicy['+.openai.org'], isNotNull);
+        expect(normalPolicy['+.auth.api.openai.org'], isNotNull);
+        final normalRules = List<String>.from(normalDoc['rules'] as List);
+        expect(normalRules, contains('DOMAIN-SUFFIX,openai.org,Mclash-AI-Ingress'));
+        expect(normalRules, contains('DOMAIN-SUFFIX,auth.api.openai.org,Mclash-AI-Ingress'));
+
+        final brokenPrepared = await makeRealProfileTask(
+          MakeRealProfileState(
+            profilesPath: '/tmp/mclash-v0920-codex',
+            profileId: 99,
+            rawConfig: {
+              'proxies': [
+                {'name': 'JP-01', 'type': 'socks5', 'server': '198.51.100.88', 'port': 1080},
+              ],
+              'proxy-groups': [
+                {'name': 'PROXY', 'type': 'select', 'proxies': ['JP-01']},
+              ],
+              'dns': {'enable': true, 'enhanced-mode': 'fake-ip'},
+              'rules': ['MATCH,PROXY'],
+            },
+            realPatchConfig: const PatchClashConfig(mode: Mode.rule, tun: Tun(enable: true)),
+            overrideDns: false,
+            appendSystemDns: false,
+            proxyGroups: const [],
+            rules: const [],
+            addedRules: const [],
+            defaultUA: 'MclashTest/0.9.20',
+            lanes: const [
+              ProxyLane(
+                scene: LaneScene.ai,
+                enable: true,
+                target: BeginnerProxyTarget(
+                  groupName: 'PROXY',
+                  proxyName: 'JP-01',
+                  countryCode: 'JP',
+                ),
+              ),
+            ],
+            aiShield: const AiShieldConfig(
+              emergencyKillSwitch: true,
+              killSwitchReason: '手动断流测试',
+            ),
+          ),
+        );
+        final brokenDns = (loadYaml(brokenPrepared.yaml) as YamlMap)['dns'] as YamlMap;
+        expect((brokenDns['nameserver-policy'] as YamlMap)['+.chatgpt.com'], 'rcode://refused');
+        expect((brokenDns['nameserver-policy'] as YamlMap)['+.openai.org'], 'rcode://refused');
+        expect(List<String>.from(brokenDns['fake-ip-filter'] as List), isNot(contains('+.chatgpt.com')));
+      },
+    );
   });
 }
 
