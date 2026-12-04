@@ -20,7 +20,6 @@ import (
 	"github.com/metacubex/mihomo/constant/features"
 	cp "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/hub"
-	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
 	LC "github.com/metacubex/mihomo/listener/config"
@@ -175,15 +174,12 @@ func defaultSetupParams() *SetupParams {
 }
 
 func readFile(path string) ([]byte, error) {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return nil, err
-	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-
-	return data, err
+	defer f.Close()
+	return readBoundedFromFile(f, maxProfileConfigBytes)
 }
 
 func updateConfig(params *UpdateParams) error {
@@ -270,11 +266,27 @@ func applyConfig(params *SetupParams) error {
 	defer runLock.Unlock()
 	var err error
 	constant.DefaultTestURL = params.TestURL
-	nextConfig, err := executor.ParseWithPath(filepath.Join(constant.Path.HomeDir(), "config.yaml"))
+	home := constant.Path.HomeDir()
+	cfgPath := filepath.Join(home, "config.yaml")
+	rawBytes, err := readConfigScoped(cfgPath)
 	if err != nil {
 		return err
 	}
-	if err := validatePrivilegedConfigScope(constant.Path.HomeDir(), nextConfig); err != nil {
+	if len(rawBytes) == 0 {
+		return fmt.Errorf("configuration file %s is empty", cfgPath)
+	}
+	rawCfg, err := config.UnmarshalRawConfig(rawBytes)
+	if err != nil {
+		return err
+	}
+	if err := validatePrivilegedRawConfigScope(home, rawCfg); err != nil {
+		return err
+	}
+	nextConfig, err := config.ParseRawConfig(rawCfg)
+	if err != nil {
+		return err
+	}
+	if err := validatePrivilegedConfigScope(home, nextConfig); err != nil {
 		return err
 	}
 	// Restore the same cache-then-app precedence on unpublished selectors.

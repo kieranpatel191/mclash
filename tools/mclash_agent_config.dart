@@ -3,6 +3,32 @@ import 'dart:io';
 
 const _configKeys = ['flutter.config', 'config'];
 const mclashBundleId = 'com.follow.mclash';
+const _restrictedAiCountryCodes = {
+  'CN',
+  'HK',
+  'MO',
+  'RU',
+  'BY',
+  'IR',
+  'KP',
+  'SY',
+  'CU',
+};
+const _supportedAiCustomProtocols = {
+  'socks5',
+  'http',
+  'ssr',
+  'hysteria',
+  'wireguard',
+  'ssh',
+  'anytls',
+  'vless',
+  'vmess',
+  'hysteria2',
+  'trojan',
+  'ss',
+  'tuic',
+};
 
 void main(List<String> args) {
   exitCode = runAgentConfigCli(args);
@@ -82,6 +108,7 @@ void _finishWrite(
   required StringSink stderrSink,
   bool Function()? isAppRunning,
 }) {
+  validateAgentConfigMap(document.config);
   if (!cli.has('write')) {
     stderrSink.writeln('dry-run: add --write to save changes');
     _writeJson(stdoutSink, document.config);
@@ -100,10 +127,98 @@ void _finishWrite(
   stderrSink.writeln('saved: ${document.file.path}');
 }
 
+void validateAgentConfigMap(Map<String, dynamic> config) {
+  final bh = config['beginnerHomeProps'];
+  if (bh is! Map) return;
+  final preferredMode = bh['preferredMode'];
+  if (preferredMode != null &&
+      preferredMode != 'daily' &&
+      preferredMode != 'deep') {
+    throw FormatException(
+      'Invalid beginnerHomeProps.preferredMode "$preferredMode" (expected "daily" or "deep")',
+    );
+  }
+  final aiShield = bh['aiShield'];
+  if (aiShield is Map) {
+    final port = aiShield['dedicatedPort'];
+    if (port != null && (port is! int || port < 1024 || port > 65535)) {
+      throw FormatException(
+        'Invalid beginnerHomeProps.aiShield.dedicatedPort "$port" (expected int in 1024..65535)',
+      );
+    }
+    final customProxies = aiShield['customProxies'];
+    if (customProxies is List) {
+      for (var i = 0; i < customProxies.length; i++) {
+        final item = customProxies[i];
+        if (item is! Map) continue;
+        final cc = (item['countryCode'] as String?)?.trim().toUpperCase();
+        if (cc != null &&
+            cc.isNotEmpty &&
+            _restrictedAiCountryCodes.contains(cc)) {
+          throw FormatException(
+            'Unsupported AI exit region "$cc" at beginnerHomeProps.aiShield.customProxies[$i].countryCode',
+          );
+        }
+        final proto = (item['protocol'] as String?)?.trim().toLowerCase();
+        if (proto != null &&
+            proto.isNotEmpty &&
+            !_supportedAiCustomProtocols.contains(proto)) {
+          throw FormatException(
+            'Unsupported protocol "$proto" at beginnerHomeProps.aiShield.customProxies[$i].protocol',
+          );
+        }
+      }
+    }
+  }
+  final profiles = bh['profiles'];
+  if (profiles is Map) {
+    for (final entry in profiles.entries) {
+      final preset = entry.value;
+      if (preset is! Map) continue;
+      final lanes = preset['lanes'];
+      if (lanes is! List) continue;
+      for (final lane in lanes) {
+        if (lane is! Map || lane['scene'] != 'ai') continue;
+        final target = lane['target'];
+        if (target is! Map) continue;
+        final cc = (target['countryCode'] as String?)?.trim().toUpperCase();
+        if (cc != null &&
+            cc.isNotEmpty &&
+            _restrictedAiCountryCodes.contains(cc)) {
+          throw FormatException(
+            'Unsupported AI exit region "$cc" at beginnerHomeProps.profiles.${entry.key}.lanes(ai).target.countryCode',
+          );
+        }
+      }
+    }
+  }
+}
+
 bool _defaultIsMclashRunning() {
-  if (!Platform.isMacOS && !Platform.isLinux) return false;
-  final res = Process.runSync('/usr/bin/pgrep', ['-x', 'mclash']);
-  return res.exitCode == 0;
+  if (Platform.isWindows) {
+    try {
+      final res = Process.runSync('tasklist', [
+        '/FI',
+        'IMAGENAME eq Mclash.exe',
+        '/NH',
+      ]);
+      if (res.exitCode == 0 &&
+          (res.stdout?.toString().toLowerCase().contains('mclash.exe') ??
+              false)) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+  if (Platform.isMacOS || Platform.isLinux) {
+    for (final candidate in ['mclash', 'Mclash', 'FlClash']) {
+      try {
+        final res = Process.runSync('pgrep', ['-x', candidate]);
+        if (res.exitCode == 0) return true;
+      } catch (_) {}
+    }
+  }
+  return false;
 }
 
 File resolveAgentConfigFile({String? explicitPath, String? homeOverride}) {
@@ -235,6 +350,8 @@ Map<String, Object?> buildAgentConfigSchema() => {
     'beginnerHomeProps.profiles.<profileId>.daily.failoverTargets',
     'beginnerHomeProps.preferredMode',
     'beginnerHomeProps.tunBypassIntranet',
+    'beginnerHomeProps.modules',
+    'beginnerHomeProps.onboardingDismissed',
     'beginnerHomeProps.recommendations',
     'beginnerHomeProps.aiShield.dedicatedIngressEnabled',
     'beginnerHomeProps.aiShield.dedicatedPort',
@@ -244,8 +361,11 @@ Map<String, Object?> buildAgentConfigSchema() => {
     'beginnerHomeProps.aiShield.pinBrowserAuthDomains',
     'beginnerHomeProps.aiShield.blockAgentTelemetryDomains',
     'beginnerHomeProps.aiShield.autoVerifyPurityOnSwitch',
+    'beginnerHomeProps.aiShield.allowAnonymousPurityCheck',
     'beginnerHomeProps.aiShield.allowSameCountryFailover',
     'beginnerHomeProps.aiShield.autoHandoverOnProfileSwitch',
+    'beginnerHomeProps.aiShield.standaloneBootstrapProfileId',
+    'beginnerHomeProps.aiShield.startedStandaloneByAiShield',
     'beginnerHomeProps.aiShield.customProxies',
   ],
   'recommendationItem': {
@@ -281,12 +401,14 @@ Map<String, Object?> buildAgentConfigSchema() => {
     'autoVerifyPurityOnSwitch': 'bool (default true)',
     'allowAnonymousPurityCheck': 'bool (default true)',
     'autoHandoverOnProfileSwitch': 'bool (default true)',
+    'standaloneBootstrapProfileId': 'nullable int (managed bootstrap profile ID when running without airport subscription)',
+    'startedStandaloneByAiShield': 'bool (default false, whether core session was initiated solely by standalone AI Shield)',
     'customProxies': 'AiCustomProxyEntry[]',
   },
   'aiCustomProxyEntry': {
     'id': 'string',
     'name': 'string (IP-free display name)',
-    'protocol': 'socks5 | http | anytls | vless | vmess | hysteria2 | trojan | ss | tuic',
+    'protocol': 'socks5 | http | ssr | hysteria | wireguard | ssh | anytls | vless | vmess | hysteria2 | trojan | ss | tuic',
     'countryCode': '2-letter ISO code (e.g. US, JP, SG, GB)',
     'relayViaDailyProxy': 'bool (chain via Mclash-AI-Relay dialer-proxy)',
     'proxyConfig': 'Mihomo outbound map (server, port, username/password/uuid, etc.)',

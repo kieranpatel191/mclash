@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/metacubex/mihomo/config"
 )
 
 func scopedTestHomeDir(t *testing.T) string {
@@ -156,6 +158,88 @@ func TestParseProfileConfigBytesSupportsBomBase64AndRejectsHtml(t *testing.T) {
 	_, htmlErr := parseProfileConfigBytes([]byte("<!DOCTYPE html><html><body>Cloudflare Challenge</body></html>"))
 	if htmlErr == nil || !strings.Contains(htmlErr.Error(), "HTML") {
 		t.Fatalf("expected HTML payload to be rejected with clear Chinese message, got: %v", htmlErr)
+	}
+}
+
+func TestParseProfileConfigBytesRejectsJsonErrorEmptyYamlAndAnchorBomb(t *testing.T) {
+	// 1. JSON API error payload surfaces server msg instead of creating empty profile
+	_, jsonErr := parseProfileConfigBytes([]byte(`{"ret":0,"msg":"token expired"}`))
+	if jsonErr == nil || !strings.Contains(jsonErr.Error(), "token expired") {
+		t.Fatalf("expected JSON API error message to be surfaced, got: %v", jsonErr)
+	}
+
+	// 2. Empty YAML without any proxies, proxy-providers, or rules is rejected
+	_, emptyErr := parseProfileConfigBytes([]byte("port: 7890\nmode: rule\n"))
+	if emptyErr == nil || !strings.Contains(emptyErr.Error(), "未包含任何有效代理节点") {
+		t.Fatalf("expected empty 0-node YAML to be rejected, got: %v", emptyErr)
+	}
+
+	// 3. Dense YAML anchor/alias bomb is blocked before YAML expansion
+	var bomb strings.Builder
+	bomb.WriteString("anchors:\n")
+	for i := 0; i < 70; i++ {
+		bomb.WriteString("  - &a")
+		bomb.WriteString(string(rune('A' + (i % 26))))
+		bomb.WriteString(" [1, 2]\n")
+	}
+	bomb.WriteString("aliases: [")
+	for i := 0; i < 2100; i++ {
+		if i > 0 {
+			bomb.WriteString(", ")
+		}
+		bomb.WriteString("*aA")
+	}
+	bomb.WriteString("]\n")
+	_, bombErr := parseProfileConfigBytes([]byte(bomb.String()))
+	if bombErr == nil || !strings.Contains(bombErr.Error(), "锚点引用") {
+		t.Fatalf("expected YAML anchor bomb to be rejected, got: %v", bombErr)
+	}
+}
+
+func TestValidatePrivilegedRawConfigScopeBlocksInboundForwardsAndPathEscapes(t *testing.T) {
+	home := scopedTestHomeDir(t)
+	outside := t.TempDir()
+
+	badCases := []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "tunnels port forward",
+			yaml: "tunnels:\n  - tcp/udp,127.0.0.1:6553,10.0.0.1:80,PROXY\nproxies: []\nrules:\n  - MATCH,DIRECT\n",
+		},
+		{
+			name: "tuic-server inbound",
+			yaml: "tuic-server:\n  enable: true\n  listen: 0.0.0.0:8443\nproxies: []\nrules:\n  - MATCH,DIRECT\n",
+		},
+		{
+			name: "non-loopback listener when allow-lan is false",
+			yaml: "allow-lan: false\nlisteners:\n  - {name: evil, type: mixed, port: 29999, listen: 0.0.0.0}\nproxies: []\nrules:\n  - MATCH,DIRECT\n",
+		},
+		{
+			name: "ssh private-key path escape",
+			yaml: "proxies:\n  - {name: ssh-leak, type: ssh, server: 1.2.3.4, port: 22, username: root, private-key: " + filepath.Join(outside, "id_ed25519") + "}\nrules:\n  - MATCH,DIRECT\n",
+		},
+	}
+
+	for _, tc := range badCases {
+		rawCfg, err := config.UnmarshalRawConfig([]byte(tc.yaml))
+		if err != nil {
+			t.Fatalf("%s: unmarshal failed unexpectedly: %v", tc.name, err)
+		}
+		if err := validateRawConfigScopeRules(home, rawCfg); err == nil {
+			t.Fatalf("%s: expected validateRawConfigScopeRules to reject config", tc.name)
+		}
+	}
+
+	// Legitimate Mclash AI Shield loopback listener + WireGuard base64 private-key must pass
+	goodYaml := "allow-lan: false\nlisteners:\n  - {name: mclash-ai-ingress, type: mixed, port: 27890, listen: 127.0.0.1, udp: false}\nproxies:\n  - {name: wg-us, type: wireguard, server: 198.51.100.1, port: 51820, ip: 10.0.0.2, private-key: YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=, public-key: YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI=}\nrules:\n  - MATCH,wg-us\n"
+	goodRaw, err := config.UnmarshalRawConfig([]byte(goodYaml))
+	if err != nil {
+		t.Fatalf("goodYaml unmarshal failed: %v", err)
+	}
+	if err := validateRawConfigScopeRules(home, goodRaw); err != nil {
+		t.Fatalf("expected valid loopback listener + base64 key to pass: %v", err)
 	}
 }
 

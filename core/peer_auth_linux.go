@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -39,6 +41,18 @@ func authorizePeer(conn io.ReadWriteCloser) error {
 	}
 	if parentPid <= 1 || cred.Pid != parentPid {
 		return fmt.Errorf("peer pid=%d does not match parent pid=%d", cred.Pid, parentPid)
+	}
+	if selfExe, err := os.Executable(); err == nil {
+		if selfResolved, err := filepath.EvalSymlinks(selfExe); err == nil {
+			peerExe, perr := os.Readlink(fmt.Sprintf("/proc/%d/exe", cred.Pid))
+			if perr != nil {
+				return fmt.Errorf("failed to inspect peer executable for pid=%d: %w", cred.Pid, perr)
+			}
+			peerExe = strings.TrimSuffix(peerExe, " (deleted)")
+			if filepath.Dir(peerExe) != filepath.Dir(selfResolved) {
+				return fmt.Errorf("peer executable %q is not co-installed with %q", peerExe, selfResolved)
+			}
+		}
 	}
 	return nil
 }

@@ -1,7 +1,7 @@
 # Mclash 系统高层架构设计（HLD · 权威规范）
 
-**文档状态**：Living Canonical Architecture（基线版本 `0.9.2+2026113001` / 内核 `mihomo v1.19.34-mclash.1`）  
-**关联文档**：[产品需求文档 PRD](PRD.zh-CN.md) · [源码模块地图](ARCHITECTURE.zh-CN.md) · [内核锁定与补丁契约](../../core/ENGINE.md) · [上游无损升级规范](UPSTREAM-UPGRADE-STRATEGY.zh-CN.md)
+**文档状态**：Living Canonical Architecture（基线版本 `0.9.16+2026120302` / 内核 `mihomo v1.19.34-mclash.1`）  
+**关联文档**：[产品需求文档 PRD](PRD.zh-CN.md) · [分层架构详解](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md) · [源码模块地图](ARCHITECTURE.zh-CN.md) · [内核锁定与补丁契约](../../core/ENGINE.md) · [上游无损升级规范](UPSTREAM-UPGRADE-STRATEGY.zh-CN.md)
 
 ---
 
@@ -69,7 +69,8 @@ flowchart TB
 3. **版本字节级强一致**：`MacosCoreHelper.isReady()` 每次校验目录/文件无附加 ACL、无组/其他写权限，并用 `/usr/bin/cmp -s` 比对随包核心与已安装 Helper 字节完全一致；客户端升级内核后下次启动深度代理自动平滑更新 Helper。
 4. **双向安全边界**：
    - **父进程 XNU 代码签名鉴权**：特权 Helper 启动后校验父进程及 IPC 对端的签名身份，拒绝非官方 Mclash 客户端借壳提权；
-   - **目录范围限制（`os.Root`）**：内核 `deleteFile` 等文件操作限制在已初始化 `homeDir` 的 `profiles/` 与 `scripts/` 子树内，阻断任意路径越权删除。
+   - **目录与特权配置范围限制（`os.Root` + `validatePrivilegedRawConfigScope`）**：内核配置读取、订阅侧载与临时校验文件（统一限定在 `<homeDir>/temp`）全部走 `os.Root` 沙箱，拒绝符号链接、Windows NTFS Junction 重解析点、越界证书/私钥路径以及 `tunnels` / `tuic-server` / `iptables` 等任意入站转发原语。
+5. **Windows 独立特权服务安全边界**（`services/helper`）：`MclashHelperService.exe` 通过 PowerShell UTF-16LE `-EncodedCommand` 安全提权安装并锁定二进制与 `%PROGRAMDATA%\com.follow.mclash\helper.secret` 的交互式用户 DACL（拒绝重解析点与硬链接劫持），并在运行期双重校验 `FlClashCore.exe` 同目录路径与 SHA-256 哈希。
 
 ### 2.3 APFS 数据目录继承 ACL（根治 `root` 文件属主污染）
 当特权核心（`euid=0`）运行时，其写入的 `cache.db` 与远程下载的 `.mrs` 规则集文件属主为 `root`。若无额外保护，切回普通权限日常代理后会出现更新订阅/规则集 `Permission denied`。
@@ -136,7 +137,7 @@ sequenceDiagram
 2. 合成桌面/移动 `tun` 参数，注入 `auto-detect-interface: true` 与平台默认 `dns-mode`；
 3. 遍历当前订阅启用的 `ProxyLane`：
    - 名称冲突避让：若订阅已存在同名组或 `rule-provider`，自动追加递增后缀并将实际生效路由名回传 `activeLaneRoutesProvider`；
-   - 节点存在性校验：检查目标节点是否存在于静态 `proxies`、代理组或可加载 `proxy-providers`（provider-only 订阅采用精确正则 `^escaped$` 过滤），失效节点自动降级为 `['DIRECT']`；
+   - 节点存在性校验：检查目标节点是否存在于静态 `proxies`、代理组或可加载 `proxy-providers`（provider-only 订阅采用精确正则 `^escaped$` 过滤）；流媒体等常规专线失效节点自动降级为 `['DIRECT']`，而 **`LaneScene.ai`（AI 护航）严格执行 Fail-Closed**：绑定节点不可用或触发熔断时锁定 `['REJECT']` + DNS `rcode://refused`（绝不降级 `DIRECT`），同时剥离订阅原始输入中的高危入站键并按需挂载 `127.0.0.1:27890` 禁 UDP 专口与 `Mclash-AI-Relay` 两跳拨号链；
    - 规则前置注入：将专线自定义域名与 `RULE-SET` 插入通用规则最前方；若 `tun.enable` 且配置缺失 `sniffer`，自动补齐 TLS/HTTP/QUIC 域名嗅探以保障 Fake-IP/TUN 命中率。
 
 ---

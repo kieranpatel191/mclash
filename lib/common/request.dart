@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
@@ -14,6 +15,9 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 
 class Request {
+  static const int maxSubscriptionBytes = 16 * 1024 * 1024;
+  static const int _maxRedirects = 5;
+
   late final Dio dio;
   late final Dio _clashDio;
   String? userAgent;
@@ -33,10 +37,171 @@ class Request {
     );
   }
 
+  @visibleForTesting
+  static bool isPrivateOrLoopbackHost(String rawHost) {
+    final h = rawHost.trim().toLowerCase().replaceAll(RegExp(r'^\[|\]$'), '');
+    if (h.isEmpty ||
+        h == 'localhost' ||
+        h.endsWith('.localhost') ||
+        h.endsWith('.local')) {
+      return true;
+    }
+    final ip = InternetAddress.tryParse(h);
+    if (ip == null) return false;
+    if (ip.isLoopback || ip.isLinkLocal) return true;
+    final b = ip.rawAddress;
+    if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
+      return b[0] == 0 ||
+          b[0] == 10 ||
+          b[0] == 127 ||
+          (b[0] == 100 && (b[1] & 0xC0) == 64) ||
+          (b[0] == 169 && b[1] == 254) ||
+          (b[0] == 172 && (b[1] & 0xF0) == 16) ||
+          (b[0] == 192 && b[1] == 168);
+    }
+    if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+      return (b[0] & 0xFE) == 0xFC;
+    }
+    return false;
+  }
+
+  Future<String?> _detectActiveOsSystemProxyDirective() async {
+    try {
+      if (Platform.isMacOS) {
+        final res = await Process.run('/usr/sbin/scutil', const [
+          '--proxy',
+        ]).timeout(const Duration(milliseconds: 600));
+        if (res.exitCode == 0) {
+          final text = res.stdout.toString();
+          String? pickField(String key) => RegExp(
+            '^\\s*$key\\s*:\\s*(\\S+)\\s*\$',
+            multiLine: true,
+          ).firstMatch(text)?.group(1);
+          if (pickField('HTTPSEnable') == '1') {
+            final h = pickField('HTTPSProxy');
+            final p = int.tryParse(pickField('HTTPSPort') ?? '');
+            if (h != null && h.isNotEmpty && p != null && p > 0 && p <= 65535) {
+              return 'PROXY $h:$p';
+            }
+          }
+          if (pickField('HTTPEnable') == '1') {
+            final h = pickField('HTTPProxy');
+            final p = int.tryParse(pickField('HTTPPort') ?? '');
+            if (h != null && h.isNotEmpty && p != null && p > 0 && p <= 65535) {
+              return 'PROXY $h:$p';
+            }
+          }
+        }
+      } else if (Platform.isWindows) {
+        final res = await Process.run('reg.exe', const [
+          'query',
+          r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings',
+        ]).timeout(const Duration(milliseconds: 800));
+        if (res.exitCode == 0) {
+          final text = res.stdout.toString();
+          final enabled = RegExp(
+            r'ProxyEnable\s+REG_DWORD\s+0x0*1\b',
+            caseSensitive: false,
+          ).hasMatch(text);
+          final serverMatch = RegExp(
+            r'ProxyServer\s+REG_SZ\s+([^\r\n]+)',
+            caseSensitive: false,
+          ).firstMatch(text);
+          if (enabled && serverMatch != null) {
+            var raw = serverMatch.group(1)!.trim();
+            if (raw.contains('=')) {
+              for (final seg in raw.split(';')) {
+                if (seg.toLowerCase().startsWith('https=') ||
+                    seg.toLowerCase().startsWith('http=')) {
+                  raw = seg.split('=').last.trim();
+                  break;
+                }
+              }
+            }
+            raw = raw.replaceFirst(RegExp(r'^https?://', caseSensitive: false), '');
+            if (RegExp(r'^[A-Za-z0-9.\[\]:-]+:\d{1,5}$').hasMatch(raw)) {
+              return 'PROXY $raw';
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Response<Uint8List>> _fetchBoundedBytes(
+    Dio clientDio,
+    Uri initialUri, {
+    required bool blockPrivateRedirects,
+  }) async {
+    var currentUri = initialUri;
+    for (var hop = 0; hop <= _maxRedirects; hop++) {
+      final streamResp = await clientDio.getUri<ResponseBody>(
+        currentUri,
+        options: Options(
+          responseType: ResponseType.stream,
+          followRedirects: false,
+          validateStatus: (status) =>
+              status != null && status >= 200 && status < 400,
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 25),
+        ),
+      );
+      final status = streamResp.statusCode ?? 0;
+      if (status >= 300 && status < 400) {
+        await streamResp.data?.stream.drain<void>().catchError((_) {});
+        final loc = streamResp.headers.value(HttpHeaders.locationHeader);
+        if (loc == null || loc.trim().isEmpty || hop == _maxRedirects) {
+          throw DioException.badResponse(
+            statusCode: status,
+            requestOptions: streamResp.requestOptions,
+            response: streamResp,
+          );
+        }
+        final nextUri = currentUri.resolve(loc.trim());
+        if ((nextUri.scheme != 'http' && nextUri.scheme != 'https') ||
+            (blockPrivateRedirects && isPrivateOrLoopbackHost(nextUri.host))) {
+          throw const FormatException('订阅重定向目标指向不安全的内网或本地地址，已拦截');
+        }
+        currentUri = nextUri;
+        continue;
+      }
+
+      final body = streamResp.data;
+      if (body == null) {
+        return Response<Uint8List>(
+          data: Uint8List(0),
+          headers: streamResp.headers,
+          requestOptions: streamResp.requestOptions,
+          statusCode: streamResp.statusCode,
+          statusMessage: streamResp.statusMessage,
+        );
+      }
+      final builder = BytesBuilder(copy: false);
+      var total = 0;
+      await for (final chunk in body.stream) {
+        total += chunk.length;
+        if (total > maxSubscriptionBytes) {
+          throw const FormatException('订阅文件体积超过 16MB 安全上限');
+        }
+        builder.add(chunk);
+      }
+      return Response<Uint8List>(
+        data: builder.takeBytes(),
+        headers: streamResp.headers,
+        requestOptions: streamResp.requestOptions,
+        statusCode: streamResp.statusCode,
+        statusMessage: streamResp.statusMessage,
+      );
+    }
+    throw currentAppLocalizations.networkException;
+  }
+
   Future<Response<Uint8List>> _fetchBytesWithProxyRule(
-    String url,
-    String Function(Uri) proxyResolver,
-  ) async {
+    Uri initialUri,
+    String Function(Uri) proxyResolver, {
+    required bool blockPrivateRedirects,
+  }) async {
     final dioInstance = Dio();
     try {
       dioInstance.httpClientAdapter = IOHttpClientAdapter(
@@ -50,13 +215,10 @@ class Request {
           return client;
         },
       );
-      return await dioInstance.get<Uint8List>(
-        url,
-        options: Options(
-          responseType: ResponseType.bytes,
-          sendTimeout: const Duration(seconds: 15),
-          receiveTimeout: const Duration(seconds: 25),
-        ),
+      return await _fetchBoundedBytes(
+        dioInstance,
+        initialUri,
+        blockPrivateRedirects: blockPrivateRedirects,
       );
     } finally {
       dioInstance.close(force: true);
@@ -65,56 +227,75 @@ class Request {
 
   Future<Response<Uint8List>> getFileResponseForUrl(String url) async {
     final cleanUrl = url.trim();
+    final uri = Uri.tryParse(cleanUrl);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      throw const FormatException('订阅链接格式无效，请输入完整的 http:// 或 https:// 地址');
+    }
+    final blockPrivateRedirects = !isPrivateOrLoopbackHost(uri.host);
     try {
-      return await _clashDio.get<Uint8List>(
-        cleanUrl,
-        options: Options(
-          responseType: ResponseType.bytes,
-          sendTimeout: const Duration(seconds: 15),
-          receiveTimeout: const Duration(seconds: 25),
-        ),
+      return await _fetchBoundedBytes(
+        _clashDio,
+        uri,
+        blockPrivateRedirects: blockPrivateRedirects,
       );
+    } on FormatException {
+      rethrow;
     } catch (e) {
-      commonPrint.log('getFileResponseForUrl primary error ${e.toString()}');
+      commonPrint.log(
+        'getFileResponseForUrl primary error (${uri.scheme}://${uri.host}): ${e.runtimeType}',
+      );
       final isHttpStatusError =
           e is DioException && e.type == DioExceptionType.badResponse;
-      if (!isHttpStatusError) {
-        final uri = Uri.tryParse(cleanUrl);
-        if (uri != null &&
-            uri.host != localhost &&
-            uri.host != '127.0.0.1' &&
-            uri.host != '::1') {
-          var isStarted = false;
-          try {
-            isStarted = globalState.container.read(isStartProvider);
-          } catch (_) {}
+      if (!isHttpStatusError && blockPrivateRedirects) {
+        var isStarted = false;
+        var strictAiFailClosed = false;
+        try {
+          isStarted = globalState.container.read(isStartProvider);
+          final bh = globalState.container.read(beginnerHomeProvider);
+          final profileId = globalState.container.read(currentProfileIdProvider);
+          final activeLanes = profileId != null
+              ? (bh.profiles[profileId.toString()]?.lanes ?? const <ProxyLane>[])
+              : const <ProxyLane>[];
+          final aiEnabled = activeLanes.any(
+            (l) => l.scene == LaneScene.ai && l.enable,
+          );
+          strictAiFailClosed = aiEnabled && bh.aiShield.strictFailClosed;
+        } catch (_) {}
 
-          // 多环境自适应兜底：
-          // 1) 若当前 Mclash 已启动但旧节点失效导致走代理超时，自动回退本机 DIRECT 再试一次；
-          // 2) 若当前 Mclash 未启动且直连拉取海外订阅被阻断，自动尝试系统环境变量代理（如正在运行的外部梯子）。
-          final fallbackRules = <String Function(Uri)>[
-            if (isStarted)
-              (_) => 'DIRECT'
-            else ...[
-              (u) {
-                final envProxy = HttpClient.findProxyFromEnvironment(u);
-                return envProxy.isNotEmpty ? envProxy : 'DIRECT';
-              },
-            ],
-          ];
-          for (final rule in fallbackRules) {
-            final probeRule = rule(uri);
-            if (!isStarted && probeRule == 'DIRECT') continue;
-            try {
-              commonPrint.log(
-                'getFileResponseForUrl retrying via fallback route ($probeRule)',
-              );
-              return await _fetchBytesWithProxyRule(cleanUrl, rule);
-            } catch (retryErr) {
-              commonPrint.log(
-                'getFileResponseForUrl fallback ($probeRule) error $retryErr',
-              );
-            }
+        final fallbackDirectives = <String>[];
+        if (isStarted) {
+          if (!strictAiFailClosed) {
+            fallbackDirectives.add('DIRECT');
+          }
+        } else {
+          final envProxy = HttpClient.findProxyFromEnvironment(uri);
+          if (envProxy.isNotEmpty && envProxy != 'DIRECT') {
+            fallbackDirectives.add(envProxy);
+          }
+          final osProxy = await _detectActiveOsSystemProxyDirective();
+          if (osProxy != null && !fallbackDirectives.contains(osProxy)) {
+            fallbackDirectives.add(osProxy);
+          }
+        }
+
+        for (final directive in fallbackDirectives) {
+          try {
+            commonPrint.log(
+              'getFileResponseForUrl retrying via fallback route ($directive)',
+            );
+            return await _fetchBytesWithProxyRule(
+              uri,
+              (_) => directive,
+              blockPrivateRedirects: blockPrivateRedirects,
+            );
+          } on FormatException {
+            rethrow;
+          } catch (retryErr) {
+            commonPrint.log(
+              'getFileResponseForUrl fallback ($directive) error ${retryErr.runtimeType}',
+            );
           }
         }
       }
@@ -228,8 +409,8 @@ class Request {
       final programData =
           Platform.environment['PROGRAMDATA'] ?? r'C:\ProgramData';
       final candidates = <File>[
-        File('$exeDir\\helper.secret'),
         File('$programData\\com.follow.mclash\\helper.secret'),
+        File('$exeDir\\helper.secret'),
       ];
       for (final secretFile in candidates) {
         if (await secretFile.exists()) {

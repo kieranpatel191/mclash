@@ -269,11 +269,6 @@ mod win_sec {
 fn secret_file_path() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                return dir.join("helper.secret");
-            }
-        }
         let program_data =
             std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
         PathBuf::from(program_data)
@@ -307,20 +302,30 @@ fn init_or_generate_auth_secret() -> String {
     #[cfg(target_os = "windows")]
     {
         if let Some(parent) = path.parent() {
-            if win_sec::has_reparse_point(parent) || win_sec::has_reparse_point(&path) {
+            let _ = std::fs::create_dir_all(parent);
+            if win_sec::has_reparse_point(parent) || win_sec::apply_interactive_only_dacl(parent, true).is_err() {
                 return secret;
             }
         }
+        // Remove any pre-existing file/hardlink before creating fresh inside the SYSTEM-protected parent dir,
+        // so the newly created file immediately inherits the protected SY/BA/IU-read-only DACL at creation time.
+        let _ = std::fs::remove_file(&path);
+        if win_sec::has_reparse_point(&path) {
+            return secret;
+        }
         let mut opts = OpenOptions::new();
-        opts.create(true)
+        opts.create_new(true)
             .write(true)
-            .truncate(true)
             .custom_flags(win_sec::FILE_FLAG_OPEN_REPARSE_POINT);
         if let Ok(mut f) = opts.open(&path) {
-            let _ = f.write_all(secret.as_bytes());
-            let _ = f.sync_all();
+            if win_sec::apply_interactive_only_dacl(&path, false).is_ok() {
+                let _ = f.write_all(secret.as_bytes());
+                let _ = f.sync_all();
+            } else {
+                drop(f);
+                let _ = std::fs::remove_file(&path);
+            }
         }
-        let _ = win_sec::apply_interactive_only_dacl(&path, false);
     }
     #[cfg(not(target_os = "windows"))]
     {

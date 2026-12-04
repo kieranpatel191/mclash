@@ -43,18 +43,45 @@ class SmartProxyProbeStore extends Notifier<List<SmartProxyProbeSample>> {
         : next;
     unawaited(ref.read(smartProxyProbeRepositoryProvider).put(sample));
   }
+
+  void addAll(List<SmartProxyProbeSample> samples) {
+    if (samples.isEmpty) return;
+    final next = [...state, ...samples];
+    state = next.length > _maxSamples
+        ? next.sublist(next.length - _maxSamples)
+        : next;
+    unawaited(ref.read(smartProxyProbeRepositoryProvider).putAll(samples));
+  }
 }
 
 class SmartProxyProbeRepository {
+  static const _pruneInterval = Duration(minutes: 15);
   final SmartProxyProbeRecordsDao dao;
   final DateTime Function() clock;
+  DateTime? _lastPrunedAt;
 
-  const SmartProxyProbeRepository(this.dao, {this.clock = DateTime.now});
+  SmartProxyProbeRepository(this.dao, {this.clock = DateTime.now});
+
+  Future<void> _pruneIfNeeded() async {
+    final now = clock();
+    final last = _lastPrunedAt;
+    if (last != null && now.difference(last).abs() < _pruneInterval) {
+      return;
+    }
+    _lastPrunedAt = now;
+    await dao.deleteBefore(now.subtract(_retention));
+  }
 
   Future<int> put(SmartProxyProbeSample sample) async {
     final id = await dao.put(sample.toCompanion());
-    await dao.deleteBefore(clock().subtract(_retention));
+    await _pruneIfNeeded();
     return id;
+  }
+
+  Future<void> putAll(List<SmartProxyProbeSample> samples) async {
+    if (samples.isEmpty) return;
+    await dao.putAll([for (final sample in samples) sample.toCompanion()]);
+    await _pruneIfNeeded();
   }
 
   Future<List<SmartProxyProbeSample>> queryWindow({
@@ -243,7 +270,9 @@ class SmartProxyProbeController {
         testUrl: testUrl,
       );
       samples.add(sample);
-      ref.read(smartProxyProbeStoreProvider.notifier).add(sample);
+    }
+    if (samples.isNotEmpty) {
+      ref.read(smartProxyProbeStoreProvider.notifier).addAll(samples);
     }
     await _maybeFastFailover(plan, samples, now, generation);
   }

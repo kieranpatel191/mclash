@@ -164,6 +164,94 @@ void main() {
       expect(recommendation.decision, SmartProxyDecisionType.fastFailover);
       expect(recommendation.recommended?.candidate.proxyName, 'JP Backup');
     });
+
+    test('creates idx_probe_created_at index, batches putAll, and throttles retention pruning', () async {
+      final indexes = await database
+          .customSelect("PRAGMA index_list('smart_proxy_probe_records')")
+          .get();
+      final indexNames = indexes.map((r) => r.read<String>('name')).toSet();
+      expect(indexNames, contains('idx_probe_created_at'));
+
+      var fakeNow = DateTime(2026, 6, 13, 12, 0);
+      final repository = SmartProxyProbeRepository(
+        database.smartProxyProbeRecordsDao,
+        clock: () => fakeNow,
+      );
+      const candidate = SmartProxyCandidate(
+        profileId: 'p-batch',
+        groupName: 'Auto',
+        proxyName: 'US-01',
+        countryCode: 'US',
+      );
+
+      // Seed an expired 20-day-old row directly in DAO after initial batch triggers first prune
+      await repository.putAll([
+        SmartProxyProbeSample.delay(
+          candidate: candidate,
+          eventType: SmartProxyProbeEventType.manualTest,
+          delayMs: 65,
+          createdAt: fakeNow,
+        ),
+        SmartProxyProbeSample.delay(
+          candidate: candidate,
+          eventType: SmartProxyProbeEventType.manualTest,
+          delayMs: 71,
+          createdAt: fakeNow.add(const Duration(seconds: 1)),
+        ),
+      ]);
+
+      await database.smartProxyProbeRecordsDao.put(
+        _record(
+          profileId: 'p-batch',
+          countryCode: 'US',
+          proxyName: 'expired-within-throttle',
+          delayMs: 120,
+          createdAt: fakeNow.subtract(const Duration(days: 20)),
+        ),
+      );
+
+      // Within 15-minute throttle window, putAll does not re-scan/delete
+      fakeNow = fakeNow.add(const Duration(minutes: 5));
+      await repository.putAll([
+        SmartProxyProbeSample.delay(
+          candidate: candidate,
+          eventType: SmartProxyProbeEventType.manualTest,
+          delayMs: 68,
+          createdAt: fakeNow,
+        ),
+      ]);
+      final withinThrottle = await database.smartProxyProbeRecordsDao
+          .queryWindow(
+            profileId: 'p-batch',
+            countryCode: 'US',
+            since: fakeNow.subtract(const Duration(days: 30)),
+          );
+      expect(
+        withinThrottle.any((r) => r.proxyName == 'expired-within-throttle'),
+        isTrue,
+      );
+
+      // Past 15-minute throttle window, next write prunes expired rows cleanly
+      fakeNow = fakeNow.add(const Duration(minutes: 16));
+      await repository.putAll([
+        SmartProxyProbeSample.delay(
+          candidate: candidate,
+          eventType: SmartProxyProbeEventType.manualTest,
+          delayMs: 64,
+          createdAt: fakeNow,
+        ),
+      ]);
+      final afterWindow = await database.smartProxyProbeRecordsDao.queryWindow(
+        profileId: 'p-batch',
+        countryCode: 'US',
+        since: fakeNow.subtract(const Duration(days: 30)),
+      );
+      expect(
+        afterWindow.any((r) => r.proxyName == 'expired-within-throttle'),
+        isFalse,
+      );
+      expect(afterWindow, hasLength(4));
+    });
   });
 }
 

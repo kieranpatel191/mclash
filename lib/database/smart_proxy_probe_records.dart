@@ -9,6 +9,10 @@ part of 'database.dart';
   name: 'idx_probe_profile_proxy_time',
   columns: {#profileId, #groupName, #proxyName, #createdAt},
 )
+@TableIndex(
+  name: 'idx_probe_created_at',
+  columns: {#createdAt},
+)
 class SmartProxyProbeRecords extends Table {
   @override
   String get tableName => 'smart_proxy_probe_records';
@@ -45,6 +49,13 @@ class SmartProxyProbeRecordsDao extends DatabaseAccessor<Database>
 
   Future<int> put(SmartProxyProbeRecordsCompanion record) {
     return into(smartProxyProbeRecords).insert(record);
+  }
+
+  Future<void> putAll(List<SmartProxyProbeRecordsCompanion> records) async {
+    if (records.isEmpty) return;
+    await batch((b) {
+      b.insertAll(smartProxyProbeRecords, records);
+    });
   }
 
   Future<List<SmartProxyProbeRecord>> queryWindow({

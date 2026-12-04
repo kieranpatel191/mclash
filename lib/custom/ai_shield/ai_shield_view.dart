@@ -56,6 +56,9 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
           if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
             return;
           }
+          if (!ref.read(aiShieldLiveSummaryProvider).enabled) {
+            return;
+          }
           unawaited(_sampleHostOnce());
         });
         _leakWatchdogTimer = Timer.periodic(const Duration(seconds: 180), (_) {

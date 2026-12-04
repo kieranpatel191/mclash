@@ -76,6 +76,11 @@ class _Repository extends SmartProxyProbeRepository {
   }
 
   @override
+  Future<void> putAll(List<SmartProxyProbeSample> samples) async {
+    written.addAll(samples);
+  }
+
+  @override
   Future<SmartProxyRecommendation> recommend(
     SmartProxyRecommendationRequest request,
     SmartProxyScorer scorer,

@@ -452,6 +452,8 @@ abstract class AiShieldConfig with _$AiShieldConfig {
     @Default(true) bool autoVerifyPurityOnSwitch,
     @Default(true) bool allowAnonymousPurityCheck,
     @Default(true) bool autoHandoverOnProfileSwitch,
+    int? standaloneBootstrapProfileId,
+    @Default(false) bool startedStandaloneByAiShield,
     @Default(<AiCustomProxyEntry>[]) List<AiCustomProxyEntry> customProxies,
   }) = _AiShieldConfig;
 
@@ -504,6 +506,14 @@ abstract class AiShieldConfig with _$AiShieldConfig {
         ? rawKillReason.trim()
         : null;
 
+    final rawBootstrapId = json['standaloneBootstrapProfileId'];
+    final parsedBootstrapId = switch (rawBootstrapId) {
+      final int v => v,
+      final num v => v.toInt(),
+      final String v => int.tryParse(v),
+      _ => null,
+    };
+
     return AiShieldConfig(
       dedicatedIngressEnabled: readBool('dedicatedIngressEnabled', true),
       dedicatedPort: validPort,
@@ -518,6 +528,11 @@ abstract class AiShieldConfig with _$AiShieldConfig {
       autoHandoverOnProfileSwitch: readBool(
         'autoHandoverOnProfileSwitch',
         true,
+      ),
+      standaloneBootstrapProfileId: parsedBootstrapId,
+      startedStandaloneByAiShield: readBool(
+        'startedStandaloneByAiShield',
+        false,
       ),
       customProxies: customProxies,
     );

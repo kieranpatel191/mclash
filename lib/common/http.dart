@@ -6,14 +6,19 @@ import 'package:fl_clash/state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class FlClashHttpOverrides extends HttpOverrides {
+  static bool _isLoopbackHost(String rawHost) {
+    final host = rawHost.trim().toLowerCase().replaceAll(RegExp(r'^\[|\]$'), '');
+    return host == localhost || host == 'localhost' || host == '::1';
+  }
+
   static String handleFindProxy(Uri url) {
-    if ([localhost].contains(url.host)) {
+    if (_isLoopbackHost(url.host)) {
       return 'DIRECT';
     }
     final ref = globalState.container;
     final isStart = ref.read(isStartProvider);
     final suspend = ref.read(suspendProvider);
-    commonPrint.log('find $url proxy: $isStart');
+    commonPrint.log('find ${url.scheme}://${url.host} proxy: $isStart');
     if (!isStart || suspend) return 'DIRECT';
     final mixedPort =
         ref.read(transientMixedPortOverrideProvider) ??
@@ -24,7 +29,6 @@ class FlClashHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
     final client = super.createHttpClient(context);
-    client.badCertificateCallback = (_, _, _) => true;
     client.findProxy = handleFindProxy;
     return client;
   }

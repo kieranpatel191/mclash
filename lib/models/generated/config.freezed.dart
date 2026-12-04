@@ -1219,7 +1219,7 @@ as int,
 /// @nodoc
 mixin _$AiShieldConfig {
 
- bool get dedicatedIngressEnabled; int get dedicatedPort; bool get strictFailClosed; bool get emergencyKillSwitch; String? get killSwitchReason; bool get allowSameCountryFailover; bool get pinBrowserAuthDomains; bool get blockAgentTelemetryDomains; bool get autoVerifyPurityOnSwitch; bool get allowAnonymousPurityCheck; bool get autoHandoverOnProfileSwitch; List<AiCustomProxyEntry> get customProxies;
+ bool get dedicatedIngressEnabled; int get dedicatedPort; bool get strictFailClosed; bool get emergencyKillSwitch; String? get killSwitchReason; bool get allowSameCountryFailover; bool get pinBrowserAuthDomains; bool get blockAgentTelemetryDomains; bool get autoVerifyPurityOnSwitch; bool get allowAnonymousPurityCheck; bool get autoHandoverOnProfileSwitch; int? get standaloneBootstrapProfileId; bool get startedStandaloneByAiShield; List<AiCustomProxyEntry> get customProxies;
 /// Create a copy of AiShieldConfig
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1232,16 +1232,16 @@ $AiShieldConfigCopyWith<AiShieldConfig> get copyWith => _$AiShieldConfigCopyWith
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AiShieldConfig&&(identical(other.dedicatedIngressEnabled, dedicatedIngressEnabled) || other.dedicatedIngressEnabled == dedicatedIngressEnabled)&&(identical(other.dedicatedPort, dedicatedPort) || other.dedicatedPort == dedicatedPort)&&(identical(other.strictFailClosed, strictFailClosed) || other.strictFailClosed == strictFailClosed)&&(identical(other.emergencyKillSwitch, emergencyKillSwitch) || other.emergencyKillSwitch == emergencyKillSwitch)&&(identical(other.killSwitchReason, killSwitchReason) || other.killSwitchReason == killSwitchReason)&&(identical(other.allowSameCountryFailover, allowSameCountryFailover) || other.allowSameCountryFailover == allowSameCountryFailover)&&(identical(other.pinBrowserAuthDomains, pinBrowserAuthDomains) || other.pinBrowserAuthDomains == pinBrowserAuthDomains)&&(identical(other.blockAgentTelemetryDomains, blockAgentTelemetryDomains) || other.blockAgentTelemetryDomains == blockAgentTelemetryDomains)&&(identical(other.autoVerifyPurityOnSwitch, autoVerifyPurityOnSwitch) || other.autoVerifyPurityOnSwitch == autoVerifyPurityOnSwitch)&&(identical(other.allowAnonymousPurityCheck, allowAnonymousPurityCheck) || other.allowAnonymousPurityCheck == allowAnonymousPurityCheck)&&(identical(other.autoHandoverOnProfileSwitch, autoHandoverOnProfileSwitch) || other.autoHandoverOnProfileSwitch == autoHandoverOnProfileSwitch)&&const DeepCollectionEquality().equals(other.customProxies, customProxies));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AiShieldConfig&&(identical(other.dedicatedIngressEnabled, dedicatedIngressEnabled) || other.dedicatedIngressEnabled == dedicatedIngressEnabled)&&(identical(other.dedicatedPort, dedicatedPort) || other.dedicatedPort == dedicatedPort)&&(identical(other.strictFailClosed, strictFailClosed) || other.strictFailClosed == strictFailClosed)&&(identical(other.emergencyKillSwitch, emergencyKillSwitch) || other.emergencyKillSwitch == emergencyKillSwitch)&&(identical(other.killSwitchReason, killSwitchReason) || other.killSwitchReason == killSwitchReason)&&(identical(other.allowSameCountryFailover, allowSameCountryFailover) || other.allowSameCountryFailover == allowSameCountryFailover)&&(identical(other.pinBrowserAuthDomains, pinBrowserAuthDomains) || other.pinBrowserAuthDomains == pinBrowserAuthDomains)&&(identical(other.blockAgentTelemetryDomains, blockAgentTelemetryDomains) || other.blockAgentTelemetryDomains == blockAgentTelemetryDomains)&&(identical(other.autoVerifyPurityOnSwitch, autoVerifyPurityOnSwitch) || other.autoVerifyPurityOnSwitch == autoVerifyPurityOnSwitch)&&(identical(other.allowAnonymousPurityCheck, allowAnonymousPurityCheck) || other.allowAnonymousPurityCheck == allowAnonymousPurityCheck)&&(identical(other.autoHandoverOnProfileSwitch, autoHandoverOnProfileSwitch) || other.autoHandoverOnProfileSwitch == autoHandoverOnProfileSwitch)&&(identical(other.standaloneBootstrapProfileId, standaloneBootstrapProfileId) || other.standaloneBootstrapProfileId == standaloneBootstrapProfileId)&&(identical(other.startedStandaloneByAiShield, startedStandaloneByAiShield) || other.startedStandaloneByAiShield == startedStandaloneByAiShield)&&const DeepCollectionEquality().equals(other.customProxies, customProxies));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,dedicatedIngressEnabled,dedicatedPort,strictFailClosed,emergencyKillSwitch,killSwitchReason,allowSameCountryFailover,pinBrowserAuthDomains,blockAgentTelemetryDomains,autoVerifyPurityOnSwitch,allowAnonymousPurityCheck,autoHandoverOnProfileSwitch,const DeepCollectionEquality().hash(customProxies));
+int get hashCode => Object.hash(runtimeType,dedicatedIngressEnabled,dedicatedPort,strictFailClosed,emergencyKillSwitch,killSwitchReason,allowSameCountryFailover,pinBrowserAuthDomains,blockAgentTelemetryDomains,autoVerifyPurityOnSwitch,allowAnonymousPurityCheck,autoHandoverOnProfileSwitch,standaloneBootstrapProfileId,startedStandaloneByAiShield,const DeepCollectionEquality().hash(customProxies));
 
 @override
 String toString() {
-  return 'AiShieldConfig(dedicatedIngressEnabled: $dedicatedIngressEnabled, dedicatedPort: $dedicatedPort, strictFailClosed: $strictFailClosed, emergencyKillSwitch: $emergencyKillSwitch, killSwitchReason: $killSwitchReason, allowSameCountryFailover: $allowSameCountryFailover, pinBrowserAuthDomains: $pinBrowserAuthDomains, blockAgentTelemetryDomains: $blockAgentTelemetryDomains, autoVerifyPurityOnSwitch: $autoVerifyPurityOnSwitch, allowAnonymousPurityCheck: $allowAnonymousPurityCheck, autoHandoverOnProfileSwitch: $autoHandoverOnProfileSwitch, customProxies: $customProxies)';
+  return 'AiShieldConfig(dedicatedIngressEnabled: $dedicatedIngressEnabled, dedicatedPort: $dedicatedPort, strictFailClosed: $strictFailClosed, emergencyKillSwitch: $emergencyKillSwitch, killSwitchReason: $killSwitchReason, allowSameCountryFailover: $allowSameCountryFailover, pinBrowserAuthDomains: $pinBrowserAuthDomains, blockAgentTelemetryDomains: $blockAgentTelemetryDomains, autoVerifyPurityOnSwitch: $autoVerifyPurityOnSwitch, allowAnonymousPurityCheck: $allowAnonymousPurityCheck, autoHandoverOnProfileSwitch: $autoHandoverOnProfileSwitch, standaloneBootstrapProfileId: $standaloneBootstrapProfileId, startedStandaloneByAiShield: $startedStandaloneByAiShield, customProxies: $customProxies)';
 }
 
 
@@ -1252,7 +1252,7 @@ abstract mixin class $AiShieldConfigCopyWith<$Res>  {
   factory $AiShieldConfigCopyWith(AiShieldConfig value, $Res Function(AiShieldConfig) _then) = _$AiShieldConfigCopyWithImpl;
 @useResult
 $Res call({
- bool dedicatedIngressEnabled, int dedicatedPort, bool strictFailClosed, bool emergencyKillSwitch, String? killSwitchReason, bool allowSameCountryFailover, bool pinBrowserAuthDomains, bool blockAgentTelemetryDomains, bool autoVerifyPurityOnSwitch, bool allowAnonymousPurityCheck, bool autoHandoverOnProfileSwitch, List<AiCustomProxyEntry> customProxies
+ bool dedicatedIngressEnabled, int dedicatedPort, bool strictFailClosed, bool emergencyKillSwitch, String? killSwitchReason, bool allowSameCountryFailover, bool pinBrowserAuthDomains, bool blockAgentTelemetryDomains, bool autoVerifyPurityOnSwitch, bool allowAnonymousPurityCheck, bool autoHandoverOnProfileSwitch, int? standaloneBootstrapProfileId, bool startedStandaloneByAiShield, List<AiCustomProxyEntry> customProxies
 });
 
 
@@ -1269,7 +1269,7 @@ class _$AiShieldConfigCopyWithImpl<$Res>
 
 /// Create a copy of AiShieldConfig
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? dedicatedIngressEnabled = null,Object? dedicatedPort = null,Object? strictFailClosed = null,Object? emergencyKillSwitch = null,Object? killSwitchReason = freezed,Object? allowSameCountryFailover = null,Object? pinBrowserAuthDomains = null,Object? blockAgentTelemetryDomains = null,Object? autoVerifyPurityOnSwitch = null,Object? allowAnonymousPurityCheck = null,Object? autoHandoverOnProfileSwitch = null,Object? customProxies = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? dedicatedIngressEnabled = null,Object? dedicatedPort = null,Object? strictFailClosed = null,Object? emergencyKillSwitch = null,Object? killSwitchReason = freezed,Object? allowSameCountryFailover = null,Object? pinBrowserAuthDomains = null,Object? blockAgentTelemetryDomains = null,Object? autoVerifyPurityOnSwitch = null,Object? allowAnonymousPurityCheck = null,Object? autoHandoverOnProfileSwitch = null,Object? standaloneBootstrapProfileId = freezed,Object? startedStandaloneByAiShield = null,Object? customProxies = null,}) {
   return _then(_self.copyWith(
 dedicatedIngressEnabled: null == dedicatedIngressEnabled ? _self.dedicatedIngressEnabled : dedicatedIngressEnabled // ignore: cast_nullable_to_non_nullable
 as bool,dedicatedPort: null == dedicatedPort ? _self.dedicatedPort : dedicatedPort // ignore: cast_nullable_to_non_nullable
@@ -1282,6 +1282,8 @@ as bool,blockAgentTelemetryDomains: null == blockAgentTelemetryDomains ? _self.b
 as bool,autoVerifyPurityOnSwitch: null == autoVerifyPurityOnSwitch ? _self.autoVerifyPurityOnSwitch : autoVerifyPurityOnSwitch // ignore: cast_nullable_to_non_nullable
 as bool,allowAnonymousPurityCheck: null == allowAnonymousPurityCheck ? _self.allowAnonymousPurityCheck : allowAnonymousPurityCheck // ignore: cast_nullable_to_non_nullable
 as bool,autoHandoverOnProfileSwitch: null == autoHandoverOnProfileSwitch ? _self.autoHandoverOnProfileSwitch : autoHandoverOnProfileSwitch // ignore: cast_nullable_to_non_nullable
+as bool,standaloneBootstrapProfileId: freezed == standaloneBootstrapProfileId ? _self.standaloneBootstrapProfileId : standaloneBootstrapProfileId // ignore: cast_nullable_to_non_nullable
+as int?,startedStandaloneByAiShield: null == startedStandaloneByAiShield ? _self.startedStandaloneByAiShield : startedStandaloneByAiShield // ignore: cast_nullable_to_non_nullable
 as bool,customProxies: null == customProxies ? _self.customProxies : customProxies // ignore: cast_nullable_to_non_nullable
 as List<AiCustomProxyEntry>,
   ));
@@ -1368,10 +1370,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool emergencyKillSwitch,  String? killSwitchReason,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck,  bool autoHandoverOnProfileSwitch,  List<AiCustomProxyEntry> customProxies)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool emergencyKillSwitch,  String? killSwitchReason,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck,  bool autoHandoverOnProfileSwitch,  int? standaloneBootstrapProfileId,  bool startedStandaloneByAiShield,  List<AiCustomProxyEntry> customProxies)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AiShieldConfig() when $default != null:
-return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.emergencyKillSwitch,_that.killSwitchReason,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck,_that.autoHandoverOnProfileSwitch,_that.customProxies);case _:
+return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.emergencyKillSwitch,_that.killSwitchReason,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck,_that.autoHandoverOnProfileSwitch,_that.standaloneBootstrapProfileId,_that.startedStandaloneByAiShield,_that.customProxies);case _:
   return orElse();
 
 }
@@ -1389,10 +1391,10 @@ return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFa
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool emergencyKillSwitch,  String? killSwitchReason,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck,  bool autoHandoverOnProfileSwitch,  List<AiCustomProxyEntry> customProxies)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool emergencyKillSwitch,  String? killSwitchReason,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck,  bool autoHandoverOnProfileSwitch,  int? standaloneBootstrapProfileId,  bool startedStandaloneByAiShield,  List<AiCustomProxyEntry> customProxies)  $default,) {final _that = this;
 switch (_that) {
 case _AiShieldConfig():
-return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.emergencyKillSwitch,_that.killSwitchReason,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck,_that.autoHandoverOnProfileSwitch,_that.customProxies);case _:
+return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.emergencyKillSwitch,_that.killSwitchReason,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck,_that.autoHandoverOnProfileSwitch,_that.standaloneBootstrapProfileId,_that.startedStandaloneByAiShield,_that.customProxies);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -1409,10 +1411,10 @@ return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFa
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool emergencyKillSwitch,  String? killSwitchReason,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck,  bool autoHandoverOnProfileSwitch,  List<AiCustomProxyEntry> customProxies)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool dedicatedIngressEnabled,  int dedicatedPort,  bool strictFailClosed,  bool emergencyKillSwitch,  String? killSwitchReason,  bool allowSameCountryFailover,  bool pinBrowserAuthDomains,  bool blockAgentTelemetryDomains,  bool autoVerifyPurityOnSwitch,  bool allowAnonymousPurityCheck,  bool autoHandoverOnProfileSwitch,  int? standaloneBootstrapProfileId,  bool startedStandaloneByAiShield,  List<AiCustomProxyEntry> customProxies)?  $default,) {final _that = this;
 switch (_that) {
 case _AiShieldConfig() when $default != null:
-return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.emergencyKillSwitch,_that.killSwitchReason,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck,_that.autoHandoverOnProfileSwitch,_that.customProxies);case _:
+return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFailClosed,_that.emergencyKillSwitch,_that.killSwitchReason,_that.allowSameCountryFailover,_that.pinBrowserAuthDomains,_that.blockAgentTelemetryDomains,_that.autoVerifyPurityOnSwitch,_that.allowAnonymousPurityCheck,_that.autoHandoverOnProfileSwitch,_that.standaloneBootstrapProfileId,_that.startedStandaloneByAiShield,_that.customProxies);case _:
   return null;
 
 }
@@ -1424,7 +1426,7 @@ return $default(_that.dedicatedIngressEnabled,_that.dedicatedPort,_that.strictFa
 
 @JsonSerializable(explicitToJson: true)
 class _AiShieldConfig implements AiShieldConfig {
-  const _AiShieldConfig({this.dedicatedIngressEnabled = true, this.dedicatedPort = 27890, this.strictFailClosed = true, this.emergencyKillSwitch = false, this.killSwitchReason, this.allowSameCountryFailover = false, this.pinBrowserAuthDomains = true, this.blockAgentTelemetryDomains = true, this.autoVerifyPurityOnSwitch = true, this.allowAnonymousPurityCheck = true, this.autoHandoverOnProfileSwitch = true, final  List<AiCustomProxyEntry> customProxies = const <AiCustomProxyEntry>[]}): _customProxies = customProxies;
+  const _AiShieldConfig({this.dedicatedIngressEnabled = true, this.dedicatedPort = 27890, this.strictFailClosed = true, this.emergencyKillSwitch = false, this.killSwitchReason, this.allowSameCountryFailover = false, this.pinBrowserAuthDomains = true, this.blockAgentTelemetryDomains = true, this.autoVerifyPurityOnSwitch = true, this.allowAnonymousPurityCheck = true, this.autoHandoverOnProfileSwitch = true, this.standaloneBootstrapProfileId, this.startedStandaloneByAiShield = false, final  List<AiCustomProxyEntry> customProxies = const <AiCustomProxyEntry>[]}): _customProxies = customProxies;
   factory _AiShieldConfig.fromJson(Map<String, dynamic> json) => _$AiShieldConfigFromJson(json);
 
 @override@JsonKey() final  bool dedicatedIngressEnabled;
@@ -1438,6 +1440,8 @@ class _AiShieldConfig implements AiShieldConfig {
 @override@JsonKey() final  bool autoVerifyPurityOnSwitch;
 @override@JsonKey() final  bool allowAnonymousPurityCheck;
 @override@JsonKey() final  bool autoHandoverOnProfileSwitch;
+@override final  int? standaloneBootstrapProfileId;
+@override@JsonKey() final  bool startedStandaloneByAiShield;
  final  List<AiCustomProxyEntry> _customProxies;
 @override@JsonKey() List<AiCustomProxyEntry> get customProxies {
   if (_customProxies is EqualUnmodifiableListView) return _customProxies;
@@ -1459,16 +1463,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AiShieldConfig&&(identical(other.dedicatedIngressEnabled, dedicatedIngressEnabled) || other.dedicatedIngressEnabled == dedicatedIngressEnabled)&&(identical(other.dedicatedPort, dedicatedPort) || other.dedicatedPort == dedicatedPort)&&(identical(other.strictFailClosed, strictFailClosed) || other.strictFailClosed == strictFailClosed)&&(identical(other.emergencyKillSwitch, emergencyKillSwitch) || other.emergencyKillSwitch == emergencyKillSwitch)&&(identical(other.killSwitchReason, killSwitchReason) || other.killSwitchReason == killSwitchReason)&&(identical(other.allowSameCountryFailover, allowSameCountryFailover) || other.allowSameCountryFailover == allowSameCountryFailover)&&(identical(other.pinBrowserAuthDomains, pinBrowserAuthDomains) || other.pinBrowserAuthDomains == pinBrowserAuthDomains)&&(identical(other.blockAgentTelemetryDomains, blockAgentTelemetryDomains) || other.blockAgentTelemetryDomains == blockAgentTelemetryDomains)&&(identical(other.autoVerifyPurityOnSwitch, autoVerifyPurityOnSwitch) || other.autoVerifyPurityOnSwitch == autoVerifyPurityOnSwitch)&&(identical(other.allowAnonymousPurityCheck, allowAnonymousPurityCheck) || other.allowAnonymousPurityCheck == allowAnonymousPurityCheck)&&(identical(other.autoHandoverOnProfileSwitch, autoHandoverOnProfileSwitch) || other.autoHandoverOnProfileSwitch == autoHandoverOnProfileSwitch)&&const DeepCollectionEquality().equals(other._customProxies, _customProxies));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AiShieldConfig&&(identical(other.dedicatedIngressEnabled, dedicatedIngressEnabled) || other.dedicatedIngressEnabled == dedicatedIngressEnabled)&&(identical(other.dedicatedPort, dedicatedPort) || other.dedicatedPort == dedicatedPort)&&(identical(other.strictFailClosed, strictFailClosed) || other.strictFailClosed == strictFailClosed)&&(identical(other.emergencyKillSwitch, emergencyKillSwitch) || other.emergencyKillSwitch == emergencyKillSwitch)&&(identical(other.killSwitchReason, killSwitchReason) || other.killSwitchReason == killSwitchReason)&&(identical(other.allowSameCountryFailover, allowSameCountryFailover) || other.allowSameCountryFailover == allowSameCountryFailover)&&(identical(other.pinBrowserAuthDomains, pinBrowserAuthDomains) || other.pinBrowserAuthDomains == pinBrowserAuthDomains)&&(identical(other.blockAgentTelemetryDomains, blockAgentTelemetryDomains) || other.blockAgentTelemetryDomains == blockAgentTelemetryDomains)&&(identical(other.autoVerifyPurityOnSwitch, autoVerifyPurityOnSwitch) || other.autoVerifyPurityOnSwitch == autoVerifyPurityOnSwitch)&&(identical(other.allowAnonymousPurityCheck, allowAnonymousPurityCheck) || other.allowAnonymousPurityCheck == allowAnonymousPurityCheck)&&(identical(other.autoHandoverOnProfileSwitch, autoHandoverOnProfileSwitch) || other.autoHandoverOnProfileSwitch == autoHandoverOnProfileSwitch)&&(identical(other.standaloneBootstrapProfileId, standaloneBootstrapProfileId) || other.standaloneBootstrapProfileId == standaloneBootstrapProfileId)&&(identical(other.startedStandaloneByAiShield, startedStandaloneByAiShield) || other.startedStandaloneByAiShield == startedStandaloneByAiShield)&&const DeepCollectionEquality().equals(other._customProxies, _customProxies));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,dedicatedIngressEnabled,dedicatedPort,strictFailClosed,emergencyKillSwitch,killSwitchReason,allowSameCountryFailover,pinBrowserAuthDomains,blockAgentTelemetryDomains,autoVerifyPurityOnSwitch,allowAnonymousPurityCheck,autoHandoverOnProfileSwitch,const DeepCollectionEquality().hash(_customProxies));
+int get hashCode => Object.hash(runtimeType,dedicatedIngressEnabled,dedicatedPort,strictFailClosed,emergencyKillSwitch,killSwitchReason,allowSameCountryFailover,pinBrowserAuthDomains,blockAgentTelemetryDomains,autoVerifyPurityOnSwitch,allowAnonymousPurityCheck,autoHandoverOnProfileSwitch,standaloneBootstrapProfileId,startedStandaloneByAiShield,const DeepCollectionEquality().hash(_customProxies));
 
 @override
 String toString() {
-  return 'AiShieldConfig(dedicatedIngressEnabled: $dedicatedIngressEnabled, dedicatedPort: $dedicatedPort, strictFailClosed: $strictFailClosed, emergencyKillSwitch: $emergencyKillSwitch, killSwitchReason: $killSwitchReason, allowSameCountryFailover: $allowSameCountryFailover, pinBrowserAuthDomains: $pinBrowserAuthDomains, blockAgentTelemetryDomains: $blockAgentTelemetryDomains, autoVerifyPurityOnSwitch: $autoVerifyPurityOnSwitch, allowAnonymousPurityCheck: $allowAnonymousPurityCheck, autoHandoverOnProfileSwitch: $autoHandoverOnProfileSwitch, customProxies: $customProxies)';
+  return 'AiShieldConfig(dedicatedIngressEnabled: $dedicatedIngressEnabled, dedicatedPort: $dedicatedPort, strictFailClosed: $strictFailClosed, emergencyKillSwitch: $emergencyKillSwitch, killSwitchReason: $killSwitchReason, allowSameCountryFailover: $allowSameCountryFailover, pinBrowserAuthDomains: $pinBrowserAuthDomains, blockAgentTelemetryDomains: $blockAgentTelemetryDomains, autoVerifyPurityOnSwitch: $autoVerifyPurityOnSwitch, allowAnonymousPurityCheck: $allowAnonymousPurityCheck, autoHandoverOnProfileSwitch: $autoHandoverOnProfileSwitch, standaloneBootstrapProfileId: $standaloneBootstrapProfileId, startedStandaloneByAiShield: $startedStandaloneByAiShield, customProxies: $customProxies)';
 }
 
 
@@ -1479,7 +1483,7 @@ abstract mixin class _$AiShieldConfigCopyWith<$Res> implements $AiShieldConfigCo
   factory _$AiShieldConfigCopyWith(_AiShieldConfig value, $Res Function(_AiShieldConfig) _then) = __$AiShieldConfigCopyWithImpl;
 @override @useResult
 $Res call({
- bool dedicatedIngressEnabled, int dedicatedPort, bool strictFailClosed, bool emergencyKillSwitch, String? killSwitchReason, bool allowSameCountryFailover, bool pinBrowserAuthDomains, bool blockAgentTelemetryDomains, bool autoVerifyPurityOnSwitch, bool allowAnonymousPurityCheck, bool autoHandoverOnProfileSwitch, List<AiCustomProxyEntry> customProxies
+ bool dedicatedIngressEnabled, int dedicatedPort, bool strictFailClosed, bool emergencyKillSwitch, String? killSwitchReason, bool allowSameCountryFailover, bool pinBrowserAuthDomains, bool blockAgentTelemetryDomains, bool autoVerifyPurityOnSwitch, bool allowAnonymousPurityCheck, bool autoHandoverOnProfileSwitch, int? standaloneBootstrapProfileId, bool startedStandaloneByAiShield, List<AiCustomProxyEntry> customProxies
 });
 
 
@@ -1496,7 +1500,7 @@ class __$AiShieldConfigCopyWithImpl<$Res>
 
 /// Create a copy of AiShieldConfig
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? dedicatedIngressEnabled = null,Object? dedicatedPort = null,Object? strictFailClosed = null,Object? emergencyKillSwitch = null,Object? killSwitchReason = freezed,Object? allowSameCountryFailover = null,Object? pinBrowserAuthDomains = null,Object? blockAgentTelemetryDomains = null,Object? autoVerifyPurityOnSwitch = null,Object? allowAnonymousPurityCheck = null,Object? autoHandoverOnProfileSwitch = null,Object? customProxies = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? dedicatedIngressEnabled = null,Object? dedicatedPort = null,Object? strictFailClosed = null,Object? emergencyKillSwitch = null,Object? killSwitchReason = freezed,Object? allowSameCountryFailover = null,Object? pinBrowserAuthDomains = null,Object? blockAgentTelemetryDomains = null,Object? autoVerifyPurityOnSwitch = null,Object? allowAnonymousPurityCheck = null,Object? autoHandoverOnProfileSwitch = null,Object? standaloneBootstrapProfileId = freezed,Object? startedStandaloneByAiShield = null,Object? customProxies = null,}) {
   return _then(_AiShieldConfig(
 dedicatedIngressEnabled: null == dedicatedIngressEnabled ? _self.dedicatedIngressEnabled : dedicatedIngressEnabled // ignore: cast_nullable_to_non_nullable
 as bool,dedicatedPort: null == dedicatedPort ? _self.dedicatedPort : dedicatedPort // ignore: cast_nullable_to_non_nullable
@@ -1509,6 +1513,8 @@ as bool,blockAgentTelemetryDomains: null == blockAgentTelemetryDomains ? _self.b
 as bool,autoVerifyPurityOnSwitch: null == autoVerifyPurityOnSwitch ? _self.autoVerifyPurityOnSwitch : autoVerifyPurityOnSwitch // ignore: cast_nullable_to_non_nullable
 as bool,allowAnonymousPurityCheck: null == allowAnonymousPurityCheck ? _self.allowAnonymousPurityCheck : allowAnonymousPurityCheck // ignore: cast_nullable_to_non_nullable
 as bool,autoHandoverOnProfileSwitch: null == autoHandoverOnProfileSwitch ? _self.autoHandoverOnProfileSwitch : autoHandoverOnProfileSwitch // ignore: cast_nullable_to_non_nullable
+as bool,standaloneBootstrapProfileId: freezed == standaloneBootstrapProfileId ? _self.standaloneBootstrapProfileId : standaloneBootstrapProfileId // ignore: cast_nullable_to_non_nullable
+as int?,startedStandaloneByAiShield: null == startedStandaloneByAiShield ? _self.startedStandaloneByAiShield : startedStandaloneByAiShield // ignore: cast_nullable_to_non_nullable
 as bool,customProxies: null == customProxies ? _self._customProxies : customProxies // ignore: cast_nullable_to_non_nullable
 as List<AiCustomProxyEntry>,
   ));

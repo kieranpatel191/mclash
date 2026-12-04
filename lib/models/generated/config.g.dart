@@ -134,6 +134,10 @@ _AiShieldConfig _$AiShieldConfigFromJson(
   allowAnonymousPurityCheck: json['allowAnonymousPurityCheck'] as bool? ?? true,
   autoHandoverOnProfileSwitch:
       json['autoHandoverOnProfileSwitch'] as bool? ?? true,
+  standaloneBootstrapProfileId: (json['standaloneBootstrapProfileId'] as num?)
+      ?.toInt(),
+  startedStandaloneByAiShield:
+      json['startedStandaloneByAiShield'] as bool? ?? false,
   customProxies:
       (json['customProxies'] as List<dynamic>?)
           ?.map((e) => AiCustomProxyEntry.fromJson(e as Map<String, dynamic>))
@@ -154,6 +158,8 @@ Map<String, dynamic> _$AiShieldConfigToJson(_AiShieldConfig instance) =>
       'autoVerifyPurityOnSwitch': instance.autoVerifyPurityOnSwitch,
       'allowAnonymousPurityCheck': instance.allowAnonymousPurityCheck,
       'autoHandoverOnProfileSwitch': instance.autoHandoverOnProfileSwitch,
+      'standaloneBootstrapProfileId': instance.standaloneBootstrapProfileId,
+      'startedStandaloneByAiShield': instance.startedStandaloneByAiShield,
       'customProxies': instance.customProxies.map((e) => e.toJson()).toList(),
     };
 

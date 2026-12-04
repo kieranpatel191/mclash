@@ -1,4 +1,5 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/config/network.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -63,6 +64,10 @@ class TUNButton extends StatelessWidget {
               Consumer(
                 builder: (_, ref, _) {
                   final isStart = ref.watch(isStartProvider);
+                  final isEscalating = ref.watch(inPrivilegeEscalationProvider);
+                  final isAiBusy = ref.watch(
+                    aiShieldRuntimeProvider.select((s) => s.isBusy),
+                  );
                   final enable = isStart
                       ? ref.watch(realTunEnableProvider)
                       : ref.watch(
@@ -72,32 +77,13 @@ class TUNButton extends StatelessWidget {
                         );
                   return Switch(
                     value: enable,
-                    onChanged: (value) {
-                      ref
-                          .read(patchClashConfigProvider.notifier)
-                          .update((state) => state.copyWith.tun(enable: value));
-                      ref
-                          .read(beginnerHomeProvider.notifier)
-                          .update(
-                            (state) => state.copyWith(
-                              preferredMode: value ? 'deep' : 'daily',
-                            ),
-                          );
-                      if (value) {
-                        ref
-                            .read(networkSettingProvider.notifier)
-                            .update(
-                              (state) => state.copyWith(systemProxy: false),
-                            );
-                      } else if (ref.read(isStartProvider) &&
-                          !ref.read(networkSettingProvider).systemProxy) {
-                        ref
-                            .read(networkSettingProvider.notifier)
-                            .update(
-                              (state) => state.copyWith(systemProxy: true),
-                            );
-                      }
-                    },
+                    onChanged: (isEscalating || isAiBusy)
+                        ? null
+                        : (value) {
+                            ref
+                                .read(setupActionProvider.notifier)
+                                .setTunEnabledAtomically(value);
+                          },
                   );
                 },
               ),

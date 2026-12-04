@@ -482,7 +482,11 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
     return const <String>[];
   }
 
-  final runtime = ref.watch(aiShieldRuntimeProvider);
+  final (quarantinedProxies, purityByProxy) = ref.watch(
+    aiShieldRuntimeProvider.select(
+      (s) => (s.quarantinedProxies, s.purityByProxy),
+    ),
+  );
   final candidates = ref.watch(smartProxyCandidatesProvider(countryCode));
   final verifiedTierBPlus = <String>[];
   final pendingUntested = <String>[];
@@ -492,13 +496,13 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
     final name = custom.name.trim();
     if (name.isEmpty ||
         name == pinnedName ||
-        runtime.quarantinedProxies.contains(name)) {
+        quarantinedProxies.contains(name)) {
       continue;
     }
     if (custom.countryCode.trim().toUpperCase() != countryCode) continue;
     final delay = ref.watch(delayProvider(proxyName: name, testUrl: null));
     if (delay == null || delay <= 0) continue;
-    final cachedPurity = runtime.purityByProxy[name];
+    final cachedPurity = purityByProxy[name];
     if (cachedPurity != null) {
       if (cachedPurity.supportedRegion != true ||
           !cachedPurity.tier.isFailoverQualified ||
@@ -513,14 +517,14 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
 
   for (final c in candidates) {
     final name = c.proxyName;
-    if (name == pinnedName || runtime.quarantinedProxies.contains(name)) {
+    if (name == pinnedName || quarantinedProxies.contains(name)) {
       continue;
     }
     if (c.countryCode.toUpperCase() != countryCode) continue;
     final delay = ref.watch(delayProvider(proxyName: name, testUrl: null));
     if (delay != null && delay <= 0) continue;
 
-    final cachedPurity = runtime.purityByProxy[name];
+    final cachedPurity = purityByProxy[name];
     if (cachedPurity != null) {
       if (cachedPurity.supportedRegion == true &&
           cachedPurity.tier.isFailoverQualified &&
@@ -917,11 +921,11 @@ class AiCockpitComputedState {
 final aiCockpitComputedProvider = Provider<AiCockpitComputedState>((ref) {
   final summary = ref.watch(aiShieldLiveSummaryProvider);
   final cfg = ref.watch(aiShieldConfigProvider);
-  final runtime = ref.watch(aiShieldRuntimeProvider);
+  final (host, report) = ref.watch(
+    aiShieldRuntimeProvider.select((s) => (s.hostSnapshot, s.latestReport)),
+  );
   final realTun = ref.watch(realTunEnableProvider);
   final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
-  final host = runtime.hostSnapshot;
-  final report = runtime.latestReport;
 
   final protecting =
       summary.status == AiShieldChannelStatus.protecting ||
@@ -1554,11 +1558,21 @@ final aiShieldControllerProvider = Provider<AiShieldController>(
 class AiShieldController {
   final Ref ref;
   bool _disposed = false;
+  bool _shieldTransitionInFlight = false;
   int _auditGeneration = 0;
   int? _inFlightAuditGeneration;
   Future<AiHostProtectionSnapshot?>? _inFlightHostRefresh;
 
   CoreController get _core => ref.read(aiShieldCoreProvider);
+
+  bool isStandaloneBootstrapProfile([Profile? profile]) {
+    final target = profile ?? ref.read(currentProfileProvider);
+    if (target == null) return false;
+    final bootstrapId =
+        ref.read(aiShieldConfigProvider).standaloneBootstrapProfileId;
+    return (bootstrapId != null && target.id == bootstrapId) ||
+        target.label == 'AI 独立代理底座';
+  }
 
   AiShieldController(this.ref) {
     ref.onDispose(() {
@@ -1676,394 +1690,454 @@ class AiShieldController {
   }
 
   /// 开启 AI 护航（支持端口冲突引导接管 + 并存安全模式 + 自动 12 项体检）。
-  Future<bool> enableAiShield({BuildContext? context}) async {
+  Future<bool> enableAiShield({
+    BuildContext? context,
+    bool internalCall = false,
+  }) async {
     final callerNav = (context != null && context.mounted)
         ? Navigator.maybeOf(context)
         : null;
-    if (ref.read(currentProfileProvider) == null) {
-      final hasCustom = ref.read(aiShieldConfigProvider).customProxies.isNotEmpty;
-      if (hasCustom) {
-        final bootstrapped = await _ensureBootstrapProfileExists();
-        if (!bootstrapped) return false;
-      } else {
-        final uiCtx =
-            (callerNav != null && callerNav.mounted ? callerNav.context : null) ??
-            globalState.navigatorKey.currentContext;
-        if (uiCtx != null && uiCtx.mounted) {
-          await showAiNodePickerSheetForController(uiCtx, ref);
-          return ref.read(aiShieldLiveSummaryProvider).enabled;
-        }
-        ref.read(currentPageLabelProvider.notifier).toProfiles();
-        globalState.showNotifier('请先添加家宽节点或导入订阅配置');
+    final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    if (!internalCall) {
+      if (_shieldTransitionInFlight || ref.read(aiShieldRuntimeProvider).isBusy) {
         return false;
       }
+      _shieldTransitionInFlight = true;
+      runtimeNotifier.setBusy(true);
     }
-    final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
-    if (ref.read(aiShieldRuntimeProvider).isBusy) return false;
 
-    final existingLane = _currentAiLane();
-    BeginnerProxyTarget? target = existingLane?.target;
-    if (target == null) {
-      final customFirst =
-          ref.read(aiShieldConfigProvider).customProxies.firstOrNull;
-      if (customFirst != null) {
-        target = BeginnerProxyTarget(
-          groupName: kAiShieldBaseGroupName,
-          proxyName: customFirst.name,
-          type: BeginnerProxyTargetType.manual,
-          countryCode: customFirst.countryCode,
-        );
-      } else {
-        final candidate = _pickDefaultAiCandidate();
-        if (candidate == null) {
+    var lockHeld = !internalCall;
+    void releaseEntryLockForInteractiveSheet() {
+      if (lockHeld) {
+        lockHeld = false;
+        _shieldTransitionInFlight = false;
+        if (!_disposed) runtimeNotifier.setBusy(false);
+      }
+    }
+
+    var setHomeOp = false;
+    try {
+      if (ref.read(currentProfileProvider) == null) {
+        final hasCustom =
+            ref.read(aiShieldConfigProvider).customProxies.isNotEmpty;
+        if (hasCustom) {
+          final bootstrapped = await _ensureBootstrapProfileExists();
+          if (!bootstrapped) return false;
+        } else {
           final uiCtx =
               (callerNav != null && callerNav.mounted
                   ? callerNav.context
                   : null) ??
               globalState.navigatorKey.currentContext;
           if (uiCtx != null && uiCtx.mounted) {
+            releaseEntryLockForInteractiveSheet();
             await showAiNodePickerSheetForController(uiCtx, ref);
             return ref.read(aiShieldLiveSummaryProvider).enabled;
           }
-          globalState.showNotifier('当前订阅暂无可用节点，请直接粘贴家宽代理或更换订阅');
+          ref.read(currentPageLabelProvider.notifier).toProfiles();
+          globalState.showNotifier('请先添加家宽节点或导入订阅配置');
           return false;
         }
-        target = BeginnerProxyTarget(
-          groupName: candidate.groupName,
-          proxyName: candidate.proxyName,
-          type: BeginnerProxyTargetType.autoCountry,
-          countryCode: candidate.countryCode,
-        );
       }
-    }
 
-    var shieldCfg = ref.read(aiShieldConfigProvider);
-    var coexistenceMode = false;
-    if (shieldCfg.dedicatedIngressEnabled) {
-      final ({bool cleared, bool coexistenceMode}) res;
-      if (callerNav != null && callerNav.mounted) {
-        res = await _ensurePortReadyOrResolve(
-          port: shieldCfg.dedicatedPort,
-          context: callerNav.context,
-        );
-      } else {
-        res = await _ensurePortReadyOrResolve(port: shieldCfg.dedicatedPort);
-      }
-      if (!res.cleared) return false;
-      coexistenceMode = res.coexistenceMode;
-      shieldCfg = ref.read(aiShieldConfigProvider);
-    }
-
-    // 默认强制联动开启「深度代理（虚拟网卡 TUN）」以确保全机应用与 CLI 零真实 IP 泄露。
-    // 先检测本机是否已有外部软件（如 Clash Verge TUN）占用了 198.18.0.x 虚拟网卡隧道。
-    final tunAlreadyActive = ref.read(realTunEnableProvider);
-    if (!coexistenceMode && !tunAlreadyActive) {
-      final detectTun = ref.read(aiExternalTunDetectorProvider);
-      var externalTun = await detectTun(mclashTunActive: false);
-      while (externalTun != null) {
-        final uiCtx =
-            (callerNav != null && callerNav.mounted
-                ? callerNav.context
-                : null) ??
-            globalState.navigatorKey.currentContext;
-        if (uiCtx == null || !uiCtx.mounted) {
-          coexistenceMode = true;
-          break;
+      final existingLane = _currentAiLane();
+      BeginnerProxyTarget? target = existingLane?.target;
+      if (target == null) {
+        final customFirst =
+            ref.read(aiShieldConfigProvider).customProxies.firstOrNull;
+        if (customFirst != null) {
+          target = BeginnerProxyTarget(
+            groupName: kAiShieldBaseGroupName,
+            proxyName: customFirst.name,
+            type: BeginnerProxyTargetType.manual,
+            countryCode: customFirst.countryCode,
+          );
+        } else {
+          final candidate = _pickDefaultAiCandidate();
+          if (candidate == null) {
+            final uiCtx =
+                (callerNav != null && callerNav.mounted
+                    ? callerNav.context
+                    : null) ??
+                globalState.navigatorKey.currentContext;
+            if (uiCtx != null && uiCtx.mounted) {
+              releaseEntryLockForInteractiveSheet();
+              await showAiNodePickerSheetForController(uiCtx, ref);
+              return ref.read(aiShieldLiveSummaryProvider).enabled;
+            }
+            globalState.showNotifier('当前订阅暂无可用节点，请直接粘贴家宽代理或更换订阅');
+            return false;
+          }
+          target = BeginnerProxyTarget(
+            groupName: candidate.groupName,
+            proxyName: candidate.proxyName,
+            type: BeginnerProxyTargetType.autoCountry,
+            countryCode: candidate.countryCode,
+          );
         }
-        final decision = await showDialog<String>(
-          context: uiCtx,
-          builder: (dCtx) {
-            final theme = MorewaterTheme.obsidianOf(dCtx);
-            return AlertDialog(
-              backgroundColor: theme.backgroundAlt,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: BorderSide(color: theme.glow.withValues(alpha: 0.28)),
-              ),
-              title: Text(
-                '检测到其他软件正在占用虚拟网卡（TUN）',
-                style: TextStyle(
-                  color: theme.ink,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
+      }
+
+      var shieldCfg = ref.read(aiShieldConfigProvider);
+      var coexistenceMode = false;
+      if (shieldCfg.dedicatedIngressEnabled) {
+        final ({bool cleared, bool coexistenceMode}) res;
+        if (callerNav != null && callerNav.mounted) {
+          res = await _ensurePortReadyOrResolve(
+            port: shieldCfg.dedicatedPort,
+            context: callerNav.context,
+          );
+        } else {
+          res = await _ensurePortReadyOrResolve(port: shieldCfg.dedicatedPort);
+        }
+        if (!res.cleared) return false;
+        coexistenceMode = res.coexistenceMode;
+        shieldCfg = ref.read(aiShieldConfigProvider);
+      }
+
+      // 默认强制联动开启「深度代理（虚拟网卡 TUN）」以确保全机应用与 CLI 零真实 IP 泄露。
+      // 先检测本机是否已有外部软件（如 Clash Verge TUN）占用了 198.18.0.x 虚拟网卡隧道。
+      final tunAlreadyActive = ref.read(realTunEnableProvider);
+      if (!coexistenceMode && !tunAlreadyActive) {
+        final detectTun = ref.read(aiExternalTunDetectorProvider);
+        var externalTun = await detectTun(mclashTunActive: false);
+        while (externalTun != null) {
+          final uiCtx =
+              (callerNav != null && callerNav.mounted
+                  ? callerNav.context
+                  : null) ??
+              globalState.navigatorKey.currentContext;
+          if (uiCtx == null || !uiCtx.mounted) {
+            coexistenceMode = true;
+            break;
+          }
+          final decision = await showDialog<String>(
+            context: uiCtx,
+            builder: (dCtx) {
+              final theme = MorewaterTheme.obsidianOf(dCtx);
+              return AlertDialog(
+                backgroundColor: theme.backgroundAlt,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: BorderSide(color: theme.glow.withValues(alpha: 0.28)),
                 ),
-              ),
-              content: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: Text(
-                  '为防止真实 IP / DNS 泄露并让全部 AI 软件直接可用，开启 AI 护航会自动启动「深度代理（虚拟网卡 TUN）」。\n\n'
-                  '当前检测到另一张虚拟网卡（$externalTun，常见于 Clash Verge 的 TUN 模式）正在运行，双虚拟网卡同时开启会导致断网：\n'
-                  '• 推荐：先关闭另一款软件的 TUN 开关，再点「重试深度护航」；\n'
-                  '• 备选：仅开启 :${shieldCfg.dedicatedPort} 专口并存（不启虚拟网卡）。',
+                title: Text(
+                  '检测到其他软件正在占用虚拟网卡（TUN）',
                   style: TextStyle(
-                    color: theme.soft,
-                    fontSize: 13,
-                    height: 1.55,
+                    color: theme.ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dCtx).pop('cancel'),
-                  child: Text('取消', style: TextStyle(color: theme.muted)),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.of(dCtx).pop('coexist'),
+                content: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
                   child: Text(
-                    '仅开专口并存',
-                    style: TextStyle(color: theme.sand),
+                    '为防止真实 IP / DNS 泄露并让全部 AI 软件直接可用，开启 AI 护航会自动启动「深度代理（虚拟网卡 TUN）」。\n\n'
+                    '当前检测到另一张虚拟网卡（$externalTun，常见于 Clash Verge 的 TUN 模式）正在运行，双虚拟网卡同时开启会导致断网：\n'
+                    '• 推荐：先关闭另一款软件的 TUN 开关，再点「重试深度护航」；\n'
+                    '• 备选：仅开启 :${shieldCfg.dedicatedPort} 专口并存（不启虚拟网卡）。',
+                    style: TextStyle(
+                      color: theme.soft,
+                      fontSize: 13,
+                      height: 1.55,
+                    ),
                   ),
                 ),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: theme.aqua,
-                    foregroundColor: const Color(0xFF062028),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dCtx).pop('cancel'),
+                    child: Text('取消', style: TextStyle(color: theme.muted)),
                   ),
-                  onPressed: () => Navigator.of(dCtx).pop('retry'),
-                  child: const Text(
-                    '重试深度护航',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                  TextButton(
+                    onPressed: () => Navigator.of(dCtx).pop('coexist'),
+                    child: Text(
+                      '仅开专口并存',
+                      style: TextStyle(color: theme.sand),
+                    ),
                   ),
-                ),
-              ],
-            );
-          },
-        );
-        if (decision == 'retry') {
-          externalTun = await detectTun(mclashTunActive: false);
-          continue;
-        } else if (decision == 'coexist') {
-          coexistenceMode = true;
-          break;
-        } else {
-          return false;
-        }
-      }
-    }
-
-    // 首次启用深度代理（TUN）需系统管理员授权：若尚未安装特权 Helper 且有图形上下文，提前一步温和告知原因。
-    final sys = ref.read(aiShieldSystemProvider);
-    if (!coexistenceMode &&
-        !tunAlreadyActive &&
-        callerNav != null &&
-        callerNav.mounted &&
-        !Platform.environment.containsKey('FLUTTER_TEST') &&
-        !await sys.checkIsAdmin()) {
-      final isWin = sys.isWindows;
-      final confirmed = await globalState.showMessage(
-        title: '开启 AI 护航将自动启用深度代理（TUN）',
-        message: TextSpan(
-          text: isWin
-              ? '为彻底杜绝真实 IP 与 DNS 泄露，并让 Claude、ChatGPT、Cursor 与命令行工具免配置直接可用，AI 护航会自动启用虚拟网卡（Wintun）接管全机流量。\n\n'
-                    '点「继续」后：请在弹出的 Windows「用户账户控制 (UAC)」窗口中点击「是」；授权一次后后续点开将自动秒进深度代理。'
-              : '为彻底杜绝真实 IP 与 DNS 泄露，并让 Claude、ChatGPT、Cursor 与命令行工具免配置直接可用，AI 护航会自动启用虚拟网卡（TUN）接管全机流量。\n\n'
-                    '点「继续」后：若弹出密码框，请输入电脑开机密码完成首次授权；授权一次后后续每次点开将直接秒进深度代理。',
-        ),
-        confirmText: '继续',
-        cancelText: '取消',
-      );
-      if (confirmed != true) return false;
-    }
-
-    final wasStarted = ref.read(isStartProvider);
-    final previousProfileId = ref.read(currentProfileIdProvider);
-    final previousAiLane = existingLane;
-    final previousSystemProxy = ref.read(networkSettingProvider).systemProxy;
-    final previousTunEnable = ref.read(patchClashConfigProvider).tun.enable;
-    final previousMode = ref.read(patchClashConfigProvider).mode;
-    final previousPreferredMode = ref.read(beginnerHomeProvider).preferredMode;
-    final smartController = ref.read(smartProxyProbeControllerProvider);
-    final previousSmart = smartController.captureOwnership();
-
-    Future<void> rollbackAiTunActivation() async {
-      if (_disposed) return;
-      if (previousAiLane != null) {
-        _persistAiLane(previousAiLane);
-      } else if (previousProfileId != null) {
-        final key = '$previousProfileId';
-        ref.read(beginnerHomeProvider.notifier).update((s) {
-          final map = Map<String, BeginnerProfilePreset>.from(s.profiles);
-          final preset = map[key];
-          if (preset != null) {
-            map[key] = preset.copyWith(
-              lanes: preset.lanes.where((l) => l.scene != LaneScene.ai).toList(),
-            );
-          }
-          return s.copyWith(profiles: map);
-        });
-      }
-      ref
-          .read(networkSettingProvider.notifier)
-          .update((s) => s.copyWith(systemProxy: previousSystemProxy));
-      ref
-          .read(patchClashConfigProvider.notifier)
-          .update(
-            (s) => s
-                .copyWith(mode: previousMode)
-                .copyWith
-                .tun(enable: previousTunEnable),
-          );
-      ref
-          .read(beginnerHomeProvider.notifier)
-          .update((s) => s.copyWith(preferredMode: previousPreferredMode));
-      if (wasStarted) {
-        if (!ref.read(isStartProvider) ||
-            ref.read(coreStatusProvider) != CoreStatus.connected) {
-          await ref.read(setupActionProvider.notifier).updateStatus(true);
-        } else {
-          await ref
-              .read(setupActionProvider.notifier)
-              .applyProfileChecked(force: true, silence: true);
-        }
-      }
-      if (previousSmart != null &&
-          ref.read(currentProfileIdProvider) == previousSmart.profileId) {
-        smartController.activate(previousSmart.policy, previousSmart.target);
-      } else {
-        smartController.release();
-      }
-    }
-
-    runtimeNotifier.setBusy(true);
-    _invalidateInFlightAudit();
-    runtimeNotifier.resetQuarantine();
-    final setHomeOp =
-        !coexistenceMode && beginnerHomeOperationNotifier.value == null;
-    if (setHomeOp) {
-      beginnerHomeOperationNotifier.value = const BeginnerHomeOperation(
-        label: '正在启用深度代理与 AI 护航',
-        mode: BeginnerHomeMode.deep,
-      );
-    }
-    try {
-      _persistAiLane(
-        ProxyLane(
-          scene: LaneScene.ai,
-          enable: true,
-          target: target,
-          extraDomains: existingLane?.extraDomains ?? const [],
-        ),
-      );
-
-      bool applied;
-      if (coexistenceMode) {
-        if (!wasStarted) {
-          final detector = ref.read(aiShieldConflictDetectorProvider);
-          final currentMixedPort = ref.read(patchClashConfigProvider).mixedPort;
-          final mainPortConflict = await detector.inspect(
-            port: currentMixedPort,
-            ownedByMclash: false,
-          );
-          if (mainPortConflict.hasConflict) {
-            final bypassMixed = await detector.findAvailableBackupPort(
-              preferredStart: 17890,
-            );
-            runtimeNotifier.recordCoexistenceMixedPortRestore(currentMixedPort);
-            ref
-                .read(transientMixedPortOverrideProvider.notifier)
-                .setOverride(bypassMixed);
-          }
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (s) => s.copyWith(mode: Mode.rule).copyWith.tun(enable: false),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: theme.aqua,
+                      foregroundColor: const Color(0xFF062028),
+                    ),
+                    onPressed: () => Navigator.of(dCtx).pop('retry'),
+                    child: const Text(
+                      '重试深度护航',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
               );
-          ref
-              .read(networkSettingProvider.notifier)
-              .update((s) => s.copyWith(systemProxy: false));
-          applied = await ref
-              .read(setupActionProvider.notifier)
-              .updateStatus(true, isInit: !ref.read(initProvider));
-        } else {
-          applied = await ref
-              .read(setupActionProvider.notifier)
-              .applyProfileChecked(force: true, silence: true);
-        }
-      } else {
-        // 标准安全路径：点开 AI 护航直接联动进入「深度代理（虚拟网卡 TUN）」！
-        // 若此前已开启日常代理（systemProxy=true），保持系统代理不断线直至 TUN 虚拟网卡确权就绪后再切换。
-        final homeCtrl = ref.read(beginnerHomeControllerProvider);
-        final isStandaloneProfile =
-            ref.read(currentProfileProvider)?.label == 'AI 独立代理底座';
-        BeginnerProxyTarget? deepTarget;
-        if (!isStandaloneProfile) {
-          final subFallback = _pickDefaultAiCandidate();
-          deepTarget =
-              homeCtrl.targetFor(BeginnerHomeMode.deep) ??
-              homeCtrl.targetFor(BeginnerHomeMode.daily) ??
-              (subFallback != null
-                  ? BeginnerProxyTarget(
-                      groupName: subFallback.groupName,
-                      proxyName: subFallback.proxyName,
-                      type: BeginnerProxyTargetType.autoCountry,
-                      countryCode: subFallback.countryCode,
-                    )
-                  : null);
-          if (deepTarget != null) {
-            homeCtrl.saveTarget(BeginnerHomeMode.deep, deepTarget);
-            ref
-                .read(profilesActionProvider.notifier)
-                .updateCurrentSelectedMap(
-                  deepTarget.groupName,
-                  deepTarget.proxyName,
-                );
-            smartController.markManualSelect();
+            },
+          );
+          if (decision == 'retry') {
+            externalTun = await detectTun(mclashTunActive: false);
+            continue;
+          } else if (decision == 'coexist') {
+            coexistenceMode = true;
+            break;
+          } else {
+            return false;
           }
         }
-        final deferSystemProxyDisable =
-            wasStarted && previousSystemProxy && !tunAlreadyActive;
-        if (!deferSystemProxyDisable) {
-          ref
-              .read(networkSettingProvider.notifier)
-              .update((s) => s.copyWith(systemProxy: false));
+      }
+
+      // 首次启用深度代理（TUN）需系统管理员授权：若尚未安装特权 Helper 且有图形上下文，提前一步温和告知原因。
+      final sys = ref.read(aiShieldSystemProvider);
+      if (!coexistenceMode &&
+          !tunAlreadyActive &&
+          callerNav != null &&
+          callerNav.mounted &&
+          !Platform.environment.containsKey('FLUTTER_TEST') &&
+          !await sys.checkIsAdmin()) {
+        final isWin = sys.isWindows;
+        final confirmed = await globalState.showMessage(
+          title: '开启 AI 护航将自动启用深度代理（TUN）',
+          message: TextSpan(
+            text: isWin
+                ? '为彻底杜绝真实 IP 与 DNS 泄露，并让 Claude、ChatGPT、Cursor 与命令行工具免配置直接可用，AI 护航会自动启用虚拟网卡（Wintun）接管全机流量。\n\n'
+                      '点「继续」后：请在弹出的 Windows「用户账户控制 (UAC)」窗口中点击「是」；授权一次后后续点开将自动秒进深度代理。'
+                : '为彻底杜绝真实 IP 与 DNS 泄露，并让 Claude、ChatGPT、Cursor 与命令行工具免配置直接可用，AI 护航会自动启用虚拟网卡（TUN）接管全机流量。\n\n'
+                      '点「继续」后：若弹出密码框，请输入电脑开机密码完成首次授权；授权一次后后续每次点开将直接秒进深度代理。',
+          ),
+          confirmText: '继续',
+          cancelText: '取消',
+        );
+        if (confirmed != true) return false;
+      }
+
+      final wasStarted = ref.read(isStartProvider);
+      final previousProfileId = ref.read(currentProfileIdProvider);
+      final previousAiLane = existingLane;
+      final previousSystemProxy = ref.read(networkSettingProvider).systemProxy;
+      final previousTunEnable = ref.read(patchClashConfigProvider).tun.enable;
+      final previousMode = ref.read(patchClashConfigProvider).mode;
+      final previousPreferredMode =
+          ref.read(beginnerHomeProvider).preferredMode;
+      final previousStartedStandalone =
+          ref.read(aiShieldConfigProvider).startedStandaloneByAiShield;
+      final smartController = ref.read(smartProxyProbeControllerProvider);
+      final previousSmart = smartController.captureOwnership();
+
+      Future<void> rollbackAiTunActivation() async {
+        if (_disposed) return;
+        if (previousAiLane != null) {
+          _persistAiLane(previousAiLane);
+        } else if (previousProfileId != null) {
+          final key = '$previousProfileId';
+          ref.read(beginnerHomeProvider.notifier).update((s) {
+            final map = Map<String, BeginnerProfilePreset>.from(s.profiles);
+            final preset = map[key];
+            if (preset != null) {
+              map[key] = preset.copyWith(
+                lanes:
+                    preset.lanes.where((l) => l.scene != LaneScene.ai).toList(),
+              );
+            }
+            return s.copyWith(profiles: map);
+          });
         }
+        ref
+            .read(networkSettingProvider.notifier)
+            .update((s) => s.copyWith(systemProxy: previousSystemProxy));
         ref
             .read(patchClashConfigProvider.notifier)
             .update(
-              (s) => s.copyWith(mode: Mode.rule).copyWith.tun(enable: true),
+              (s) => s
+                  .copyWith(mode: previousMode)
+                  .copyWith
+                  .tun(enable: previousTunEnable),
             );
-        ref
-            .read(beginnerHomeProvider.notifier)
-            .update((s) => s.copyWith(preferredMode: BeginnerHomeMode.deep.name));
-
-        if (!wasStarted || !tunAlreadyActive) {
-          applied = await ref
-              .read(setupActionProvider.notifier)
-              .updateStatus(true, isInit: !ref.read(initProvider));
-        } else {
-          if (previousMode != Mode.rule) {
-            await ref.read(setupActionProvider.notifier).changeMode(Mode.rule);
+        ref.read(beginnerHomeProvider.notifier).update(
+          (s) => s.copyWith(
+            preferredMode: previousPreferredMode,
+            aiShield: s.aiShield.copyWith(
+              startedStandaloneByAiShield: previousStartedStandalone,
+            ),
+          ),
+        );
+        if (wasStarted) {
+          if (!ref.read(isStartProvider) ||
+              ref.read(coreStatusProvider) != CoreStatus.connected) {
+            await ref.read(setupActionProvider.notifier).updateStatus(true);
+          } else {
+            await ref
+                .read(setupActionProvider.notifier)
+                .applyProfileChecked(force: true, silence: true);
           }
-          applied = await ref
-              .read(setupActionProvider.notifier)
-              .applyProfileChecked(force: true, silence: true);
         }
+        if (previousSmart != null &&
+            ref.read(currentProfileIdProvider) == previousSmart.profileId) {
+          smartController.activate(previousSmart.policy, previousSmart.target);
+        } else {
+          smartController.release();
+        }
+      }
 
-        final tunReady =
-            applied &&
-            ref.read(patchClashConfigProvider).tun.enable &&
-            ref.read(realTunEnableProvider);
-        if (_disposed || !tunReady) {
-          await rollbackAiTunActivation();
-          globalState.showNotifier(
-            '虚拟网卡（深度代理 TUN）未能完成授权或启动，AI 护航已安全取消以避免泄漏',
-          );
-          return false;
-        }
-        if (deferSystemProxyDisable) {
-          ref
-              .read(networkSettingProvider.notifier)
-              .update((s) => s.copyWith(systemProxy: false));
-        }
-        if (deepTarget != null) {
-          smartController.activate(SmartProxyPolicy.deep, deepTarget);
-        }
+      _invalidateInFlightAudit();
+      runtimeNotifier.resetQuarantine();
+      setHomeOp =
+          !coexistenceMode && beginnerHomeOperationNotifier.value == null;
+      if (setHomeOp) {
+        beginnerHomeOperationNotifier.value = const BeginnerHomeOperation(
+          label: '正在启用深度代理与 AI 护航',
+          mode: BeginnerHomeMode.deep,
+        );
       }
-      if (_disposed || !applied) {
-        await rollbackAiTunActivation();
-        globalState.showNotifier('AI 护航配置未能生效，请检查本地端口或订阅状态');
-        return false;
-      }
+
+      final activeTarget = target;
+      final activationSucceeded = await ref
+          .read(setupActionProvider.notifier)
+          .withStatusTransaction(() async {
+            _persistAiLane(
+              ProxyLane(
+                scene: LaneScene.ai,
+                enable: true,
+                target: activeTarget,
+                extraDomains: existingLane?.extraDomains ?? const [],
+              ),
+            );
+            final isStandaloneProfile = isStandaloneBootstrapProfile();
+            if (!wasStarted && isStandaloneProfile) {
+              ref.read(beginnerHomeProvider.notifier).update(
+                (s) => s.copyWith(
+                  aiShield: s.aiShield.copyWith(
+                    startedStandaloneByAiShield: true,
+                  ),
+                ),
+              );
+            }
+
+            bool applied;
+            if (coexistenceMode) {
+              if (!wasStarted) {
+                final detector = ref.read(aiShieldConflictDetectorProvider);
+                final currentMixedPort =
+                    ref.read(patchClashConfigProvider).mixedPort;
+                final mainPortConflict = await detector.inspect(
+                  port: currentMixedPort,
+                  ownedByMclash: false,
+                );
+                if (mainPortConflict.hasConflict) {
+                  final bypassMixed = await detector.findAvailableBackupPort(
+                    preferredStart: 17890,
+                  );
+                  runtimeNotifier.recordCoexistenceMixedPortRestore(
+                    currentMixedPort,
+                  );
+                  ref
+                      .read(transientMixedPortOverrideProvider.notifier)
+                      .setOverride(bypassMixed);
+                }
+                ref
+                    .read(patchClashConfigProvider.notifier)
+                    .update(
+                      (s) => s
+                          .copyWith(mode: Mode.rule)
+                          .copyWith
+                          .tun(enable: false),
+                    );
+                ref
+                    .read(networkSettingProvider.notifier)
+                    .update((s) => s.copyWith(systemProxy: false));
+                applied = await ref
+                    .read(setupActionProvider.notifier)
+                    .updateStatus(true, isInit: !ref.read(initProvider));
+              } else {
+                applied = await ref
+                    .read(setupActionProvider.notifier)
+                    .applyProfileChecked(force: true, silence: true);
+              }
+            } else {
+              // 标准安全路径：点开 AI 护航直接联动进入「深度代理（虚拟网卡 TUN）」！
+              // 若此前已开启日常代理（systemProxy=true），保持系统代理不断线直至 TUN 虚拟网卡确权就绪后再切换。
+              final homeCtrl = ref.read(beginnerHomeControllerProvider);
+              BeginnerProxyTarget? deepTarget;
+              if (!isStandaloneProfile) {
+                final subFallback = _pickDefaultAiCandidate();
+                deepTarget =
+                    homeCtrl.targetFor(BeginnerHomeMode.deep) ??
+                    homeCtrl.targetFor(BeginnerHomeMode.daily) ??
+                    (subFallback != null
+                        ? BeginnerProxyTarget(
+                            groupName: subFallback.groupName,
+                            proxyName: subFallback.proxyName,
+                            type: BeginnerProxyTargetType.autoCountry,
+                            countryCode: subFallback.countryCode,
+                          )
+                        : null);
+                if (deepTarget != null) {
+                  homeCtrl.saveTarget(BeginnerHomeMode.deep, deepTarget);
+                  ref
+                      .read(profilesActionProvider.notifier)
+                      .updateCurrentSelectedMap(
+                        deepTarget.groupName,
+                        deepTarget.proxyName,
+                      );
+                  smartController.markManualSelect();
+                }
+              }
+              final deferSystemProxyDisable =
+                  wasStarted && previousSystemProxy && !tunAlreadyActive;
+              if (!deferSystemProxyDisable) {
+                ref
+                    .read(networkSettingProvider.notifier)
+                    .update((s) => s.copyWith(systemProxy: false));
+              }
+              ref
+                  .read(patchClashConfigProvider.notifier)
+                  .update(
+                    (s) => s
+                        .copyWith(mode: Mode.rule)
+                        .copyWith
+                        .tun(enable: true),
+                  );
+              ref.read(beginnerHomeProvider.notifier).update(
+                (s) => s.copyWith(preferredMode: BeginnerHomeMode.deep.name),
+              );
+
+              if (!wasStarted || !tunAlreadyActive) {
+                applied = await ref
+                    .read(setupActionProvider.notifier)
+                    .updateStatus(true, isInit: !ref.read(initProvider));
+              } else {
+                if (previousMode != Mode.rule) {
+                  await ref
+                      .read(setupActionProvider.notifier)
+                      .changeMode(Mode.rule);
+                }
+                applied = await ref
+                    .read(setupActionProvider.notifier)
+                    .applyProfileChecked(force: true, silence: true);
+              }
+
+              final tunReady =
+                  applied &&
+                  ref.read(patchClashConfigProvider).tun.enable &&
+                  ref.read(realTunEnableProvider);
+              if (_disposed || !tunReady) {
+                await rollbackAiTunActivation();
+                globalState.showNotifier(
+                  '虚拟网卡（深度代理 TUN）未能完成授权或启动，AI 护航已安全取消以避免泄漏',
+                );
+                return false;
+              }
+              if (deferSystemProxyDisable) {
+                ref
+                    .read(networkSettingProvider.notifier)
+                    .update((s) => s.copyWith(systemProxy: false));
+              }
+              if (deepTarget != null) {
+                smartController.activate(SmartProxyPolicy.deep, deepTarget);
+              }
+            }
+            if (_disposed || !applied) {
+              await rollbackAiTunActivation();
+              globalState.showNotifier('AI 护航配置未能生效，请检查本地端口或订阅状态');
+              return false;
+            }
+            return true;
+          });
+      if (!activationSucceeded) return false;
 
       if (shieldCfg.dedicatedIngressEnabled) {
         runtimeNotifier.recordActivePort(shieldCfg.dedicatedPort);
@@ -2093,17 +2167,21 @@ class AiShieldController {
       if (setHomeOp) {
         beginnerHomeOperationNotifier.value = null;
       }
-      if (!_disposed) runtimeNotifier.setBusy(false);
+      if (lockHeld) {
+        _shieldTransitionInFlight = false;
+        if (!_disposed) runtimeNotifier.setBusy(false);
+      }
     }
   }
 
   Future<void> disableAiShield() async {
     final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
     final runtimeSnap = ref.read(aiShieldRuntimeProvider);
-    if (runtimeSnap.isBusy) return;
+    if (_shieldTransitionInFlight || runtimeSnap.isBusy) return;
     final existingLane = _currentAiLane();
     if (existingLane == null || !existingLane.enable) return;
     _invalidateInFlightAudit();
+    _shieldTransitionInFlight = true;
     runtimeNotifier.setBusy(true);
     try {
       _persistAiLane(existingLane.copyWith(enable: false));
@@ -2130,12 +2208,39 @@ class AiShieldController {
       }
 
       final currentProfile = ref.read(currentProfileProvider);
+      final shieldAfterDisable = ref.read(aiShieldConfigProvider);
       final standaloneOnly =
-          currentProfile?.label == 'AI 独立代理底座' &&
-          !ref.read(networkSettingProvider).systemProxy;
+          isStandaloneBootstrapProfile(currentProfile) &&
+          (shieldAfterDisable.startedStandaloneByAiShield ||
+              !ref.read(networkSettingProvider).systemProxy);
       if (standaloneOnly && ref.read(isStartProvider)) {
-        await ref.read(setupActionProvider.notifier).updateStatus(false);
+        await ref.read(setupActionProvider.notifier).withStatusTransaction(() async {
+          ref.read(beginnerHomeProvider.notifier).update(
+            (s) => s.copyWith(
+              preferredMode: BeginnerHomeMode.daily.name,
+              aiShield: s.aiShield.copyWith(
+                startedStandaloneByAiShield: false,
+              ),
+            ),
+          );
+          ref
+              .read(patchClashConfigProvider.notifier)
+              .update((s) => s.copyWith.tun(enable: false));
+          ref
+              .read(networkSettingProvider.notifier)
+              .update((s) => s.copyWith(systemProxy: true));
+          await ref.read(setupActionProvider.notifier).updateStatus(false);
+        });
       } else {
+        if (shieldAfterDisable.startedStandaloneByAiShield) {
+          ref.read(beginnerHomeProvider.notifier).update(
+            (s) => s.copyWith(
+              aiShield: s.aiShield.copyWith(
+                startedStandaloneByAiShield: false,
+              ),
+            ),
+          );
+        }
         await ref
             .read(setupActionProvider.notifier)
             .applyProfile(force: true, silence: true);
@@ -2151,6 +2256,7 @@ class AiShieldController {
       globalState.showNotifier('AI 护航已关闭');
       unawaited(refreshHostStatus());
     } finally {
+      _shieldTransitionInFlight = false;
       if (!_disposed) runtimeNotifier.setBusy(false);
     }
   }
@@ -2504,15 +2610,31 @@ class AiShieldController {
     if (ref.read(isStartProvider)) {
       runtimeNotifier.setBusy(true);
       try {
-        await ref
-            .read(setupActionProvider.notifier)
-            .applyProfileChecked(force: true, silence: true);
+        await ref.read(setupActionProvider.notifier).withStatusTransaction(() async {
+          if (ref.read(patchClashConfigProvider).mode != Mode.rule) {
+            ref
+                .read(patchClashConfigProvider.notifier)
+                .update((s) => s.copyWith(mode: Mode.rule));
+          }
+          await ref
+              .read(setupActionProvider.notifier)
+              .applyProfileChecked(force: true, silence: true);
+        });
         try {
           await _core.closeConnections();
-        } catch (_) {}
+        } catch (e) {
+          commonPrint.log(
+            '[AI-Shield] closeConnections after emergency kill-switch warning: $e',
+            logLevel: LogLevel.warning,
+          );
+        }
       } finally {
         if (!_disposed) runtimeNotifier.setBusy(false);
       }
+    } else if (ref.read(patchClashConfigProvider).mode != Mode.rule) {
+      ref
+          .read(patchClashConfigProvider.notifier)
+          .update((s) => s.copyWith(mode: Mode.rule));
     }
 
     runtimeNotifier.pushEvent(
@@ -3030,6 +3152,13 @@ rules:
       ).saveFile(Uint8List.fromList(utf8.encode(minimalYaml)));
       createdId = profile.id;
       ref.read(profilesProvider.notifier).put(profile);
+      ref.read(beginnerHomeProvider.notifier).update(
+        (s) => s.copyWith(
+          aiShield: s.aiShield.copyWith(
+            standaloneBootstrapProfileId: profile.id,
+          ),
+        ),
+      );
       ref.read(currentProfileIdProvider.notifier).value = profile.id;
       return true;
     } catch (_) {
@@ -3545,6 +3674,15 @@ rules:
     }
 
     final runtimeNotifier = ref.read(aiShieldRuntimeProvider.notifier);
+    if (_shieldTransitionInFlight || ref.read(aiShieldRuntimeProvider).isBusy) {
+      return (
+        ok: false,
+        message: '正在处理上一项护航任务，请稍候片刻',
+        profile: null,
+        selectedNode: null,
+      );
+    }
+    _shieldTransitionInFlight = true;
     runtimeNotifier.beginExplicitProfileSwitch();
     runtimeNotifier.setBusy(true);
     int? importedProfileId;
@@ -3558,11 +3696,23 @@ rules:
       // 若此前仅靠「AI 独立代理底座」临时支撑，新订阅到位后自动清理临时底座防列表残留。
       final placeholderProfiles = ref
           .read(profilesProvider)
-          .where((p) => p.label == 'AI 独立代理底座' && p.id != optimized.id)
+          .where((p) => isStandaloneBootstrapProfile(p) && p.id != optimized.id)
           .toList();
-      for (final p in placeholderProfiles) {
-        ref.read(profilesProvider.notifier).del(p.id);
-        unawaited(ref.read(profilesActionProvider.notifier).clearEffect(p.id));
+      if (placeholderProfiles.isNotEmpty) {
+        for (final p in placeholderProfiles) {
+          ref.read(profilesProvider.notifier).del(p.id);
+          unawaited(
+            ref.read(profilesActionProvider.notifier).clearEffect(p.id),
+          );
+        }
+        ref.read(beginnerHomeProvider.notifier).update(
+          (s) => s.copyWith(
+            aiShield: s.aiShield.copyWith(
+              standaloneBootstrapProfileId: null,
+              startedStandaloneByAiShield: false,
+            ),
+          ),
+        );
       }
 
       final configMap = await _core.getConfig(optimized.id);
@@ -3611,11 +3761,13 @@ rules:
 
       final bool applied;
       if (!ref.read(isStartProvider) && aiTarget != null) {
-        runtimeNotifier.setBusy(false);
         if (callerNav != null && callerNav.mounted) {
-          applied = await enableAiShield(context: callerNav.context);
+          applied = await enableAiShield(
+            context: callerNav.context,
+            internalCall: true,
+          );
         } else {
-          applied = await enableAiShield();
+          applied = await enableAiShield(internalCall: true);
         }
       } else {
         applied = await ref
@@ -3675,6 +3827,7 @@ rules:
         selectedNode: null,
       );
     } finally {
+      _shieldTransitionInFlight = false;
       if (!_disposed) runtimeNotifier.setBusy(false);
       runtimeNotifier.endExplicitProfileSwitch(
         handledProfileId: importedProfileId,

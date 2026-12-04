@@ -141,6 +141,7 @@ class SetupAction extends _$SetupAction {
   Completer<void>? _statusUpdateIdle;
   int? _pendingSetupGeneration;
   int? _pendingSetupProfile;
+  bool _pendingSetupForce = false;
   bool _needsAdminRestart = false;
   bool _inPrivilegeEscalation = false;
   bool _desiredStart = false;
@@ -332,11 +333,11 @@ class SetupAction extends _$SetupAction {
     }
   }
 
-  Future<bool> updateStatus(bool isStart, {bool isInit = false}) async {
+  Future<T> withStatusTransaction<T>(Future<T> Function() action) async {
     _activeStatusUpdates++;
     _statusUpdateIdle ??= Completer<void>();
     try {
-      return await _performUpdateStatus(isStart, isInit: isInit);
+      return await action();
     } finally {
       _activeStatusUpdates--;
       if (_activeStatusUpdates == 0) {
@@ -344,6 +345,130 @@ class SetupAction extends _$SetupAction {
         _statusUpdateIdle = null;
       }
     }
+  }
+
+  bool isStandaloneAiBootstrapProfile([Profile? profile]) {
+    final target = profile ?? ref.read(currentProfileProvider);
+    if (target == null) return false;
+    final bootstrapId =
+        ref.read(beginnerHomeProvider).aiShield.standaloneBootstrapProfileId;
+    return (bootstrapId != null && target.id == bootstrapId) ||
+        target.label == 'AI 独立代理底座';
+  }
+
+  Future<bool> setTunEnabledAtomically(
+    bool enable, {
+    bool promptOnAiShield = true,
+  }) async {
+    if (_inPrivilegeEscalation) return false;
+    if (!enable &&
+        promptOnAiShield &&
+        ref.read(aiShieldLiveSummaryProvider).enabled) {
+      final confirmed = await globalState.showMessage(
+        title: '关闭虚拟网卡将降低 AI 护航防漏等级',
+        message: const TextSpan(
+          text:
+              'AI 护航依赖虚拟网卡（深度代理 TUN）全机拦截 Claude、Cursor 与命令行工具以杜绝真实 IP 泄露。\n\n确定仍要关闭虚拟网卡吗？',
+        ),
+        confirmText: '仍关闭虚拟网卡',
+        cancelText: '保持开启（推荐）',
+      );
+      if (confirmed != true) return false;
+    }
+
+    if (!isStart) {
+      ref
+          .read(patchClashConfigProvider.notifier)
+          .update((state) => state.copyWith.tun(enable: enable));
+      ref
+          .read(beginnerHomeProvider.notifier)
+          .update(
+            (state) => state.copyWith(preferredMode: enable ? 'deep' : 'daily'),
+          );
+      if (enable) {
+        ref
+            .read(networkSettingProvider.notifier)
+            .update((state) => state.copyWith(systemProxy: false));
+      }
+      return true;
+    }
+
+    return withStatusTransaction(() async {
+      final prevSysProxy = ref.read(networkSettingProvider).systemProxy;
+      final prevTun = ref.read(patchClashConfigProvider).tun.enable;
+      final prevPreferred = ref.read(beginnerHomeProvider).preferredMode;
+      if (enable) {
+        ref
+            .read(patchClashConfigProvider.notifier)
+            .update((state) => state.copyWith.tun(enable: true));
+        final applied = await applyProfileChecked(force: true, silence: true);
+        final tunReady =
+            applied &&
+            ref.read(patchClashConfigProvider).tun.enable &&
+            ref.read(realTunEnableProvider);
+        if (!tunReady) {
+          final fallbackTun = prevTun && ref.read(realTunEnableProvider);
+          ref
+              .read(patchClashConfigProvider.notifier)
+              .update((state) => state.copyWith.tun(enable: fallbackTun));
+          ref
+              .read(networkSettingProvider.notifier)
+              .update((state) => state.copyWith(systemProxy: prevSysProxy));
+          ref
+              .read(beginnerHomeProvider.notifier)
+              .update((state) => state.copyWith(preferredMode: prevPreferred));
+          return false;
+        }
+        ref
+            .read(networkSettingProvider.notifier)
+            .update((state) => state.copyWith(systemProxy: false));
+        ref
+            .read(beginnerHomeProvider.notifier)
+            .update((state) => state.copyWith(preferredMode: 'deep'));
+        final pid = ref.read(currentProfileIdProvider);
+        if (pid != null && !isStandaloneAiBootstrapProfile()) {
+          final preset = ref.read(beginnerHomeProvider).profiles['$pid'];
+          final target = preset?.deep ?? preset?.daily;
+          if (target != null) {
+            ref
+                .read(smartProxyProbeControllerProvider)
+                .activate(SmartProxyPolicy.deep, target);
+          }
+        }
+        return true;
+      } else {
+        ref
+            .read(patchClashConfigProvider.notifier)
+            .update((state) => state.copyWith.tun(enable: false));
+        ref
+            .read(beginnerHomeProvider.notifier)
+            .update((state) => state.copyWith(preferredMode: 'daily'));
+        if (!prevSysProxy &&
+            ref.read(patchClashConfigProvider).mode == Mode.rule &&
+            !isStandaloneAiBootstrapProfile()) {
+          ref
+              .read(networkSettingProvider.notifier)
+              .update((state) => state.copyWith(systemProxy: true));
+        }
+        await applyProfileChecked(force: true, silence: true);
+        final pid = ref.read(currentProfileIdProvider);
+        if (pid != null && !isStandaloneAiBootstrapProfile()) {
+          final target = ref.read(beginnerHomeProvider).profiles['$pid']?.daily;
+          if (target != null) {
+            ref
+                .read(smartProxyProbeControllerProvider)
+                .activate(SmartProxyPolicy.daily, target);
+          }
+        }
+        return !ref.read(realTunEnableProvider);
+      }
+    });
+  }
+
+  Future<bool> updateStatus(bool isStart, {bool isInit = false}) async {
+    return withStatusTransaction(
+      () => _performUpdateStatus(isStart, isInit: isInit),
+    );
   }
 
   Future<bool> _performUpdateStatus(bool isStart, {bool isInit = false}) async {
@@ -372,7 +497,7 @@ class SetupAction extends _$SetupAction {
       if (curPatch.mode == Mode.rule &&
           !curNet.systemProxy &&
           !curPatch.tun.enable &&
-          ref.read(currentProfileProvider)?.label != 'AI 独立代理底座') {
+          !isStandaloneAiBootstrapProfile()) {
         final preferDeep =
             ref.read(beginnerHomeProvider).preferredMode == 'deep';
         if (preferDeep) {
@@ -863,6 +988,7 @@ class SetupAction extends _$SetupAction {
     ref.read(selectedMapProvider);
     if (preloadInvoke == null &&
         _pendingSetup != null &&
+        (!force || _pendingSetupForce) &&
         _pendingSetupGeneration == _setupGeneration &&
         _pendingSetupProfile == profileId) {
       return _pendingSetup!;
@@ -877,12 +1003,16 @@ class SetupAction extends _$SetupAction {
       },
     );
     _pendingSetup = pending;
+    _pendingSetupForce = force;
     _pendingSetupGeneration = _setupGeneration;
     _pendingSetupProfile = profileId;
     try {
       return await pending;
     } finally {
-      if (identical(_pendingSetup, pending)) _pendingSetup = null;
+      if (identical(_pendingSetup, pending)) {
+        _pendingSetup = null;
+        _pendingSetupForce = false;
+      }
     }
   }
 
@@ -1015,7 +1145,11 @@ class SetupAction extends _$SetupAction {
           (code == AuthorizeCode.none && neededPrivilegedRestart)) {
         _needsAdminRestart = true;
       }
-      if (isCurrent != null && !isCurrent()) {
+      final stillWantsTun =
+          (_desiredStart || isStart) &&
+          ref.read(patchClashConfigProvider).tun.enable;
+      if (isCurrent != null && !isCurrent() && !stillWantsTun) {
+        _needsAdminRestart = false;
         return (allowed: false, tunEnable: false, restarted: null);
       }
       switch (code) {
@@ -1500,21 +1634,11 @@ class SystemAction extends _$SystemAction {
   }
 
   void updateTun() {
-    final currentTun = ref.read(patchClashConfigProvider).tun.enable;
-    final nextTun = !currentTun;
-    // 从托盘单独关闭 TUN 时，若当前处于规则模式已连接态且非纯独立 AI 底座，自动恢复日常系统代理防双关裸奔。
-    if (!nextTun &&
-        ref.read(isStartProvider) &&
-        ref.read(patchClashConfigProvider).mode == Mode.rule &&
-        !ref.read(networkSettingProvider).systemProxy &&
-        ref.read(currentProfileProvider)?.label != 'AI 独立代理底座') {
-      ref
-          .read(networkSettingProvider.notifier)
-          .update((s) => s.copyWith(systemProxy: true));
-    }
-    ref
-        .read(patchClashConfigProvider.notifier)
-        .update((state) => state.copyWith.tun(enable: nextTun));
+    final setupNotifier = ref.read(setupActionProvider.notifier);
+    final currentTun = setupNotifier.isStart
+        ? ref.read(realTunEnableProvider)
+        : ref.read(patchClashConfigProvider).tun.enable;
+    unawaited(setupNotifier.setTunEnabledAtomically(!currentTun));
   }
 
   void updateSystemProxy() {
@@ -1809,7 +1933,9 @@ class ProfilesAction extends _$ProfilesAction {
     final currentId = ref.read(currentProfileIdProvider);
     if (currentId != null) {
       final currentProfile = ref.read(profilesProvider).getProfile(currentId);
-      final isBootstrapPlaceholder = currentProfile?.label == 'AI 独立代理底座';
+      final isBootstrapPlaceholder = ref
+          .read(setupActionProvider.notifier)
+          .isStandaloneAiBootstrapProfile(currentProfile);
       final aiSummary = ref.read(aiShieldLiveSummaryProvider);
       if (!isBootstrapPlaceholder &&
           aiSummary.status != AiShieldChannelStatus.circuitBroken) {
@@ -1836,7 +1962,16 @@ class ProfilesAction extends _$ProfilesAction {
               ..add(prevAiLane);
             map['${profile.id}'] = preset.copyWith(lanes: lanes);
           }
-          return s.copyWith(profiles: map);
+          return s.copyWith(
+            profiles: map,
+            aiShield: s.aiShield.copyWith(
+              standaloneBootstrapProfileId:
+                  s.aiShield.standaloneBootstrapProfileId == currentId
+                  ? null
+                  : s.aiShield.standaloneBootstrapProfileId,
+              startedStandaloneByAiShield: false,
+            ),
+          );
         });
       }
     }

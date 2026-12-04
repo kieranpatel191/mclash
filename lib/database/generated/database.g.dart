@@ -4150,6 +4150,10 @@ abstract class _$Database extends GeneratedDatabase {
     'idx_probe_profile_proxy_time',
     'CREATE INDEX idx_probe_profile_proxy_time ON smart_proxy_probe_records (profile_id, group_name, proxy_name, created_at)',
   );
+  late final Index idxProbeCreatedAt = Index(
+    'idx_probe_created_at',
+    'CREATE INDEX idx_probe_created_at ON smart_proxy_probe_records (created_at)',
+  );
   late final ProfilesDao profilesDao = ProfilesDao(this as Database);
   late final ScriptsDao scriptsDao = ScriptsDao(this as Database);
   late final RulesDao rulesDao = RulesDao(this as Database);
@@ -4175,6 +4179,7 @@ abstract class _$Database extends GeneratedDatabase {
     lastAccessedUrl,
     idxProbeProfileCountryTime,
     idxProbeProfileProxyTime,
+    idxProbeCreatedAt,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([

@@ -112,6 +112,9 @@ class CoreController {
         try {
           await stagedFile.parent.create(recursive: true);
           await srcFile.copy(stagedPath);
+          try {
+            await stagedFile.setLastModified(DateTime.now());
+          } catch (_) {}
           return await _interface.validateConfig(stagedPath);
         } finally {
           await stagedFile.safeDelete();

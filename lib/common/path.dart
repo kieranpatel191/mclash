@@ -97,12 +97,13 @@ class AppPath {
     try {
       final cutoff = DateTime.now().subtract(const Duration(hours: 2));
       await for (final entity in dir.list(followLinks: false)) {
-        if (entity is File) {
+        if (entity is! File) continue;
+        try {
           final stat = await entity.stat();
           if (stat.modified.isBefore(cutoff)) {
             await entity.safeDelete();
           }
-        }
+        } catch (_) {}
       }
     } catch (_) {}
   }

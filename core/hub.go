@@ -113,10 +113,16 @@ func handleShutdown() bool {
 }
 
 func parseProfileConfigBytes(buf []byte) (*config.RawConfig, error) {
+	if len(buf) > maxProfileConfigBytes {
+		return nil, fmt.Errorf("订阅配置文件体积超过 %d MB 安全上限", maxProfileConfigBytes/(1024*1024))
+	}
 	buf = bytes.TrimPrefix(buf, []byte{0xEF, 0xBB, 0xBF})
 	trimmed := bytes.TrimSpace(buf)
 	if len(trimmed) == 0 {
 		return nil, fmt.Errorf("订阅返回内容为空，请检查订阅链接是否有效或已过期")
+	}
+	if bytes.Count(trimmed, []byte("*")) > 2048 && bytes.Count(trimmed, []byte("&")) > 64 {
+		return nil, fmt.Errorf("订阅配置包含异常密集的 YAML 锚点引用，已拒绝解析")
 	}
 	headLen := len(trimmed)
 	if headLen > 512 {
@@ -160,8 +166,26 @@ func parseProfileConfigBytes(buf []byte) (*config.RawConfig, error) {
 		return converted, nil
 	}
 
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		var apiErr map[string]any
+		if json.Unmarshal(trimmed, &apiErr) == nil {
+			for _, k := range []string{"message", "msg", "error", "detail"} {
+				if v, ok := apiErr[k].(string); ok && strings.TrimSpace(v) != "" {
+					cleanMsg := strings.TrimSpace(v)
+					if len(cleanMsg) > 120 {
+						cleanMsg = cleanMsg[:120]
+					}
+					return nil, fmt.Errorf("订阅接口返回错误：%s", cleanMsg)
+				}
+			}
+		}
+	}
+
 	if yamlErr != nil {
 		return nil, yamlErr
+	}
+	if rawCfg == nil || (len(rawCfg.Proxy) == 0 && len(rawCfg.ProxyProvider) == 0 && len(rawCfg.ProxyGroup) == 0 && len(rawCfg.Rule) == 0) {
+		return nil, fmt.Errorf("订阅返回内容未包含任何有效代理节点或规则，请确认订阅链接有效且未过期")
 	}
 	return rawCfg, nil
 }
@@ -491,12 +515,27 @@ func handleUpdateExternalProvider(providerName string, fn func(value string)) {
 
 func handleSideLoadExternalProvider(providerName string, data []byte, fn func(value string)) {
 	go func() {
+		if len(data) > maxProfileConfigBytes {
+			fn(fmt.Sprintf("external provider payload exceeds %d MB limit", maxProfileConfigBytes/(1024*1024)))
+			return
+		}
 		runLock.Lock()
 		defer runLock.Unlock()
 		externalProvider, exist := externalProviders[providerName]
 		if !exist {
 			fn("external provider is not exist")
 			return
+		}
+		if isPrivilegedProcess() {
+			info, err := toExternalProvider(externalProvider)
+			if err != nil || info.Path == "" {
+				fn("invalid external provider path")
+				return
+			}
+			if scopeErr := validatePrivilegedProviderPath(constant.Path.HomeDir(), info.Path); scopeErr != nil {
+				fn(scopeErr.Error())
+				return
+			}
 		}
 		err := sideUpdateExternalProvider(externalProvider, data)
 		if err != nil {

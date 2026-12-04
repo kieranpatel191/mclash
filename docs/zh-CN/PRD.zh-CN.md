@@ -1,8 +1,8 @@
 # Mclash 产品需求文档（PRD · 权威规范）
 
-**文档状态**：Living Canonical Spec（随 `0.9.2+2026113001` 同步生效）  
+**文档状态**：Living Canonical Spec（随 `0.9.16+2026120302` 同步生效）  
 **适用产品**：Mclash（Bundle ID `com.follow.mclash`，基于 FlClash / ClashMeta 二次开发）  
-**关联文档**：[系统高层设计 HLD](HLD.zh-CN.md) · [设计系统规范](morewater-ui-design-system.zh-CN.md) · [项目进度路线图](../../PROJECT_PROGRESS_ROADMAP.zh-CN.md)
+**关联文档**：[系统高层设计 HLD](HLD.zh-CN.md) · [分层架构详解](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md) · [Agent 接入指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) · [设计系统规范](morewater-ui-design-system.zh-CN.md) · [项目进度路线图](../../PROJECT_PROGRESS_ROADMAP.zh-CN.md)
 
 ---
 
@@ -61,7 +61,7 @@ Mclash 首页固定呈现三种平级用户模式，职责边界严格互斥或�
 
 | 场景专线 | 枚举标识 | 规则集来源（MetaCubeX `.mrs`） | 默认出口策略 | 后台自动保线 | 节点失效兜底 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **AI 专线** | `LaneScene.ai` | `category-ai-!cn.mrs` + 用户 `extraDomains` | 优先自动挑选美国（`US`）可用节点；无美区时退回全池首个可用节点 | **开启**：使用 AI 站点连通性地址探测，连续失败时在**同国家**候选内自动换线并校验实际生效出口 | 若绑定节点因换订阅或下线消失，自动降级为 `[DIRECT]`，绝不令整份配置解析失败断网 |
+| **AI 护航专线** | `LaneScene.ai` | 内置核心 AI 域 + `category-ai-!cn.mrs` + 登录同源域 + 用户 `extraDomains` | 仅允许合规海外地区节点（优先 `US`，严禁 `CN/HK/MO/RU` 等受限区）；支持独享家宽单跳或经 `Mclash-AI-Relay` 日常梯子两跳中转；开启时默认自动联动升入「深度代理（TUN）」与 `Mode.rule`（同时挂载 `127.0.0.1:27890` 禁 UDP 专口） | **开启**：12 项纯净度与 6 域同出口核验，仅允许已通过校验的同国候选热备 | **严格 Fail-Closed 零泄漏**：开启断线防漏或紧急断网保护时锁定 `['REJECT']` + DNS `rcode://refused`（主动关闭自动断网时仅回退主代理组，**绝不降级 `DIRECT`**） |
 | **流媒体专线** | `LaneScene.streaming` | 精选 7 大平台集（Netflix / YouTube / Disney+ / Prime Video / HBO / Spotify / TikTok） | 一键取首个可用节点（美区优先排序），开启后支持随时换地区/节点 | 关闭（避免自动切到未解锁对应版权区的同国节点） | 同上，安全降级 `[DIRECT]` |
 | **国内直连** | `LaneScene.direct` | `cn.mrs` | 固定直指 `DIRECT`（无需绑定代理节点） | 无需节点探测 | 关闭时需二次确认提醒 |
 

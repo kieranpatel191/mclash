@@ -407,6 +407,58 @@ class Windows {
     return WindowsHelperServiceStatus.presence;
   }
 
+  @visibleForTesting
+  static String encodePowerShellUtf16LeBase64(String script) {
+    final units = script.codeUnits;
+    final bytes = Uint8List(units.length * 2);
+    for (var i = 0; i < units.length; i++) {
+      final u = units[i];
+      bytes[i * 2] = u & 0xff;
+      bytes[i * 2 + 1] = (u >> 8) & 0xff;
+    }
+    return base64Encode(bytes);
+  }
+
+  @visibleForTesting
+  static String buildWindowsServiceRegistrationPowerShell({
+    required String serviceName,
+    required String helperExePath,
+    required String coreExePath,
+    required bool serviceAlreadyPresent,
+  }) {
+    String psQuote(String raw) => "'${raw.replaceAll("'", "''")}'";
+    final exeDir = dirname(helperExePath);
+    final wintunPath = join(exeDir, 'wintun.dll');
+    return '''
+\$ErrorActionPreference = 'Stop'
+\$svc = ${psQuote(serviceName)}
+\$helper = ${psQuote(helperExePath)}
+\$core = ${psQuote(coreExePath)}
+\$wintun = ${psQuote(wintunPath)}
+\$pf = [Environment]::GetFolderPath('ProgramFiles')
+\$pf86 = [Environment]::GetFolderPath('ProgramFilesX86')
+\$inProgramFiles = (\$pf -and \$helper.StartsWith(\$pf, [StringComparison]::OrdinalIgnoreCase)) -or (\$pf86 -and \$helper.StartsWith(\$pf86, [StringComparison]::OrdinalIgnoreCase))
+if (-not \$inProgramFiles) {
+  foreach (\$bin in @(\$helper, \$core, \$wintun)) {
+    if (Test-Path -LiteralPath \$bin) {
+      & icacls.exe \$bin /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' '*S-1-5-11:(RX)' | Out-Null
+    }
+  }
+}
+\$startMode = if (\$inProgramFiles) { 'auto' } else { 'demand' }
+\$binArg = 'binPath= "' + \$helper.Replace('"', '') + '"'
+\$startArg = 'start= ' + \$startMode
+if (${serviceAlreadyPresent ? r'$true' : r'$false'}) {
+  & sc.exe stop \$svc | Out-Null
+  & taskkill.exe /F /IM (\$svc + '.exe') 2>\$null | Out-Null
+  & sc.exe config \$svc \$binArg \$startArg | Out-Null
+} else {
+  & sc.exe create \$svc \$binArg \$startArg | Out-Null
+}
+Start-Service -Name \$svc
+''';
+  }
+
   Future<bool> registerService() async {
     final status = await checkService();
 
@@ -414,39 +466,17 @@ class Windows {
       return true;
     }
 
-    final helperExePath = appPath.helperPath.replaceAll('"', '');
-    final quotedBinPath = 'binPath= "\\"$helperExePath\\""';
-    final command = [
-      '/c',
-      if (status == WindowsHelperServiceStatus.presence) ...[
-        'sc',
-        'stop',
-        appHelperService,
-        '&',
-        'taskkill',
-        '/F',
-        '/IM',
-        '$appHelperService.exe',
-        '&',
-        'sc',
-        'config',
-        appHelperService,
-        quotedBinPath,
-        'start= auto',
-      ] else ...[
-        'sc',
-        'create',
-        appHelperService,
-        quotedBinPath,
-        'start= auto',
-      ],
-      '&&',
-      'sc',
-      'start',
-      appHelperService,
-    ].join(' ');
+    final script = buildWindowsServiceRegistrationPowerShell(
+      serviceName: appHelperService,
+      helperExePath: appPath.helperPath,
+      coreExePath: appPath.corePath,
+      serviceAlreadyPresent: status == WindowsHelperServiceStatus.presence,
+    );
+    final encoded = encodePowerShellUtf16LeBase64(script);
+    final psArgs =
+        '-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded';
 
-    final res = runas('cmd.exe', command);
+    final res = runas('powershell.exe', psArgs);
     if (!res) {
       return false;
     }

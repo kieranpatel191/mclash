@@ -125,5 +125,82 @@ void main() {
         expect(json.decode(outExport.toString()), 9);
       },
     );
+
+    test('validates dedicatedPort range, preferredMode, and restricted AI exit countries', () {
+      final tempDir = Directory.systemTemp.createTempSync('mclash-agent-val');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+      final cfgFile = File('${tempDir.path}/shared_preferences.json')
+        ..writeAsStringSync('{"flutter.config":"{}"}');
+
+      final errPort = StringBuffer();
+      expect(
+        runAgentConfigCli(
+          [
+            'set',
+            '--file',
+            cfgFile.path,
+            '--path',
+            'beginnerHomeProps.aiShield.dedicatedPort',
+            '--value',
+            '80',
+          ],
+          err: errPort,
+        ),
+        64,
+      );
+      expect(errPort.toString(), contains('dedicatedPort'));
+
+      final errRegion = StringBuffer();
+      expect(
+        runAgentConfigCli(
+          [
+            'patch',
+            '--file',
+            cfgFile.path,
+            '--json',
+            json.encode({
+              'beginnerHomeProps': {
+                'profiles': {
+                  '1': {
+                    'lanes': [
+                      {
+                        'scene': 'ai',
+                        'enable': true,
+                        'target': {
+                          'groupName': 'PROXY',
+                          'proxyName': 'HK-Node',
+                          'countryCode': 'HK',
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            }),
+          ],
+          err: errRegion,
+        ),
+        64,
+      );
+      expect(errRegion.toString(), contains('Unsupported AI exit region "HK"'));
+
+      final outOk = StringBuffer();
+      expect(
+        runAgentConfigCli(
+          [
+            'set',
+            '--file',
+            cfgFile.path,
+            '--path',
+            'beginnerHomeProps.aiShield.dedicatedPort',
+            '--value',
+            '27890',
+          ],
+          out: outOk,
+          err: StringBuffer(),
+        ),
+        0,
+      );
+    });
   });
 }

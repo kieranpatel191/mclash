@@ -72,11 +72,11 @@ class Database extends _$Database {
         }
       },
       beforeOpen: (details) async {
-        // final m = Migrator(this);
-        // await m.createTable(iconRecords);
-        // await _migrateRules(m);
-        // await m.deleteTable('proxy_groups');
-        // await m.createTable(proxyGroups);
+        if (!details.wasCreated) {
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_probe_created_at ON smart_proxy_probe_records (created_at)',
+          );
+        }
       },
     );
   }

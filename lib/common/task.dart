@@ -129,6 +129,18 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   rawConfig.remove('external-controller-tls');
   rawConfig.remove('external-doh-server');
   rawConfig.remove('external-ui-name');
+  // 净化不可信订阅中的入站监听与内核级端口映射字段，严防绕过 allow-lan: false 在 0.0.0.0 开启后门
+  rawConfig.remove('listeners');
+  rawConfig.remove('tunnels');
+  rawConfig.remove('tuic-server');
+  rawConfig.remove('ss-config');
+  rawConfig.remove('shadowsocks-config');
+  rawConfig.remove('vmess-config');
+  rawConfig.remove('iptables');
+  if (rawConfig['dns'] is Map) {
+    rawConfig['dns'] = Map<String, dynamic>.from(rawConfig['dns'] as Map)
+      ..remove('listen');
+  }
   rawConfig['external-ui'] = '';
   rawConfig['interface-name'] = '';
   rawConfig['external-ui-url'] = '';

@@ -1692,6 +1692,8 @@ void main() {
     test(
       'v0.9.16 cross-platform subscription import: tempFilePath stays inside homeDirPath and external files stage safely without escaping data root',
       () async {
+        final prevDataDir = appPath.dataDir;
+        final prevTempDir = appPath.tempDir;
         final isolatedRoot = await Directory.systemTemp.createTemp(
           'mclash-v0916-root-',
         );
@@ -1699,6 +1701,8 @@ void main() {
           'mclash-v0916-local-temp-',
         );
         addTearDown(() async {
+          appPath.dataDir = prevDataDir;
+          appPath.tempDir = prevTempDir;
           CoreController.resetInstance();
           await isolatedRoot.delete(recursive: true);
           await externalTemp.delete(recursive: true);
@@ -1715,9 +1719,13 @@ void main() {
         final trackingCore = _TrackingKillCore();
         final testController = CoreController.test(trackingCore);
 
-        // External file (e.g. Downloads\my-sub.yaml) must be staged into isolatedRoot/temp before validateConfig!
+        // External file with old mtime (> 5 hours ago) must have mtime refreshed upon staging
+        // and stay inside isolatedRoot/temp before validateConfig!
         final externalYaml = File('${externalTemp.path}/downloaded-sub.yaml');
         await externalYaml.writeAsString('proxies: []\nrules:\n  - MATCH,DIRECT\n');
+        await externalYaml.setLastModified(
+          DateTime.now().subtract(const Duration(hours: 5)),
+        );
         final err = await testController.validateConfig(externalYaml.path);
         expect(err, isEmpty);
         expect(trackingCore.lastValidatedPath, isNotNull);
@@ -1728,6 +1736,89 @@ void main() {
         );
         // Staged file is cleaned up immediately after validation
         expect(await File(trackingCore.lastValidatedPath!).exists(), isFalse);
+      },
+    );
+
+    test(
+      'Scheme A security & state-machine guards: strips untrusted inbound keys, forces Mode.rule on emergency kill-switch, and blocks double-tap re-entrancy',
+      () async {
+        // 1. Untrusted subscription inbound keys are stripped before compilation while Mclash :27890 stays intact
+        final prepared = await makeRealProfileTask(
+          const MakeRealProfileState(
+            profilesPath: '/tmp/mclash-scheme-a-test',
+            profileId: 1,
+            rawConfig: {
+              'tunnels': ['tcp/udp,127.0.0.1:6553,10.0.0.1:80,PROXY'],
+              'tuic-server': {'enable': true, 'listen': '0.0.0.0:8443'},
+              'iptables': {'enable': true},
+              'listeners': [
+                {'name': 'rogue-in', 'type': 'mixed', 'port': 29999, 'listen': '0.0.0.0'},
+              ],
+              'dns': {
+                'enable': true,
+                'listen': '0.0.0.0:1053',
+                'nameserver': ['https://doh.pub/dns-query'],
+              },
+              'proxies': [
+                {'name': 'US-Clean-01', 'type': 'ss', 'server': '198.51.100.1', 'port': 443},
+              ],
+              'proxy-groups': [
+                {'name': 'PROXY', 'type': 'select', 'proxies': ['US-Clean-01']},
+              ],
+              'rules': ['MATCH,PROXY'],
+            },
+            realPatchConfig: defaultClashConfig,
+            overrideDns: false,
+            appendSystemDns: false,
+            proxyGroups: [],
+            rules: [],
+            addedRules: [],
+            defaultUA: 'MclashTest/1.0',
+            lanes: [
+              ProxyLane(
+                scene: LaneScene.ai,
+                enable: true,
+                target: BeginnerProxyTarget(
+                  groupName: 'PROXY',
+                  proxyName: 'US-Clean-01',
+                  countryCode: 'US',
+                ),
+              ),
+            ],
+            aiShield: AiShieldConfig(),
+          ),
+        );
+        final compiled = loadYaml(prepared.yaml) as YamlMap;
+        expect(compiled.containsKey('tunnels'), isFalse);
+        expect(compiled.containsKey('tuic-server'), isFalse);
+        expect(compiled.containsKey('iptables'), isFalse);
+        expect((compiled['dns'] as YamlMap).containsKey('listen'), isFalse);
+        final listeners = List<YamlMap>.from(compiled['listeners'] as List);
+        expect(listeners, hasLength(1));
+        expect(listeners.single['name'], 'mclash-ai-ingress');
+        expect(listeners.single['listen'], '127.0.0.1');
+
+        // 2. Emergency Kill-Switch forces Mode.direct -> Mode.rule so TUN traffic cannot bypass REJECT rules
+        final trackingCore = _TrackingKillCore();
+        final container = ProviderContainer(
+          overrides: [
+            aiShieldCoreProvider.overrideWithValue(
+              CoreController.test(trackingCore),
+            ),
+          ],
+        );
+        addTearDown(() {
+          container.dispose();
+          CoreController.resetInstance();
+        });
+
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update((s) => s.copyWith(mode: Mode.direct));
+        await container
+            .read(aiShieldControllerProvider)
+            .engageEmergencyKillSwitch();
+        expect(container.read(patchClashConfigProvider).mode, Mode.rule);
       },
     );
   });

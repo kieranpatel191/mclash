@@ -1,6 +1,6 @@
 # Mclash 源码模块与运行链路速查（Architecture Map）
 
-2026-11-30 按 `0.9.2+2026113001` 基线同步。应用标识为 `com.follow.mclash`，内核版本为 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`）。深层状态机、特权安全与并发门闩设计见 [系统高层设计 HLD](HLD.zh-CN.md)，产品交互与分流规则见 [产品需求 PRD](PRD.zh-CN.md)，版本状态见 [交接入口](LATEST-STATUS-HANDOFF.zh-CN.md)。
+2026-12-03 按 `0.9.16+2026120302` 基线同步。应用标识为 `com.follow.mclash`，内核版本为 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`）。深层状态机、特权安全与并发门闩设计见 [系统高层设计 HLD](HLD.zh-CN.md) 与 [分层架构详解](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md)，产品交互与分流规则见 [产品需求 PRD](PRD.zh-CN.md)，版本状态见 [交接入口](LATEST-STATUS-HANDOFF.zh-CN.md)。
 
 ## 从一次点击到一次网络请求
 
@@ -42,11 +42,11 @@ macOS 日常代理使用 App 包内普通权限的 FlClashCore。深度代理所
 
 **主线路。** manual 锁定用户选择，探测异常时提示。autoCountry 在当前国家范围内核实可用候选；跨订阅自动接替只尝试用户配置在 failoverTargets 中的同国线路。选择器可列出其他国家的候选，后台自动接替会再过滤。候选应用、实测及内核选中状态确认后才记录成功。恢复主线时只提示，用户手动操作、退出首页控制或切订阅会使旧探测失效。[探测及候选执行](../../lib/custom/smart_proxy/smart_proxy_provider.dart) · [评分](../../lib/custom/smart_proxy/smart_proxy_scoring.dart) · [并发回归](../../test/custom/async_control_test.dart)
 
-**场景分流。** AI 与流媒体可绑定专属出口，国内直连规则指向 DIRECT。生成器将场景规则排在通用规则之前，并对新增组名及规则提供方名称避让重名。静态节点消失且没有可加载的提供方时降级 DIRECT；动态节点按提供方和精确名称过滤。界面在配置生效后使用实际组名和内核运行选择显示出口。[编译实现](../../lib/common/task.dart) · [分流回归](../../test/custom/lane_injection_test.dart)
+**场景分流与 AI 护航。** [ai_shield](../../lib/custom/ai_shield) 与流媒体可绑定专属出口，国内直连规则指向 DIRECT。生成器将场景规则排在通用规则之前，并对新增组名及规则提供方名称避让重名。流媒体专线在静态节点消失且无可加载提供方时降级 DIRECT；AI 护航（`LaneScene.ai`）默认联动启用深度代理（TUN）+ `127.0.0.1:27890` 禁 UDP 专口 + `Mclash-AI-Relay` 两跳家宽中转，并在节点失效或熔断时严格锁定 `REJECT`（绝不降级 `DIRECT`）。界面在配置生效后使用实际组名和内核运行选择显示出口。[编译实现](../../lib/common/task.dart) · [分流回归](../../test/custom/lane_injection_test.dart) · [AI 护航回归](../../test/custom/ai_shield_test.dart)
 
 ## 构建、发布与回归入口
 
-客户端、Go 桥接、mihomo 子模块是三个可独立演进的源码层。当前客户端基线版本为 `0.9.2+2026113001`（见 [阶段版本与回滚台账](ROLLBACK-AND-RELEASES.zh-CN.md)）。`core/Clash.Meta` 子模块锁定在官方 `v1.19.34` 之上的兼容提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，源码树哈希为 `d79d0da43cafe5e80cad59340714d30a2a196e46`（由 `tools/engine-patches/` 下 `0001..0003` 三个补丁可重放生成）。另有 `flutter_distributor` 和 `tray_manager` 两个子模块。[引擎锁定与重建](../../core/ENGINE.md) · [上游无损升级规范](UPSTREAM-UPGRADE-STRATEGY.zh-CN.md) · [子模块声明](../../.gitmodules)
+客户端、Go 桥接、mihomo 子模块是三个可独立演进的源码层。当前客户端基线版本为 `0.9.16+2026120302`（见 [阶段版本与回滚台账](ROLLBACK-AND-RELEASES.zh-CN.md)）。`core/Clash.Meta` 子模块锁定在官方 `v1.19.34` 之上的兼容提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，源码树哈希为 `d79d0da43cafe5e80cad59340714d30a2a196e46`（由 `tools/engine-patches/` 下 `0001..0003` 三个补丁可重放生成）。另有 `flutter_distributor` 和 `tray_manager` 两个子模块。[引擎锁定与重建](../../core/ENGINE.md) · [上游无损升级规范](UPSTREAM-UPGRADE-STRATEGY.zh-CN.md) · [子模块声明](../../.gitmodules)
 
 跨平台构建由 [setup.dart](../../setup.dart) 和 [buildkit](../../plugins/setup/buildkit) 协作。macOS 正式入口是 [AppOps 项目清单](../../website/appops-project.json)，它调用 [Apple Silicon 构建脚本](../../tools/mclash_appops_build.sh)。发布脚本按锁文件解析依赖，构建 Go 与 Flutter，执行包内内核 smoke 与全局模式测试，签名并在 App 内记录源码身份与内核哈希，随后公证 App 和 DMG。构建身份记录需要客户端与引擎各自的 Git 信息。发布机的签名和公证身份来自其钥匙串。[发布脚本](../../tools/mclash_macos_release.sh) · [构建清单实现](../../tools/mclash_build_manifest.py)
 

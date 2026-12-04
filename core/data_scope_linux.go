@@ -36,12 +36,18 @@ func validateHomeDirectory(home string) error {
 		cleanTarget = resolved
 	}
 	rel, err := filepath.Rel(realUserHome, cleanTarget)
-	if err != nil || !filepath.IsLocal(rel) {
-		return fmt.Errorf("privileged home-dir %q must reside under real user home %q", cleanTarget, realUserHome)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return fmt.Errorf("privileged home-dir %q must be a dedicated subdirectory under real user home %q", cleanTarget, realUserHome)
+	}
+	if info, lerr := os.Lstat(trimmed); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("privileged home-dir %q must not be a symbolic link", home)
 	}
 	return nil
 }
 
 func openDataRoot(home string) (*os.Root, error) {
+	if err := validateHomeDirectory(home); err != nil {
+		return nil, err
+	}
 	return os.OpenRoot(home)
 }

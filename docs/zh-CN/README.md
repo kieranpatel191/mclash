@@ -31,7 +31,7 @@ flowchart TD
 | 文档 | 角色定位 | 覆盖边界 |
 | :--- | :--- | :--- |
 | **[PRD.zh-CN.md](PRD.zh-CN.md)** | **产品需求规范（PRD）** | 产品定位、三大模式（日常/深度/自定义）、单节点锁死 vs 同国护航、跨订阅同国故障转移、三类场景专线（AI/流媒体/国内直连）、全局路由与隐私安全铁律 |
-| **[HLD.zh-CN.md](HLD.zh-CN.md)** | **系统高层设计（HLD）** | 跨平台进程与 Rust IPC 架构、macOS 独立签名特权 Helper（XNU 鉴权 + `os.Root` + APFS 继承 ACL）、`sing-tun` 原生 `SCDynamicStore` DNS、并发状态机与原子回滚时序 |
+| **[HLD.zh-CN.md](HLD.zh-CN.md)** · **[LAYERED-ARCHITECTURE-DESIGN.zh-CN.md](LAYERED-ARCHITECTURE-DESIGN.zh-CN.md)** | **系统高层与分层架构设计（HLD）** | 跨平台进程与 Rust IPC 架构、macOS 特权 Helper + Windows `MclashHelperService` 安全边界、AI 护航四支柱编译器、`sing-tun` 原生 DNS、并发状态机与原子回滚时序 |
 | **[ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)** | **源码地图与数据流速查** | 从点击到网络请求的端到端源码文件索引、存储落点与修改区域对应测试 |
 | **[PROJECT_PROGRESS_ROADMAP.zh-CN.md](../../PROJECT_PROGRESS_ROADMAP.zh-CN.md)** | **全周期进度与演进路线图** | `v1.0 → 0.9.0 → 0.9.1 → 0.9.2` 已闭环能力矩阵、模块完成度与下一阶段大版本待办（P1–P3） |
 

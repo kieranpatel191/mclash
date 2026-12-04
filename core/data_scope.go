@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,8 @@ import (
 	"github.com/metacubex/mihomo/log"
 	rp "github.com/metacubex/mihomo/rules/provider"
 )
+
+const maxProfileConfigBytes = 16 * 1024 * 1024
 
 func rejectUnsafePrivilegedEnv() error {
 	if !isPrivilegedProcess() {
@@ -82,11 +86,25 @@ func resolveScopedRelPath(home, target string) (string, string, error) {
 		if lerr != nil {
 			return cleanHome, "", lerr
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return cleanHome, "", fmt.Errorf("provider path %q traverses symlink %q", target, current)
+		if info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
+			return cleanHome, "", fmt.Errorf("provider path %q traverses symlink or reparse point %q", target, current)
 		}
 	}
 	return cleanHome, rel, nil
+}
+
+func readBoundedFromFile(f *os.File, maxBytes int64) ([]byte, error) {
+	if info, err := f.Stat(); err == nil && info.Size() > maxBytes {
+		return nil, fmt.Errorf("配置文件体积超过 %d MB 安全上限", maxBytes/(1024*1024))
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("配置文件体积超过 %d MB 安全上限", maxBytes/(1024*1024))
+	}
+	return data, nil
 }
 
 func readConfigScoped(path string) ([]byte, error) {
@@ -106,12 +124,131 @@ func readConfigScoped(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer root.Close()
-	return root.ReadFile(rel)
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readBoundedFromFile(f, maxProfileConfigBytes)
 }
 
 func validatePrivilegedProviderPath(home, target string) error {
 	_, _, err := resolveScopedRelPath(home, target)
 	return err
+}
+
+func resolveConfigRefPath(home, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || filepath.IsAbs(trimmed) {
+		return trimmed
+	}
+	return filepath.Join(home, trimmed)
+}
+
+func isLoopbackListenHost(listenAddr string) bool {
+	trimmed := strings.TrimSpace(listenAddr)
+	if trimmed == "" {
+		return false
+	}
+	host := trimmed
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		host = h
+	}
+	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
+}
+
+func validateMaybeCertOrPath(home, fieldName, raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.Contains(trimmed, "-----BEGIN") {
+		return nil
+	}
+	if err := validatePrivilegedProviderPath(home, resolveConfigRefPath(home, trimmed)); err != nil {
+		return fmt.Errorf("%s rejected: %w", fieldName, err)
+	}
+	return nil
+}
+
+func validatePrivilegedRawConfigScope(home string, rawCfg *config.RawConfig) error {
+	if !isPrivilegedProcess() || rawCfg == nil {
+		return nil
+	}
+	return validateRawConfigScopeRules(home, rawCfg)
+}
+
+func validateRawConfigScopeRules(home string, rawCfg *config.RawConfig) error {
+	if rawCfg == nil {
+		return nil
+	}
+	if len(rawCfg.Tunnels) > 0 {
+		return fmt.Errorf("privileged core forbids custom tunnels")
+	}
+	if rawCfg.TuicServer.Enable {
+		return fmt.Errorf("privileged core forbids tuic-server inbound")
+	}
+	if rawCfg.IPTables.Enable {
+		return fmt.Errorf("privileged core forbids custom iptables rules")
+	}
+	if strings.TrimSpace(rawCfg.ShadowSocksConfig) != "" || strings.TrimSpace(rawCfg.VmessConfig) != "" {
+		return fmt.Errorf("privileged core forbids legacy ss-config/vmess-config listeners")
+	}
+	if !rawCfg.AllowLan {
+		for idx, l := range rawCfg.Listeners {
+			listenVal, _ := l["listen"].(string)
+			if !isLoopbackListenHost(listenVal) {
+				return fmt.Errorf("privileged listener[%d] must bind loopback when allow-lan is disabled (got %q)", idx, listenVal)
+			}
+		}
+	}
+	if err := validateMaybeCertOrPath(home, "tls.certificate", rawCfg.TLS.Certificate); err != nil {
+		return err
+	}
+	if err := validateMaybeCertOrPath(home, "tls.private-key", rawCfg.TLS.PrivateKey); err != nil {
+		return err
+	}
+	if err := validateMaybeCertOrPath(home, "tls.client-auth-cert", rawCfg.TLS.ClientAuthCert); err != nil {
+		return err
+	}
+	if err := validateMaybeCertOrPath(home, "tls.ech-key", rawCfg.TLS.EchKey); err != nil {
+		return err
+	}
+	for i, c := range rawCfg.TLS.CustomTrustCert {
+		if err := validateMaybeCertOrPath(home, fmt.Sprintf("tls.custom-certifactes[%d]", i), c); err != nil {
+			return err
+		}
+	}
+	for idx, p := range rawCfg.Proxy {
+		pType, _ := p["type"].(string)
+		pType = strings.ToLower(strings.TrimSpace(pType))
+		for _, dirKey := range []string{"state-dir", "planet"} {
+			if rawVal, ok := p[dirKey].(string); ok && strings.TrimSpace(rawVal) != "" {
+				if err := validatePrivilegedProviderPath(home, resolveConfigRefPath(home, rawVal)); err != nil {
+					return fmt.Errorf("proxy[%d].%s rejected: %w", idx, dirKey, err)
+				}
+			}
+		}
+		for _, certKey := range []string{"certificate", "client-auth-cert", "ca"} {
+			if rawVal, ok := p[certKey].(string); ok && strings.TrimSpace(rawVal) != "" {
+				if err := validateMaybeCertOrPath(home, fmt.Sprintf("proxy[%d].%s", idx, certKey), rawVal); err != nil {
+					return err
+				}
+			}
+		}
+		if pType == "ssh" {
+			if rawKey, ok := p["private-key"].(string); ok && strings.TrimSpace(rawKey) != "" {
+				if err := validateMaybeCertOrPath(home, fmt.Sprintf("proxy[%d].private-key", idx), rawKey); err != nil {
+					return err
+				}
+			}
+		} else if certVal, hasCert := p["certificate"].(string); hasCert && strings.TrimSpace(certVal) != "" {
+			if rawKey, ok := p["private-key"].(string); ok && strings.TrimSpace(rawKey) != "" {
+				if err := validateMaybeCertOrPath(home, fmt.Sprintf("proxy[%d].private-key", idx), rawKey); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func validatePrivilegedConfigScope(home string, cfg *config.Config) error {
@@ -143,6 +280,15 @@ func validatePrivilegedConfigScope(home string, cfg *config.Config) error {
 	}
 	if cfg.NTP != nil && cfg.NTP.WriteToSystem {
 		return fmt.Errorf("privileged core forbids ntp.write-to-system")
+	}
+	if len(cfg.Tunnels) > 0 {
+		return fmt.Errorf("privileged core forbids custom tunnels")
+	}
+	if cfg.General != nil && cfg.General.TuicServer.Enable {
+		return fmt.Errorf("privileged core forbids tuic-server inbound")
+	}
+	if cfg.IPTables != nil && cfg.IPTables.Enable {
+		return fmt.Errorf("privileged core forbids custom iptables rules")
 	}
 
 	for name, p := range cfg.Providers {

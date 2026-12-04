@@ -910,15 +910,20 @@ class BeginnerHomeController {
     }
     final items = uniqueTargets.values.toList();
     if (items.isEmpty) return;
+    final collectedSamples = <SmartProxyProbeSample>[];
     await Future.wait(
       items.map(
         (target) => _testTargetDelay(
           target,
           eventType,
           testUrlOverride: testUrlOverride,
+          batchCollector: collectedSamples,
         ),
       ),
     );
+    if (collectedSamples.isNotEmpty) {
+      ref.read(smartProxyProbeStoreProvider.notifier).addAll(collectedSamples);
+    }
     ref.read(sortNumProvider.notifier).add();
   }
 
@@ -1049,6 +1054,7 @@ class BeginnerHomeController {
     BeginnerProxyTarget target,
     SmartProxyProbeEventType eventType, {
     String? testUrlOverride,
+    List<SmartProxyProbeSample>? batchCollector,
   }) async {
     final group = ref.read(groupsProvider).getGroup(target.groupName);
     final testUrl = testUrlOverride.takeFirstValid([
@@ -1066,12 +1072,24 @@ class BeginnerHomeController {
         value: delay.value,
       );
       ref.read(proxiesActionProvider.notifier).setDelay(normalizedDelay);
-      _recordProbe(target, eventType, delay.value, testUrl: testUrl);
+      _recordProbe(
+        target,
+        eventType,
+        delay.value,
+        testUrl: testUrl,
+        batchCollector: batchCollector,
+      );
     } catch (e) {
       ref
           .read(proxiesActionProvider.notifier)
           .setDelay(Delay(url: testUrl, name: target.proxyName, value: -1));
-      _recordProbe(target, eventType, -1, testUrl: testUrl);
+      _recordProbe(
+        target,
+        eventType,
+        -1,
+        testUrl: testUrl,
+        batchCollector: batchCollector,
+      );
       commonPrint.log('beginner target delay test failed: $e');
     }
   }
@@ -1117,22 +1135,24 @@ class BeginnerHomeController {
     SmartProxyProbeEventType eventType,
     int? delayMs, {
     String? testUrl,
+    List<SmartProxyProbeSample>? batchCollector,
   }) {
     final profileId = _profileKey;
     if (profileId == null || delayMs == null) return;
     final candidate = candidateFromTarget(profileId: profileId, target: target);
     if (candidate == null) return;
-    ref
-        .read(smartProxyProbeStoreProvider.notifier)
-        .add(
-          SmartProxyProbeSample.delay(
-            candidate: candidate,
-            eventType: eventType,
-            delayMs: delayMs,
-            createdAt: DateTime.now(),
-            testUrl: testUrl,
-          ),
-        );
+    final sample = SmartProxyProbeSample.delay(
+      candidate: candidate,
+      eventType: eventType,
+      delayMs: delayMs,
+      createdAt: DateTime.now(),
+      testUrl: testUrl,
+    );
+    if (batchCollector != null) {
+      batchCollector.add(sample);
+      return;
+    }
+    ref.read(smartProxyProbeStoreProvider.notifier).add(sample);
   }
 
   void _maybeShowDeepPermissionGuide(BeginnerHomeMode mode) {
