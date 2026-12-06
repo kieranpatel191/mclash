@@ -371,7 +371,8 @@ def build(online=False):
 def verify():
     for name in VERIFIED_ROUTES:
         route = "/" if name == "index.html" else "/" + name
-        public = subprocess.check_output(["curl", "-fsS", "--max-time", "30", f"https://{DOMAIN}{route}"])
+        timeout_sec = "120" if name.endswith(".mp4") else "30"
+        public = subprocess.check_output(["curl", "-fsS", "--max-time", timeout_sec, f"https://{DOMAIN}{route}"])
         if public != (OUT / name).read_bytes():
             raise ValueError(f"Published content mismatch: {route}")
         print(f"Verified content: {route}")
