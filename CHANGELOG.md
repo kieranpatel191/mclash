@@ -1,3 +1,11 @@
+## v0.9.25 (Mclash · 2026-12-06)
+
+- Replace intrusive startup update modal and permanent `autoCheckUpdate: false` mute trap with a Cursor/Linear-grade ambient top-right update micro-pill (`MorewaterAmbientUpdatePill` across Beginner Home, AI Shield, Windows/Linux `WindowHeader`, Sidebar `AppIcon`, and System Tray) featuring 1-line `headline` hover popovers, `silent`/`normal`/`critical` urgency tiers, `0.0%` steady-state GPU cost, and per-version dismissal (`update-state.json`)
+
+- Upgrade `MclashRelease` & `Request` transport (`lib/models/mclash_release.dart`, `lib/common/request.dart`) with dual-origin high-availability fallback (`mclash.morewater.top` + GitHub Releases mirror), HTTP `If-None-Match` (`304 Not Modified`) caching, post-core 8s startup & 4h wake-resume scheduling, strict `download['file']` path-traversal blocking, and local-bucket staged rollout (`rollout: 0..100`)
+
+- Add one-click macOS cryptographic in-place `.app.zip` hot-swap (`launchMacosHotSwapFromVerifiedZip` + `verifyMacosBundleAppleDeveloperSignature`) enforcing SHA-256 + Apple Developer ID OID & Team `42M7GZT4B7` verification and atomic POSIX rollback, pairing with `v0.9.24` `CDHash` helper auth for zero-DMG-drag, zero-password TUN recovery
+
 ## v0.9.24 (Mclash · 2026-12-06)
 
 - Redesign AI Shield into the v7 Morewater Obsidian 3-layer progressive fluid cockpit (`ai_cockpit_tab.dart`, `ai_shield_view.dart`, `ai_defense_channels_tab.dart`) with real-time Bezier dual-stream photon conduit, orbital connection gauge, inline IPv4 masking (`108.241.*.*`), native `MorewaterRouteBar`, and tactile stadium capsule actions while keeping Beginner Home UI 100% untouched

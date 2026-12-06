@@ -149,7 +149,7 @@ String readInstalledMclashVersion() {
           : '${info.version.trim()}+$build';
     }
   } catch (_) {}
-  return '0.9.24+2026120605';
+  return '0.9.25+2026120606';
 }
 
 /// Resolves the outer `.app` bundle path when running inside a standard macOS app bundle
