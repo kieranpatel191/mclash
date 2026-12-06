@@ -1,18 +1,18 @@
 # Mclash 当前状态与交接卡 · 2026-12-06
 
-当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.23+2026120602`**（线上发行号与 Release 标签 `v0.9.23-2026120602`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
+当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.24+2026120605`**（线上发行号与 Release 标签 `v0.9.24-2026120605`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
 
 ## 1. 版本与内核权威核对表
 
-| 项目 | 当前权威值（`0.9.23+2026120602` 正式版） |
+| 项目 | 当前权威值（`0.9.24+2026120605` 正式版） |
 | :--- | :--- |
-| **客户端版本** | `pubspec.yaml`：`0.9.23+2026120602` · `website/VERSION`：`0.9.23-2026120602` |
+| **客户端版本** | `pubspec.yaml`：`0.9.24+2026120605` · `website/VERSION`：`0.9.24-2026120605` |
 | **代理内核基线** | `mihomo v1.19.34-mclash.1`（提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`，`sing-tun v0.4.29`） |
-| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.23-2026120602` · 官网 `https://mclash.morewater.top/` |
-| **公证与校验制品摘要** | `macos-arm64.dmg`：`5b3218e5a5f0a08b444914504119d4c7408a9810d0b2a047fc7c6497e2894466`<br/>`macos-x64.dmg`：`7831fcdee355d680f1de45a16ec6dfd518f37dccb05e4d51b258c39113174541`<br/>`windows-x64-setup.exe`：`700c712d6c253cf038651c82efe08baf656e9fd29a0221f32ff3b4eb8f067740`<br/>`windows-x64-portable.zip`：`a6a7ddf01be011ccd0d9197e0b89f6d1eaae98166393b63ed7ef70720adf024c` |
-| **自动化验证矩阵** | Flutter 根工程 **`590 / 590`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿 + `build_tool` `12 / 12` 全绿（共 **`612 / 612`**）；Go `core` 控制面隔离与背压容灾单测全绿；Rust `rust_api` 与 Windows `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI 与 `mclash_agent_config.dart` Schema 校验通过 |
+| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.24-2026120605` · 官网 `https://mclash.morewater.top/` |
+| **公证与校验制品摘要** | `macos-arm64.dmg`：`a418b9e1610f6c0e9ff52300b42151853f350d93749dc2c6a44de4d375590d84`<br/>`macos-x64.dmg`：`24de98f346c52fa0ab2af626d5a83ba48730f1e7f44837279cc1b37586fa1787`<br/>`windows-x64-setup.exe`：`9f2f7b0dcfe6543c05e7c04c30022023cf749867590e4eb96d6ec9d65b8aea4d`<br/>`windows-x64-portable.zip`：`b0ac2856e01025e537222ac96d61dd59f1689edb77c9dd732ddde3a4f9056d00` |
+| **自动化验证矩阵** | Flutter 根工程 **`592 / 592`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿 + `build_tool` `12 / 12` 全绿（共 **`614 / 614`**）；Go `core` 控制面隔离与背压容灾单测全绿；Rust `rust_api` 与 Windows `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI 与 `mclash_agent_config.dart` Schema 校验通过 |
 
-## 2. `0.9.7 → 0.9.20` 已闭环关键能力里程碑
+## 2. `0.9.7 → 0.9.24` 已闭环关键能力里程碑
 
 1. **AI 护航 v6 四大正交核心板块与总汇实时状态机（`0.9.11`–`0.9.15`）**：
    - 将复杂的网络防漏工程收敛为「① AI 专线护航 · ② AI 环境与 IP 检测 · ③ 支持双向独立开关的自动断网保护 · ④ AI 隐私遥测静默」四大板块与实时交互状态机；
@@ -52,3 +52,8 @@
    - **防系统清扫 IPC 路径与特权二次握手**：Unix 套接字从 `/var/folders/.../T/`（macOS `dirhelper` 定时清理区）迁至 `0700` `~/Library/Caches/mclash/`，启动前核验磁盘节点，非 `exit(78)` 瞬态异常自动重建监听重试特权 Helper；
    - **不可磨灭运行意图与全链路自愈看门狗**：`SetupAction.runPreservingIntent` 保护 `_desiredStart` 在重连抖动下绝不被清空，`CoreManager.onCrash` 升级为 6 级退避（覆盖 ~74s 唤醒窗口），新增 `CoreAction.ensureRuntimeHealthy` 在系统唤醒、网络切换、窗口激活与 45s 后台心跳中探活并无感恢复 IPC、`utun` 网卡与 `:27890` AI 专口；
    - **后台静默降耗与黑匣子持久化**：新增 `ambientMotionActiveNotifier` + 后台页签 `TickerMode` 冻结与托盘更新去重，托盘隐藏态 CPU 从 `~60.3%` 骤降至 `0.2%–1.1%`；新增 `512 KB` 自动轮转脱敏黑匣子 `logs/mclash-runtime.jsonl`。
+12. **AI 护航 v7 深空流光实时总控台、零死锁双通道加密 DNS、零误杀超时识别与 CDHash 434ms 免密热升级（`0.9.24`）**：
+   - **AI 护航 v7 三层渐进流光总控台**：重构为「深空墨岩流光主舞台 + 三张零冗余能力舱 + 按需展开拓扑示波抽屉」，内嵌实时贝塞尔光子流双轨导管、环形连接表盘、明文 IPv4 自动脱敏掩码（`108.241.*.*`）与微抬全圆角胶囊操控坞，失焦自动停帧维持 `0%` 空闲 GPU 占用；
+   - **零泄露且零死锁黄金分流 DNS**：海外域名 `100%` 经代理链加密 DoH 解析，代理节点入口域名并入纯 IP 字面量 `DoH (#h3=false) + DoT (:853)` 加密双通道冗余，国内白名单走高速 UDP + 纯 IP DoH 秒解，策略组健康检查自动升级 HTTPS TLS，根除弱网与网卡重绑 DNS 死锁；
+   - **探测超时与受限区精准解耦**：区分网络拥塞 `0/6` 超时（`supportedRegion: null`）与真实落入受限国家代码（`CN`/`HK`/`RU`），彻底消除带宽打满时误拉起持久化 `emergencyKillSwitch`；
+   - **特权内核 CDHash 密码学直连与二次确认自愈看门狗**：macOS 特权 Helper 在严格校验 Developer ID 指定签名策略下支持 `CDHash` 代码页等价直连，覆盖升级后 `434ms` 免密码弹窗直接启动 `utun` 虚拟网卡；看门狗端口与网卡探活升级为双次确认防抖并避让配置事务，过期订阅拉取失败自动进入 6 小时退避。
