@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "headline": "AI 护航 v7 深空流光实时总控台 + 零死锁加密 DNS + 434ms 免密热升级",
+  "urgency": "normal",
+  "rollout": 100,
+  "minSafeVersion": null
+}

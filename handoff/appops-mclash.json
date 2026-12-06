@@ -33,6 +33,26 @@
       "glob": "dist/macos-release/Mclash-{version}-macos-x64.dmg",
       "label": "下载 Intel 芯片版",
       "platform": "macOS 13+ · Intel (x86_64)"
+    },
+    {
+      "glob": "dist/macos-release/Mclash-{version}-macos-arm64.zip",
+      "label": "macOS Apple Silicon 原位热升级包",
+      "platform": "macOS 13+ · Apple Silicon (M1–M4)"
+    },
+    {
+      "glob": "dist/macos-release/Mclash-{version}-macos-x64.zip",
+      "label": "macOS Intel 原位热升级包",
+      "platform": "macOS 13+ · Intel (x86_64)"
+    },
+    {
+      "glob": "dist/windows-x64/Mclash-{version}-windows-x64-setup.exe",
+      "label": "下载 Windows 安装版",
+      "platform": "Windows 10/11 · 64 位安装版 (x64)"
+    },
+    {
+      "glob": "dist/windows-x64/Mclash-{version}-windows-x64-portable.zip",
+      "label": "下载 Windows 免安装版",
+      "platform": "Windows 10/11 · 便携压缩包 (x64 ZIP)"
     }
   ],
   "websiteDecision": "explicit"

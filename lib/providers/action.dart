@@ -25,7 +25,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show mapEquals, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 part 'generated/action.g.dart';
 
@@ -103,10 +102,10 @@ class CommonAction extends _$CommonAction {
   Future<void> autoCheckUpdate() async {
     if (!ref.read(appSettingProvider).autoCheckUpdate) return;
     try {
-      final res = await ref
-          .read(appUpdateProvider.notifier)
-          .checkForUpdate(silent: true);
-      await checkUpdateResultHandle(data: res);
+      // Silent ambient check only: updates the top-right micro-pill & tray menu
+      // without interrupting the user with a modal dialog or trapping them into
+      // permanently disabling `autoCheckUpdate`.
+      await ref.read(appUpdateProvider.notifier).checkForUpdate(silent: true);
     } catch (_) {
       commonPrint.log('Mclash update check failed', logLevel: LogLevel.warning);
     }
@@ -116,47 +115,13 @@ class CommonAction extends _$CommonAction {
     MclashRelease? data,
     bool isUser = false,
   }) async {
-    if (data != null) {
-      final tagName = data.version;
-      final submits = data.notes
-          .split('\n')
-          .where((line) => line.trim().isNotEmpty);
-      final context = globalState.navigatorKey.currentContext;
-      if (context == null || !context.mounted) return;
-      final textTheme = context.textTheme;
-      final canInApp = ref.read(appUpdateProvider).canDirectDownload;
-      final res = await globalState.showMessage(
-        title: currentAppLocalizations.discoverNewVersion,
-        message: TextSpan(
-          text: '$tagName \n',
-          style: textTheme.headlineSmall,
-          children: [
-            TextSpan(text: '\n', style: textTheme.bodyMedium),
-            for (final submit in submits)
-              TextSpan(text: '- $submit \n', style: textTheme.bodyMedium),
-          ],
-        ),
-        confirmText: canInApp ? '一键下载并校验更新' : currentAppLocalizations.goDownload,
-        cancelText: isUser ? null : currentAppLocalizations.noLongerRemind,
-      );
-      if (res == true) {
-        final latestCtx = globalState.navigatorKey.currentContext;
-        if (canInApp && latestCtx != null && latestCtx.mounted) {
-          unawaited(
-            ref.read(appUpdateProvider.notifier).downloadAndInstall(
-              autoLaunch: true,
-            ),
-          );
-          await showAppUpdateSheet(latestCtx, triggerCheckIfIdle: false);
-        } else {
-          launchUrl(MclashRelease.website);
-        }
-      } else if (!isUser && res == false) {
-        ref
-            .read(appSettingProvider.notifier)
-            .update((state) => state.copyWith(autoCheckUpdate: false));
-      }
-    } else if (isUser) {
+    if (!isUser) return;
+    final context = globalState.navigatorKey.currentContext;
+    if (context != null && context.mounted) {
+      await showAppUpdateSheet(context, triggerCheckIfIdle: data == null);
+      return;
+    }
+    if (data == null) {
       globalState.showMessage(
         title: currentAppLocalizations.checkUpdate,
         message: TextSpan(text: currentAppLocalizations.checkUpdateError),

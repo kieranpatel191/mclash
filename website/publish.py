@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 from string import Template
 import subprocess
@@ -103,16 +104,106 @@ def install_multiplexed_ssh(appops) -> None:
     appops.run = mux_run
 
 
+def _derive_default_headline(notes_text: str) -> str:
+    lines = [ln.strip() for ln in notes_text.splitlines() if ln.strip()]
+    if not lines:
+        return f"Mclash v{VERSION.split('-', 1)[0]} 性能优化与稳定性升级"
+    first = re.sub(r"^v?\d+\.\d+\.\d+(?:[-+]\d+)?\s*[：:\-—·]\s*", "", lines[0])
+    first = re.sub(r"^\d+[\.、\)]\s*", "", first)
+    first = re.sub(r"[。；;！!]+$", "", first).strip()
+    return first[:52] + ("…" if len(first) > 52 else "")
+
+
+def _load_release_control_meta(notes_text: str) -> dict:
+    meta_path = ROOT / "release-meta.json"
+    raw = {}
+    if meta_path.exists():
+        raw = json.loads(meta_path.read_text(encoding="utf-8"))
+    headline = (raw.get("headline") or "").strip() or _derive_default_headline(notes_text)
+    urgency = str(raw.get("urgency") or "normal").strip().lower()
+    if urgency not in {"silent", "normal", "critical"}:
+        urgency = "normal"
+    rollout_raw = raw.get("rollout", 100)
+    rollout = max(0, min(100, int(round(float(rollout_raw))))) if isinstance(rollout_raw, (int, float)) else 100
+    min_safe = raw.get("minSafeVersion")
+    result = {
+        "headline": headline,
+        "urgency": urgency,
+        "rollout": rollout,
+    }
+    if isinstance(min_safe, str) and re.match(r"^\d+\.\d+\.\d+[-+]\d+$", min_safe.strip()):
+        result["minSafeVersion"] = min_safe.strip()
+    return result
+
+
+def _apply_release_control_fields(data: dict) -> dict:
+    notes_text = str(data.get("notes") or (ROOT / "release-notes.txt").read_text(encoding="utf-8").strip())
+    ctrl = _load_release_control_meta(notes_text)
+    data["headline"] = ctrl["headline"]
+    data["urgency"] = ctrl["urgency"]
+    data["rollout"] = ctrl["rollout"]
+    if "minSafeVersion" in ctrl:
+        data["minSafeVersion"] = ctrl["minSafeVersion"]
+    else:
+        data.pop("minSafeVersion", None)
+    if "artifacts" not in data or len(data.get("artifacts", [])) < len(data.get("downloads", [])):
+        data["artifacts"] = [
+            {k: v for k, v in item.items() if k != "url"}
+            for item in data.get("downloads", [])
+        ]
+    return data
+
+
+def _sync_remote_release_manifest_if_needed(appops, config, project) -> None:
+    """Ensure remote `/downloads/<channel>/<VERSION>/release.json` carries `release-meta.json`
+    fields and normalized `artifacts` even when `appops release` ran without `--local-only`
+    (before the local ledger exists) or during a standalone rollout-percentage update."""
+    vps_release_dir = f"{config['vps']['releasesRoot']}/{project['slug']}/{project['channel']}/{VERSION}"
+    remote_rel = subprocess.run(
+        [
+            "curl",
+            "-fsS",
+            "--max-time",
+            "15",
+            f"https://{DOMAIN}/downloads/{project['channel']}/{VERSION}/release.json",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if remote_rel.returncode != 0 or not remote_rel.stdout.strip():
+        return
+    remote_data = json.loads(remote_rel.stdout)
+    normalized = _apply_release_control_fields(json.loads(remote_rel.stdout))
+    normalized_text = json.dumps(normalized, ensure_ascii=False, indent=2) + "\n"
+    if remote_data != normalized or remote_rel.stdout != normalized_text:
+        tmp_manifest = OUT.parent / f".release-manifest-{VERSION}.json"
+        tmp_manifest.parent.mkdir(parents=True, exist_ok=True)
+        tmp_manifest.write_text(normalized_text, encoding="utf-8")
+        try:
+            appops.run(["rsync", "-az", str(tmp_manifest), f"{config['vps']['host']}:{vps_release_dir}/release.json"])
+        finally:
+            tmp_manifest.unlink(missing_ok=True)
+
+
 def ensure_vps_immutable_release(appops, config, project, job_id: str) -> None:
     """When home NAS is offline during travel and release ran with --local-only,
     promote the verified local staging release to VPS before switching the website."""
     ledger = Path.home() / ".local/share/appops/ledger/mclash/stable" / f"{VERSION}.json"
     if not ledger.exists():
+        _sync_remote_release_manifest_if_needed(appops, config, project)
         return
     record = json.loads(ledger.read_text())
     local_release_dir = Path(record["stagingDir"]) / "release"
     if not (local_release_dir / "SHA256SUMS.txt").exists():
+        _sync_remote_release_manifest_if_needed(appops, config, project)
         return
+    local_rel_json_path = local_release_dir / "release.json"
+    if local_rel_json_path.exists():
+        rel_payload = _apply_release_control_fields(json.loads(local_rel_json_path.read_text(encoding="utf-8")))
+        local_rel_json_path.write_text(
+            json.dumps(rel_payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     local_sums = (local_release_dir / "SHA256SUMS.txt").read_text().strip()
     probe = subprocess.run(
         [
@@ -127,7 +218,22 @@ def ensure_vps_immutable_release(appops, config, project, job_id: str) -> None:
     )
     if probe.returncode == 0:
         remote_sums = probe.stdout.strip()
+        vps_release_dir = f"{config['vps']['releasesRoot']}/{project['slug']}/{project['channel']}/{VERSION}"
         if remote_sums == local_sums:
+            if local_rel_json_path.exists():
+                remote_rel = subprocess.run(
+                    [
+                        "curl",
+                        "-fsS",
+                        "--max-time",
+                        "15",
+                        f"https://{DOMAIN}/downloads/{project['channel']}/{VERSION}/release.json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                if remote_rel.returncode != 0 or remote_rel.stdout != local_rel_json_path.read_text(encoding="utf-8"):
+                    appops.run(["rsync", "-az", str(local_rel_json_path), f"{config['vps']['host']}:{vps_release_dir}/"])
             return
         remote_map = dict(
             (parts[1], parts[0])
@@ -193,6 +299,36 @@ def _local_artifact_entry(flavor: str, label: str, platform: str) -> dict:
     }
 
 
+def _local_macos_zip_entries() -> list[dict]:
+    entries = []
+    specs = [
+        (
+            f"Mclash-{VERSION}-macos-arm64.zip",
+            "macOS Apple Silicon 原位热升级包",
+            "macOS 13+ · Apple Silicon (M1–M4)",
+        ),
+        (
+            f"Mclash-{VERSION}-macos-x64.zip",
+            "macOS Intel 原位热升级包",
+            "macOS 13+ · Intel (x86_64)",
+        ),
+    ]
+    for name, label, platform in specs:
+        candidate = PROJECT / "dist/macos-release" / name
+        if candidate.exists():
+            entries.append(
+                {
+                    "url": f"/downloads/stable/{VERSION}/{name}",
+                    "file": name,
+                    "label": label,
+                    "platform": platform,
+                    "size": candidate.stat().st_size,
+                    "sha256": hashlib.sha256(candidate.read_bytes()).hexdigest(),
+                }
+            )
+    return entries
+
+
 def _local_windows_entries() -> list[dict]:
     entries = []
     specs = [
@@ -245,24 +381,28 @@ def metadata(online):
         if record.get("mode") in {"published", "local-only"} and release.exists():
             data = json.loads(release.read_text())
             if data.get("project") == "mclash" and data.get("version") == VERSION:
+                _apply_release_control_fields(data)
                 data["_previewPublished"] = True
                 return data
     downloads = [
         _local_artifact_entry("arm64", "下载 Apple Silicon 版", "macOS 13+ · Apple Silicon (M1–M4)"),
         _local_artifact_entry("x64", "下载 Intel 芯片版", "macOS 13+ · Intel (x86_64)"),
+        *_local_macos_zip_entries(),
         *_local_windows_entries(),
     ]
-    return {
-        "project": "mclash",
-        "channel": "stable",
-        "version": VERSION,
-        "notes": (ROOT / "release-notes.txt").read_text().strip(),
-        "releasedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "downloads": downloads,
-        "artifacts": [
-            {k: v for k, v in item.items() if k != "url"} for item in downloads
-        ],
-    }
+    return _apply_release_control_fields(
+        {
+            "project": "mclash",
+            "channel": "stable",
+            "version": VERSION,
+            "notes": (ROOT / "release-notes.txt").read_text().strip(),
+            "releasedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "downloads": downloads,
+            "artifacts": [
+                {k: v for k, v in item.items() if k != "url"} for item in downloads
+            ],
+        }
+    )
 
 
 def compute_asset_rev() -> str:

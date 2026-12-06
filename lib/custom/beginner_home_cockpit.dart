@@ -117,13 +117,23 @@ class _MclashMinimalTopBar extends ConsumerWidget {
       shortVer,
       hasUpdate,
       latestShort,
+      headline,
+      updatePhase,
+      isCriticalUpdate,
+      isSilentUpdate,
+      isHotSwapZip,
       isUpdateBusy,
     ) = ref.watch(
       appUpdateProvider.select(
         (s) => (
           s.shortInstalledVersion,
-          s.hasUpdate,
+          s.hasVisibleUpdate,
           s.latestRelease?.shortVersion,
+          s.latestRelease?.effectiveHeadline,
+          s.phase,
+          s.isCriticalUpdate,
+          s.isSilentUpdate,
+          s.isMacosHotSwapArtifact,
           s.phase == AppUpdatePhase.checking ||
               s.phase == AppUpdatePhase.downloading,
         ),
@@ -216,21 +226,39 @@ class _MclashMinimalTopBar extends ConsumerWidget {
           if (!isCompactTopBar) ...[
             const SizedBox(width: 6),
             MorewaterHoverPopover(
-              title: hasUpdate ? '发现新版本 v$latestShort' : '版本与自动更新中心',
+              title: updatePhase == AppUpdatePhase.readyToInstall &&
+                      latestShort != null
+                  ? 'v$latestShort 已通过 SHA-256 校验'
+                  : (hasUpdate
+                        ? (isCriticalUpdate
+                              ? '重要稳定版更新 · v$latestShort'
+                              : '发现新版本 · v$latestShort')
+                        : '版本与自动更新中心'),
               message: hasUpdate
-                  ? '点击打开应用内更新面板，直接下载对应芯片架构安装包并自动完成 SHA-256 校验与安装。'
-                  : '当前已安装 $shortVer，点击可手动检查更新或管理自动更新开关。',
+                  ? '✨ ${headline ?? "性能优化与稳定性升级"}\n点击打开更新面板，保留全部订阅与配置一键升级。'
+                  : '当前已安装 $shortVer，点击可手动检查更新或管理自动提醒。',
               preferBelow: true,
               targetAnchor: Alignment.bottomRight,
               followerAnchor: Alignment.topRight,
               child: MorewaterStateCapsule(
                 key: const ValueKey('home-top-version-pill'),
-                label: hasUpdate && latestShort != null
-                    ? '新版本 v$latestShort'
-                    : shortVer,
-                tone: hasUpdate
-                    ? MorewaterCapsuleTone.active
-                    : MorewaterCapsuleTone.idle,
+                label: updatePhase == AppUpdatePhase.readyToInstall &&
+                        latestShort != null
+                    ? (isHotSwapZip
+                          ? '↑ 重启升至 v$latestShort'
+                          : '↑ 安装 v$latestShort')
+                    : (hasUpdate && latestShort != null && !isSilentUpdate
+                          ? (isCriticalUpdate
+                                ? '建议升级 v$latestShort'
+                                : '新版本 v$latestShort')
+                          : shortVer),
+                tone: updatePhase == AppUpdatePhase.readyToInstall
+                    ? MorewaterCapsuleTone.aqua
+                    : (hasUpdate
+                          ? (isCriticalUpdate
+                                ? MorewaterCapsuleTone.warn
+                                : MorewaterCapsuleTone.active)
+                          : MorewaterCapsuleTone.idle),
                 busy: isUpdateBusy,
                 showIndicator: hasUpdate,
                 onTap: () => showAppUpdateSheet(context),
@@ -299,7 +327,7 @@ class _MclashBottomVersionStatusBar extends ConsumerWidget {
       appUpdateProvider.select(
         (s) => (
           s.shortInstalledVersion,
-          s.hasUpdate,
+          s.hasVisibleUpdate,
           s.latestRelease?.shortVersion,
           s.phase,
           (s.progress * 100).round(),

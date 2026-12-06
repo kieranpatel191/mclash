@@ -314,12 +314,13 @@ class _InfoItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = MorewaterTheme.of(context);
-    final (shortVer, hasUpdate, latestShort) = ref.watch(
+    final (shortVer, hasUpdate, latestShort, headline) = ref.watch(
       appUpdateProvider.select(
         (s) => (
           s.shortInstalledVersion,
-          s.hasUpdate,
+          s.hasVisibleUpdate,
           s.latestRelease?.shortVersion,
+          s.latestRelease?.effectiveHeadline,
         ),
       ),
     );
@@ -343,8 +344,8 @@ class _InfoItem extends ConsumerWidget {
       ),
       subtitle: Text(
         hasUpdate && latestShort != null
-            ? '当前 $shortVer · 发现新版本 v$latestShort，点击一键下载升级'
-            : '当前版本 $shortVer · 点击检查更新或管理自动更新',
+            ? '当前 $shortVer · 新版 v$latestShort：${headline ?? "点击一键下载升级"}'
+            : '当前版本 $shortVer · 点击检查更新或管理自动提醒',
       ),
       delegate: const OpenDelegate(widget: AboutView()),
     );

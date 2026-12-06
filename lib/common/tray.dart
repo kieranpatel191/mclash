@@ -1,10 +1,12 @@
 import 'dart:io';
 
+import 'package:fl_clash/custom/app_updater.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:tray_manager/tray_manager.dart';
 
@@ -88,6 +90,27 @@ class Tray {
       },
     );
     menuItems.add(showMenuItem);
+    final updateState = ref.read(appUpdateProvider);
+    if (updateState.hasVisibleUpdate && updateState.latestRelease != null) {
+      final latestShort = updateState.latestRelease!.shortVersion;
+      menuItems.add(
+        MenuItem(
+          label: updateState.phase == AppUpdatePhase.readyToInstall
+              ? '↑ 重启完成升级 (v$latestShort)'
+              : '● 发现新版本 v$latestShort · 点击升级',
+          onClick: (_) async {
+            await window?.show();
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final ctx = globalState.navigatorKey.currentContext;
+              if (ctx != null && ctx.mounted) {
+                showAppUpdateSheet(ctx, triggerCheckIfIdle: false);
+              }
+            });
+            WidgetsBinding.instance.ensureVisualUpdate();
+          },
+        ),
+      );
+    }
     final startMenuItem = MenuItem.checkbox(
       label: trayState.isStart ? appLocalizations.stop : appLocalizations.start,
       onClick: (_) async {

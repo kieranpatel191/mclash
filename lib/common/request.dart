@@ -332,13 +332,61 @@ class Request {
     return MemoryImage(data);
   }
 
-  Future<MclashRelease> fetchLatestReleaseManifest() async {
-    Response<dynamic>? response;
+  String? _manifestEtag;
+  MclashRelease? _cachedManifestRelease;
+
+  void invalidateReleaseManifestCache() {
+    _manifestEtag = null;
+  }
+
+  Future<MclashRelease> fetchLatestReleaseManifest({
+    bool allowConditionalCache = true,
+  }) async {
     Object? lastErr;
-    for (final client in <Dio>[dio, _clashDio]) {
+    final primaryCandidates = <Dio>[dio, _clashDio];
+    for (final client in primaryCandidates) {
       try {
-        response = await client.get<dynamic>(
+        final canUseEtag =
+            allowConditionalCache &&
+            _manifestEtag != null &&
+            _cachedManifestRelease != null;
+        final response = await client.get<dynamic>(
           MclashRelease.manifest.toString(),
+          options: Options(
+            responseType: ResponseType.json,
+            sendTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 15),
+            headers: canUseEtag
+                ? <String, dynamic>{'If-None-Match': _manifestEtag}
+                : null,
+            validateStatus: (status) =>
+                status == 200 || (canUseEtag && status == 304),
+          ),
+        );
+        if (response.statusCode == 304 && _cachedManifestRelease != null) {
+          return _cachedManifestRelease!;
+        }
+        if (response.statusCode == 200 && response.data != null) {
+          final payload = response.data is String
+              ? json.decode(response.data as String) as Map<String, dynamic>
+              : Map<String, dynamic>.from(response.data as Map);
+          final parsed = MclashRelease.fromJson(payload);
+          final etag = response.headers.value('etag')?.trim();
+          _manifestEtag = (etag != null && etag.isNotEmpty) ? etag : null;
+          _cachedManifestRelease = parsed;
+          return parsed;
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+
+    // Secondary high-availability fallback: official GitHub Release latest.json
+    // (try proxy client first since github.com benefits from active tunnel, then direct).
+    for (final client in <Dio>[_clashDio, dio]) {
+      try {
+        final response = await client.get<dynamic>(
+          MclashRelease.githubLatestManifest.toString(),
           options: Options(
             responseType: ResponseType.json,
             sendTimeout: const Duration(seconds: 10),
@@ -346,20 +394,21 @@ class Request {
           ),
         );
         if (response.statusCode == 200 && response.data != null) {
-          break;
+          final payload = response.data is String
+              ? json.decode(response.data as String) as Map<String, dynamic>
+              : Map<String, dynamic>.from(response.data as Map);
+          final parsed = MclashRelease.fromJson(payload);
+          _manifestEtag = null;
+          _cachedManifestRelease = parsed;
+          return parsed;
         }
       } catch (e) {
-        lastErr = e;
+        lastErr ??= e;
       }
     }
-    if (response == null || response.statusCode != 200 || response.data == null) {
-      if (lastErr != null) throw lastErr;
-      throw const FormatException('Update manifest is unavailable');
-    }
-    final payload = response.data is String
-        ? json.decode(response.data as String) as Map<String, dynamic>
-        : Map<String, dynamic>.from(response.data as Map);
-    return MclashRelease.fromJson(payload);
+
+    if (lastErr != null) throw lastErr;
+    throw const FormatException('Update manifest is unavailable');
   }
 
   Future<MclashRelease?> checkForUpdate() async {
@@ -399,12 +448,42 @@ class Request {
       } catch (_) {}
     }
 
-    Response<ResponseBody>? streamResp;
+    // Build ordered (Uri, Dio) candidate mirrors: official CDN/VPS first, then
+    // pinned official GitHub Release asset mirror (both enforce the exact same 64-hex SHA-256).
+    final candidates = <(Uri, Dio)>[
+      (url, dio),
+      (url, _clashDio),
+    ];
+    final segments = url.pathSegments;
+    if (segments.length >= 4 &&
+        segments[0] == 'downloads' &&
+        segments[1] == 'stable' &&
+        RegExp(r'^\d+\.\d+\.\d+[-+]\d+$').hasMatch(segments[2])) {
+      final ghMirror = MclashRelease.githubReleaseAssetUri(
+        segments[2],
+        artifact.fileName,
+      );
+      candidates.add((ghMirror, _clashDio));
+      candidates.add((ghMirror, dio));
+    }
+
     Object? lastErr;
-    for (final client in <Dio>[dio, _clashDio]) {
+    for (final (candidateUri, client) in candidates) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(path: candidateUri.toString()),
+          reason: 'cancelled',
+        );
+      }
+      IOSink? sink;
       try {
-        streamResp = await client.getUri<ResponseBody>(
-          url,
+        if (await partFile.exists()) {
+          try {
+            await partFile.delete();
+          } catch (_) {}
+        }
+        final streamResp = await client.getUri<ResponseBody>(
+          candidateUri,
           cancelToken: cancelToken,
           options: Options(
             responseType: ResponseType.stream,
@@ -412,65 +491,64 @@ class Request {
             receiveTimeout: const Duration(minutes: 10),
           ),
         );
-        if (streamResp.statusCode == 200 && streamResp.data != null) {
-          break;
+        if (streamResp.statusCode != 200 || streamResp.data == null) {
+          try {
+            await streamResp.data?.stream.drain<void>();
+          } catch (_) {}
+          continue;
         }
+
+        final headerLen = int.tryParse(
+          streamResp.headers.value(Headers.contentLengthHeader) ?? '',
+        );
+        final expectedTotal = (headerLen != null && headerLen > 0)
+            ? headerLen
+            : (artifact.sizeBytes ?? 0);
+
+        sink = partFile.openWrite();
+        var received = 0;
+        await for (final chunk in streamResp.data!.stream) {
+          received += chunk.length;
+          if (received > maxInstallerBytes) {
+            throw const FormatException('更新安装包体积异常超出安全上限，已中止下载');
+          }
+          sink.add(chunk);
+          onProgress?.call(received, expectedTotal);
+        }
+        await sink.flush();
+        await sink.close();
+        sink = null;
+
+        final actualSha = (await sha256.bind(partFile.openRead()).first)
+            .toString()
+            .toLowerCase();
+        if (actualSha != expectedSha) {
+          try {
+            await partFile.delete();
+          } catch (_) {}
+          lastErr = const FormatException('安装包 SHA-256 完整性校验失败，已自动清理损坏文件');
+          continue;
+        }
+
+        if (await destinationFile.exists()) {
+          await destinationFile.delete();
+        }
+        return partFile.rename(destinationFile.path);
       } catch (e) {
+        try {
+          await sink?.close();
+        } catch (_) {}
+        if (await partFile.exists()) {
+          try {
+            await partFile.delete();
+          } catch (_) {}
+        }
         if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
         lastErr = e;
       }
     }
-    if (streamResp == null || streamResp.statusCode != 200 || streamResp.data == null) {
-      if (lastErr != null) throw lastErr;
-      throw const FormatException('无法获取更新安装包数据流');
-    }
-
-    final headerLen = int.tryParse(
-      streamResp.headers.value(Headers.contentLengthHeader) ?? '',
-    );
-    final expectedTotal = (headerLen != null && headerLen > 0)
-        ? headerLen
-        : (artifact.sizeBytes ?? 0);
-
-    final sink = partFile.openWrite();
-    var received = 0;
-    try {
-      await for (final chunk in streamResp.data!.stream) {
-        received += chunk.length;
-        if (received > maxInstallerBytes) {
-          throw const FormatException('更新安装包体积异常超出安全上限，已中止下载');
-        }
-        sink.add(chunk);
-        onProgress?.call(received, expectedTotal);
-      }
-      await sink.flush();
-      await sink.close();
-    } catch (_) {
-      try {
-        await sink.close();
-      } catch (_) {}
-      if (await partFile.exists()) {
-        try {
-          await partFile.delete();
-        } catch (_) {}
-      }
-      rethrow;
-    }
-
-    final actualSha = (await sha256.bind(partFile.openRead()).first)
-        .toString()
-        .toLowerCase();
-    if (actualSha != expectedSha) {
-      try {
-        await partFile.delete();
-      } catch (_) {}
-      throw const FormatException('安装包 SHA-256 完整性校验失败，已自动清理损坏文件');
-    }
-
-    if (await destinationFile.exists()) {
-      await destinationFile.delete();
-    }
-    return partFile.rename(destinationFile.path);
+    if (lastErr != null) throw lastErr;
+    throw const FormatException('无法获取更新安装包数据流');
   }
 
   final Map<String, IpInfo Function(Map<String, dynamic>)> _ipInfoSources = {

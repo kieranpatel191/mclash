@@ -1117,6 +1117,9 @@ class _MorewaterHoverPopoverState extends State<MorewaterHoverPopover> {
         child: widget.child,
       );
     }
+    if (Overlay.maybeOf(context) == null) {
+      return widget.child;
+    }
     final theme = MorewaterTheme.of(context);
     final offset = widget.preferBelow
         ? const Offset(0, 8)

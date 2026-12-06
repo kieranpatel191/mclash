@@ -107,6 +107,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
                   .ensureRuntimeHealthy(reason: 'lifecycle-resumed-settle'),
             );
           });
+          ref.read(appUpdateProvider.notifier).checkIfStaleOnResume();
         }
       });
     }

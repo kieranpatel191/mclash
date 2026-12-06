@@ -15,6 +15,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'common/common.dart';
+import 'custom/app_updater.dart';
 import 'custom/core_startup_guard.dart';
 import 'custom/service_diagnostics.dart';
 import 'custom/upgrade_self_heal.dart';
@@ -345,7 +346,6 @@ class GlobalState {
     };
     container.read(systemActionProvider.notifier).updateTray();
     container.read(profilesActionProvider.notifier).autoUpdateProfiles();
-    container.read(commonActionProvider.notifier).autoCheckUpdate();
     autoLaunch?.updateStatus(container.read(appSettingProvider).autoLaunch);
     if (!container.read(appSettingProvider).silentLaunch) {
       window?.show();
@@ -380,6 +380,7 @@ class GlobalState {
       }
     }
     container.read(initProvider.notifier).value = true;
+    container.read(appUpdateProvider.notifier).scheduleStartupCheck();
     permissions.check();
   }
 

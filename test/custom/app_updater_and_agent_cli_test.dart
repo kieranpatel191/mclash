@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:fl_clash/custom/app_updater.dart';
+import 'package:fl_clash/custom/morewater_theme.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/models/mclash_release.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/about.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -201,6 +203,391 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'persists per-version dismissal without disabling future releases, and enforces staged rollout until manual check',
+      () async {
+        final isolatedHome = await Directory.systemTemp.createTemp(
+          'mclash-update-meta-',
+        );
+        addTearDown(() => isolatedHome.delete(recursive: true));
+
+        var remoteRelease = MclashRelease.fromJson({
+          'project': 'mclash',
+          'channel': 'stable',
+          'version': '0.9.25-2026120701',
+          'headline': '右上角微胶囊轻提示',
+          'urgency': 'normal',
+          'rollout': 30,
+          'downloads': [
+            {
+              'url':
+                  '/downloads/stable/0.9.25-2026120701/Mclash-0.9.25-2026120701-macos-arm64.zip',
+              'sha256': 'b' * 64,
+              'size': 44000000,
+            },
+          ],
+        });
+
+        // Bucket 75 >= rollout 30 -> silent background check holds back ambient pill,
+        // while explicit manual check immediately reveals it!
+        final heldContainer = ProviderContainer(
+          overrides: [
+            appUpdateInstalledVersionProvider.overrideWithValue(
+              '0.9.24+2026120605',
+            ),
+            appUpdateHostArchProvider.overrideWithValue('arm64'),
+            appUpdateCanMacosHotSwapProvider.overrideWithValue(true),
+            appUpdateRolloutBucketOverrideProvider.overrideWithValue(75),
+            appUpdateHomeDirProvider.overrideWithValue(
+              Future.value(isolatedHome.path),
+            ),
+            appUpdateManifestFetcherProvider.overrideWithValue(
+              () async => remoteRelease,
+            ),
+          ],
+        );
+        addTearDown(heldContainer.dispose);
+
+        await heldContainer
+            .read(appUpdateProvider.notifier)
+            .checkForUpdate(silent: true);
+        expect(heldContainer.read(appUpdateProvider).hasUpdate, isTrue);
+        expect(heldContainer.read(appUpdateProvider).hasVisibleUpdate, isFalse);
+
+        // User explicitly clicks "检查更新" (silent: false) -> reveals despite rollout=30
+        await heldContainer
+            .read(appUpdateProvider.notifier)
+            .checkForUpdate(silent: false);
+        expect(heldContainer.read(appUpdateProvider).hasVisibleUpdate, isTrue);
+        expect(
+          heldContainer.read(appUpdateProvider).isMacosHotSwapArtifact,
+          isTrue,
+        );
+
+        // User clicks "暂不提醒此版本" -> quiets 0.9.25 across restarts!
+        await heldContainer
+            .read(appUpdateProvider.notifier)
+            .dismissCurrentVersion();
+        expect(heldContainer.read(appUpdateProvider).hasVisibleUpdate, isFalse);
+        expect(heldContainer.read(appUpdateProvider).hasUpdate, isTrue);
+
+        // Simulate app restart with bucket 10 (< rollout 30): 0.9.25 stays dismissed,
+        // then when 0.9.26 ships, ambient pill automatically lights back up!
+        final restartedContainer = ProviderContainer(
+          overrides: [
+            appUpdateInstalledVersionProvider.overrideWithValue(
+              '0.9.24+2026120605',
+            ),
+            appUpdateHostArchProvider.overrideWithValue('arm64'),
+            appUpdateCanMacosHotSwapProvider.overrideWithValue(true),
+            appUpdateRolloutBucketOverrideProvider.overrideWithValue(10),
+            appUpdateHomeDirProvider.overrideWithValue(
+              Future.value(isolatedHome.path),
+            ),
+            appUpdateManifestFetcherProvider.overrideWithValue(
+              () async => remoteRelease,
+            ),
+          ],
+        );
+        addTearDown(restartedContainer.dispose);
+
+        await restartedContainer
+            .read(appUpdateProvider.notifier)
+            .checkForUpdate(silent: true);
+        expect(
+          restartedContainer.read(appUpdateProvider).hasVisibleUpdate,
+          isFalse,
+        );
+
+        // Next release 0.9.26 arrives -> automatically visible again!
+        remoteRelease = MclashRelease.fromJson({
+          'project': 'mclash',
+          'channel': 'stable',
+          'version': '0.9.26-2026120801',
+          'headline': '全新下一代体验',
+          'urgency': 'normal',
+          'rollout': 100,
+          'downloads': [
+            {
+              'url':
+                  '/downloads/stable/0.9.26-2026120801/Mclash-0.9.26-2026120801-macos-arm64.zip',
+              'sha256': 'c' * 64,
+              'size': 44000000,
+            },
+          ],
+        });
+        await restartedContainer
+            .read(appUpdateProvider.notifier)
+            .checkForUpdate(silent: true);
+        expect(
+          restartedContainer.read(appUpdateProvider).hasVisibleUpdate,
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'macOS hot-swap gate blocks unsigned/tampered bundles and POSIX swap script atomically rolls back on failure',
+      () async {
+        final sandbox = await Directory.systemTemp.createTemp(
+          'mclash-hotswap-test-',
+        );
+        addTearDown(() => sandbox.delete(recursive: true));
+
+        final fakeZip = File('${sandbox.path}/Mclash-0.9.25-macos-arm64.zip');
+        await fakeZip.writeAsString('zip-bytes');
+        final targetBundle = Directory('${sandbox.path}/Applications/Mclash.app');
+        await targetBundle.create(recursive: true);
+        await File('${targetBundle.path}/marker.txt').writeAsString('old-v0924');
+
+        var spawnedDetached = false;
+        var requestedExit = false;
+
+        // 1. Forged Developer ID signature MUST be rejected & zip purged
+        await expectLater(
+          () => launchMacosHotSwapFromVerifiedZip(
+            verifiedZip: fakeZip,
+            targetAppBundlePath: targetBundle.path,
+            processRunner: (exe, args) async {
+              if (exe == '/usr/bin/ditto' && args.first == '-x') {
+                final outDir = args.last;
+                final coreFile = File(
+                  '$outDir/Mclash.app/Contents/MacOS/FlClashCore',
+                );
+                await coreFile.parent.create(recursive: true);
+                await coreFile.writeAsString('core');
+                return ProcessResult(1, 0, '', '');
+              }
+              if (exe == '/usr/bin/codesign' &&
+                  args.contains('--test-requirement')) {
+                return ProcessResult(2, 1, '', 'test-requirement failed');
+              }
+              return ProcessResult(3, 0, '', '');
+            },
+            detachedSpawner: (_, _) async {
+              spawnedDetached = true;
+            },
+            requestGracefulExit: () {
+              requestedExit = true;
+            },
+          ),
+          throwsA(isA<FormatException>()),
+        );
+        expect(spawnedDetached, isFalse);
+        expect(requestedExit, isFalse);
+        expect(await fakeZip.exists(), isFalse);
+
+        // 2. Valid Apple Developer ID signature passes triple check & spawns positional-argv swap
+        await fakeZip.writeAsString('valid-zip-bytes');
+        List<String>? capturedArgs;
+        final ok = await launchMacosHotSwapFromVerifiedZip(
+          verifiedZip: fakeZip,
+          targetAppBundlePath: targetBundle.path,
+          processRunner: (exe, args) async {
+            if (exe == '/usr/bin/ditto' && args.first == '-x') {
+              final outDir = args.last;
+              final coreFile = File(
+                '$outDir/Mclash.app/Contents/MacOS/FlClashCore',
+              );
+              await coreFile.parent.create(recursive: true);
+              await coreFile.writeAsString('new-core-v0925');
+              return ProcessResult(1, 0, '', '');
+            }
+            return ProcessResult(2, 0, '', '');
+          },
+          detachedSpawner: (exe, args) async {
+            expect(exe, '/bin/sh');
+            capturedArgs = args;
+            spawnedDetached = true;
+          },
+          requestGracefulExit: () {
+            requestedExit = true;
+          },
+        );
+        expect(ok, isTrue);
+        expect(spawnedDetached, isTrue);
+        expect(requestedExit, isTrue);
+        expect(capturedArgs?[2], 'mclash-hotswap');
+        expect(capturedArgs?[3], targetBundle.path);
+
+        // 3. Execute real POSIX rollback path when staged source is missing -> old Mclash.app stays intact!
+        if (!Platform.isWindows) {
+          final missingStageRoot = Directory('${sandbox.path}/missing-stage');
+          await missingStageRoot.create(recursive: true);
+          final failSwap = await Process.run('/bin/sh', <String>[
+            '-c',
+            macosAtomicHotSwapPosixScript,
+            'mclash-hotswap',
+            targetBundle.path,
+            '${missingStageRoot.path}/NonExistent.app',
+            missingStageRoot.path,
+            '99999999',
+          ]);
+          expect(failSwap.exitCode, isNot(0));
+          expect(
+            await File('${targetBundle.path}/marker.txt').readAsString(),
+            'old-v0924',
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'MorewaterAmbientUpdatePill stays 0x0 when up-to-date and renders silent/normal/critical/ready states cleanly',
+      (tester) async {
+        MclashRelease makeRelease(String urgency) => MclashRelease.fromJson({
+          'project': 'mclash',
+          'channel': 'stable',
+          'version': '0.9.25-2026120701',
+          'headline': '流光实时总控台与加密 DNS',
+          'urgency': urgency,
+          'downloads': [
+            {
+              'url':
+                  '/downloads/stable/0.9.25-2026120701/Mclash-0.9.25-2026120701-macos-arm64.zip',
+              'sha256': 'd' * 64,
+              'size': 44500000,
+            },
+          ],
+        });
+
+        var currentRelease = makeRelease('normal');
+        var installedVer = '0.9.25+2026120701';
+
+        ProviderContainer buildContainer() => ProviderContainer(
+          overrides: [
+            appUpdateInstalledVersionProvider.overrideWithValue(installedVer),
+            appUpdateHostArchProvider.overrideWithValue('arm64'),
+            appUpdateCanMacosHotSwapProvider.overrideWithValue(true),
+            appUpdateManifestFetcherProvider.overrideWithValue(
+              () async => currentRelease,
+            ),
+          ],
+        );
+
+        // 1. Up-to-date -> renders nothing (0 clutter)
+        final c1 = buildContainer();
+        addTearDown(c1.dispose);
+        await c1.read(appUpdateProvider.notifier).checkForUpdate(silent: true);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: c1,
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: Builder(
+                builder: (ctx) => MorewaterScope(
+                  theme: MorewaterTheme.obsidianOf(ctx),
+                  child: const Scaffold(
+                    body: Align(
+                      alignment: Alignment.topRight,
+                      child: MorewaterAmbientUpdatePill(
+                        pillKey: ValueKey('test-ambient-pill'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('test-ambient-pill')), findsNothing);
+
+        // 2. Normal update -> renders '有更新 v0.9.25'
+        installedVer = '0.9.24+2026120605';
+        final c2 = buildContainer();
+        addTearDown(c2.dispose);
+        await c2.read(appUpdateProvider.notifier).checkForUpdate(silent: true);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: c2,
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: Builder(
+                builder: (ctx) => MorewaterScope(
+                  theme: MorewaterTheme.obsidianOf(ctx),
+                  child: const Scaffold(
+                    body: Align(
+                      alignment: Alignment.topRight,
+                      child: MorewaterAmbientUpdatePill(
+                        pillKey: ValueKey('test-ambient-pill'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('有更新 v0.9.25'), findsOneWidget);
+
+        // 3. Critical update -> renders '建议升级 v0.9.25'
+        currentRelease = makeRelease('critical');
+        await c2.read(appUpdateProvider.notifier).checkForUpdate(silent: true);
+        await tester.pumpAndSettle();
+        expect(find.text('建议升级 v0.9.25'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 4. Mounted ABOVE Navigator/Overlay (like Windows/Linux WindowHeader inside MaterialApp.builder):
+        //    must render without 'No Overlay' crash AND open Update Sheet via globalState.navigatorKey!
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: c2,
+            child: MaterialApp(
+              navigatorKey: globalState.navigatorKey,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              supportedLocales: AppLocalizations.delegate.supportedLocales,
+              locale: const Locale('zh', 'CN'),
+              theme: ThemeData.dark(useMaterial3: true),
+              builder: (builderCtx, navigatorChild) {
+                return MediaQuery(
+                  data: MediaQuery.of(
+                    builderCtx,
+                  ).copyWith(disableAnimations: true),
+                  child: MorewaterScope(
+                    theme: MorewaterTheme.obsidianOf(builderCtx),
+                    child: Stack(
+                      children: [
+                        navigatorChild!,
+                        const Positioned(
+                          top: 4,
+                          right: 12,
+                          child: MorewaterAmbientUpdatePill(
+                            compact: true,
+                            pillKey: ValueKey('above-navigator-pill'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+              home: const Scaffold(body: SizedBox.expand()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const ValueKey('above-navigator-pill')), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('above-navigator-pill')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const ValueKey('update-panel-status-capsule')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byTooltip('关闭'));
+        await tester.pumpAndSettle();
       },
     );
   });

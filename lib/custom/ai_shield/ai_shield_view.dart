@@ -10,6 +10,7 @@ import 'package:fl_clash/custom/ai_shield/tabs/ai_logs_backups_tab.dart';
 import 'package:fl_clash/custom/ai_shield/tabs/ai_purity_audit_tab.dart';
 import 'package:fl_clash/custom/ai_shield/tabs/ai_telemetry_matrix_tab.dart';
 import 'package:fl_clash/custom/ai_shield/widgets/ai_quick_guide_drawer.dart';
+import 'package:fl_clash/custom/app_updater.dart';
 import 'package:fl_clash/custom/morewater_theme.dart';
 import 'package:fl_clash/custom/service_diagnostics.dart';
 import 'package:flutter/material.dart';
@@ -174,6 +175,9 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                                   runSpacing: 8,
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
+                                    const MorewaterAmbientUpdatePill(
+                                      pillKey: ValueKey('ai-header-update-pill'),
+                                    ),
                                     if (inSubPage)
                                       MorewaterStateCapsule(
                                         key: const ValueKey(

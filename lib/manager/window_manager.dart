@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/custom/app_updater.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -215,6 +216,22 @@ class _WindowHeaderState extends State<WindowHeader> {
   Widget _buildActions() {
     return Row(
       children: [
+        Consumer(
+          builder: (_, ref, _) {
+            final pageLabel = ref.watch(currentPageLabelProvider);
+            if (pageLabel == PageLabel.home ||
+                pageLabel == PageLabel.aiShield) {
+              return const SizedBox.shrink();
+            }
+            return const Padding(
+              padding: EdgeInsets.only(right: 6),
+              child: MorewaterAmbientUpdatePill(
+                compact: true,
+                pillKey: ValueKey('window-header-update-pill'),
+              ),
+            );
+          },
+        ),
         IconButton(
           onPressed: () async {
             _updatePin();
@@ -294,21 +311,66 @@ class _WindowHeaderState extends State<WindowHeader> {
   }
 }
 
-class AppIcon extends StatelessWidget {
+class AppIcon extends ConsumerWidget {
   const AppIcon({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'Mclash',
-      child: Transform.translate(
-        offset: const Offset(0, -1),
-        child: SvgPicture.asset(
-          'assets/images/morewater_icon.svg',
-          width: 52,
-          height: 52,
-        ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (hasVisibleUpdate, latestShort) = ref.watch(
+      appUpdateProvider.select(
+        (s) => (s.hasVisibleUpdate, s.latestRelease?.shortVersion),
       ),
+    );
+    final pageLabel = ref.watch(currentPageLabelProvider);
+    final showCornerDot =
+        hasVisibleUpdate &&
+        pageLabel != PageLabel.home &&
+        pageLabel != PageLabel.aiShield;
+
+    final iconWidget = Transform.translate(
+      offset: const Offset(0, -1),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          SvgPicture.asset(
+            'assets/images/morewater_icon.svg',
+            width: 52,
+            height: 52,
+          ),
+          if (showCornerDot)
+            Positioned(
+              right: 3,
+              top: 3,
+              child: Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF5CD6B9),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: context.colorScheme.surface,
+                    width: 1.5,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    return Tooltip(
+      message: showCornerDot && latestShort != null
+          ? 'Mclash · 发现新版本 v$latestShort（点击升级）'
+          : 'Mclash',
+      child: showCornerDot
+          ? GestureDetector(
+              onTap: () => showAppUpdateSheet(context),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: iconWidget,
+              ),
+            )
+          : iconWidget,
     );
   }
 }
