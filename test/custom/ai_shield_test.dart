@@ -2064,16 +2064,25 @@ void main() {
         final dns = doc['dns'] as YamlMap;
         final nameservers = List<String>.from(dns['nameserver'] as List);
         final defaultNs = List<String>.from(dns['default-nameserver'] as List);
-        // 1) Dead unproxied overseas DoH resolvers are healed to fast Mainland China DNS
+        // 1) Dead unproxied overseas DoH resolvers are automatically bound to #🚀 节点选择
+        //    (preventing both GFW timeout AND ip.net.coffee general DNS leaks to 223.5.5.5!),
+        //    while domestic domains resolve directly via nameserver-policy (doh.pub / alidns).
         expect(nameservers, isNot(contains('https://1.1.1.1/dns-query')));
         expect(nameservers, isNot(contains('https://dns.google/dns-query')));
-        expect(nameservers, contains('223.5.5.5'));
-        expect(nameservers, contains('https://doh.pub/dns-query'));
+        expect(
+          nameservers,
+          everyElement(contains('#🚀 节点选择')),
+        );
         expect(defaultNs, contains('223.5.5.5'));
         expect(defaultNs, isNot(contains('8.8.8.8')));
 
-        // 2) AI DNS stays 100% locked inside encrypted #Mclash-AI-Ingress tunnel (zero leak to domestic DNS)
+        // 2) AI DNS stays 100% locked inside encrypted #Mclash-AI-Ingress tunnel,
+        //    and domestic domains use doh.pub / alidns via nameserver-policy
         final policy = dns['nameserver-policy'] as YamlMap;
+        expect(
+          List<String>.from(policy['+.weixin.qq.com'] as List),
+          contains('https://doh.pub/dns-query'),
+        );
         expect(
           List<String>.from(policy['+.claude.ai'] as List),
           everyElement(contains('#Mclash-AI-Ingress')),

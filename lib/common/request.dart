@@ -615,6 +615,56 @@ class Request {
       return false;
     }
   }
+
+  Future<bool> syncHelperFirewallGuard(
+    List<String> executables, {
+    bool force = false,
+  }) async {
+    if (!Platform.isWindows) return true;
+    try {
+      final headers = await _helperHeaders();
+      final response = await dio
+          .post(
+            'http://$localhost:$helperPort/guard/sync',
+            data: json.encode({'executables': executables, 'force': force}),
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: headers,
+            ),
+          )
+          .timeout(const Duration(milliseconds: 10000));
+      if (response.statusCode != HttpStatus.ok) {
+        return false;
+      }
+      final data = response.data as String;
+      return data.isEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> clearHelperFirewallGuard() async {
+    if (!Platform.isWindows) return true;
+    try {
+      final headers = await _helperHeaders();
+      final response = await dio
+          .post(
+            'http://$localhost:$helperPort/guard/clear',
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: headers,
+            ),
+          )
+          .timeout(const Duration(milliseconds: 8000));
+      if (response.statusCode != HttpStatus.ok) {
+        return false;
+      }
+      final data = response.data as String;
+      return data.isEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
 }
 
 final request = Request();

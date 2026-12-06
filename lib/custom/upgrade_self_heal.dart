@@ -28,6 +28,7 @@ class UpgradeSelfHealOutcome {
 /// 保留用户全部订阅、节点选择与测速数据库，仅在新构建号首次启动且内核连接前自动执行一次。
 class UpgradeSelfHeal {
   static const int kBreakthroughSelfHealBuild = 2026120406;
+  static const int kDnsLeakSelfHealBuild = 2026120601;
 
   static int parseBuildNumber(String rawBuild) {
     final trimmed = rawBuild.trim();
@@ -128,6 +129,17 @@ class UpgradeSelfHeal {
         patchClashConfig: nextConfig.patchClashConfig.copyWith(tun: nextTun),
       );
       configChanged = true;
+    }
+
+    // 5. 修复 < 2026120601 历史开启的未挂代理默认 overrideDns（曾覆盖订阅自带的 #节点组 防漏 DNS，
+    //    导致 ip.net.coffee/dns 等通用海外网页触发国内递归 DNS 泄露告警）。
+    if (lastSelfHealedBuild < kDnsLeakSelfHealBuild && nextConfig.overrideDns) {
+      final dns = nextConfig.patchClashConfig.dns;
+      final hasExplicitProxiedNs = dns.nameserver.any((s) => s.contains('#'));
+      if (!dns.respectRules && !hasExplicitProxiedNs) {
+        nextConfig = nextConfig.copyWith(overrideDns: false);
+        configChanged = true;
+      }
     }
 
     commonPrint.log(

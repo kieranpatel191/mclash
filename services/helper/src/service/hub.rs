@@ -32,6 +32,38 @@ pub struct StartParams {
     pub arg: String,
 }
 
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+pub struct GuardSyncParams {
+    #[serde(default)]
+    pub executables: Vec<String>,
+    #[serde(default)]
+    pub force: bool,
+}
+
+const ALLOWED_GUARD_EXECUTABLES: &[&str] = &[
+    "antigravity.exe",
+    "agy.exe",
+    "language_server_windows_x64.exe",
+    "language_server_windows_arm64.exe",
+    "language_server.exe",
+    "claude.exe",
+    "codex.exe",
+    "chatgpt.exe",
+    "cursor.exe",
+    "windsurf.exe",
+];
+
+const PUBLIC_IPV4_GUARD_RANGES: &[&str] = &[
+    "1.0.0.0-9.255.255.255",
+    "11.0.0.0-100.63.255.255",
+    "100.128.0.0-126.255.255.255",
+    "128.0.0.0-169.253.255.255",
+    "169.255.0.0-172.15.255.255",
+    "172.32.0.0-192.167.255.255",
+    "192.169.0.0-198.17.255.255",
+    "198.20.0.0-223.255.255.255",
+];
+
 #[cfg(target_os = "windows")]
 mod win_sec {
     use std::ffi::c_void;
@@ -429,6 +461,228 @@ static AUTH_SECRET: Lazy<String> = Lazy::new(init_or_generate_auth_secret);
 static CORE_JOB: Lazy<Option<win_sec::KillOnCloseJob>> = Lazy::new(win_sec::KillOnCloseJob::new);
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 static FIREWALL_ALLOWLISTED_CORE: Lazy<Mutex<Option<PathBuf>>> = Lazy::new(|| Mutex::new(None));
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+static FIREWALL_ARMED_GUARD_EXES: Lazy<Mutex<Option<Vec<String>>>> = Lazy::new(|| Mutex::new(None));
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn is_allowed_guard_executable_name(file_name: &str) -> bool {
+    let lower = file_name.trim().to_ascii_lowercase();
+    ALLOWED_GUARD_EXECUTABLES.contains(&lower.as_str())
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn validate_guard_executables(raw_paths: &[String]) -> Vec<String> {
+    let mut accepted = Vec::new();
+    let mut seen_lower = std::collections::HashSet::new();
+    for raw in raw_paths.iter().take(24) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.contains('"')
+            || trimmed.contains(';')
+            || trimmed.chars().any(|c| c.is_control())
+        {
+            continue;
+        }
+        let candidate = Path::new(trimmed);
+        if candidate
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            continue;
+        }
+        let meta = match std::fs::symlink_metadata(candidate) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            continue;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                continue;
+            }
+        }
+        let canonical = match std::fs::canonicalize(candidate) {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let Some(name_os) = canonical.file_name() else {
+            continue;
+        };
+        let Some(name_str) = name_os.to_str() else {
+            continue;
+        };
+        if !is_allowed_guard_executable_name(name_str) {
+            continue;
+        }
+        let clean = strip_windows_verbatim_prefix(&canonical.to_string_lossy());
+        let dedup_key = clean.to_ascii_lowercase();
+        if seen_lower.insert(dedup_key) {
+            accepted.push(clean);
+        }
+    }
+    accepted.sort_by_key(|p| p.to_ascii_lowercase());
+    accepted
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn encode_base64_bytes(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn encode_powershell_utf16le_base64(script: &str) -> String {
+    let mut bytes = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    encode_base64_bytes(&bytes)
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn ps_single_quote(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "''"))
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn build_guard_clear_powershell() -> String {
+    "Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Mclash AI Fail-Closed Guard*' -or $_.Group -eq 'Mclash AI Fail-Closed Guard' } | Remove-NetFirewallRule -ErrorAction SilentlyContinue | Out-Null\n".to_string()
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn build_guard_sync_powershell(verified_executables: &[String]) -> String {
+    let mut script = String::from("$ErrorActionPreference = 'Stop'\n");
+    script.push_str(&build_guard_clear_powershell());
+    let ipv4_literals = PUBLIC_IPV4_GUARD_RANGES
+        .iter()
+        .map(|r| ps_single_quote(r))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let exe_literals = verified_executables
+        .iter()
+        .map(|p| ps_single_quote(p))
+        .collect::<Vec<_>>()
+        .join(", ");
+    script.push_str(
+        "$ifaces = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)\n\
+         if ($ifaces.Count -eq 0) {\n\
+           $ifaces = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(Mclash|Meta|FlClash|Mihomo|SingTun|utun|Tailscale|ZeroTier|WireGuard|Loopback)' -and $_.InterfaceDescription -notmatch 'Wintun|WireGuard|TAP-Windows|Tailscale|ZeroTier|Loopback' } | Select-Object -ExpandProperty Name)\n\
+         }\n\
+         if ($ifaces.Count -eq 0) { exit 0 }\n",
+    );
+    script.push_str(&format!("$publicIpv4 = @({})\n", ipv4_literals));
+    script.push_str(&format!("$staticExes = @({})\n", exe_literals));
+    script.push_str(
+        "$liveExes = @(Get-Process -Name 'Antigravity','agy','language_server_windows_x64','language_server_windows_arm64','language_server','claude','codex','ChatGPT','Cursor','Windsurf' -ErrorAction SilentlyContinue | ForEach-Object { $_.Path } | Where-Object { $_ -and (Test-Path -LiteralPath $_) })\n\
+         $exes = @($staticExes + $liveExes | Select-Object -Unique)\n\
+         if ($exes.Count -eq 0) { exit 0 }\n",
+    );
+    script.push_str(
+        "$idx = 0\n\
+         foreach ($exe in $exes) {\n\
+           if (-not (Test-Path -LiteralPath $exe)) { continue }\n\
+           $idx++\n\
+           New-NetFirewallRule -DisplayName \"Mclash AI Fail-Closed Guard #$idx (IPv4)\" -Group 'Mclash AI Fail-Closed Guard' -Direction Outbound -Action Block -Profile Any -Enabled True -Program $exe -InterfaceAlias $ifaces -RemoteAddress $publicIpv4 | Out-Null\n\
+           New-NetFirewallRule -DisplayName \"Mclash AI Fail-Closed Guard #$idx (IPv6)\" -Group 'Mclash AI Fail-Closed Guard' -Direction Outbound -Action Block -Profile Any -Enabled True -Program $exe -InterfaceAlias $ifaces -RemoteAddress '2000::/3' | Out-Null\n\
+         }\n",
+    );
+    script
+}
+
+#[cfg(target_os = "windows")]
+fn run_hidden_powershell_script(script: &str) -> Result<(), String> {
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let ps_exe = PathBuf::from(sys_root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let encoded = encode_powershell_utf16le_base64(script);
+    let mut cmd = Command::new(&ps_exe);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-EncodedCommand",
+        &encoded,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .creation_flags(CREATE_NO_WINDOW);
+    match cmd.output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(format!(
+                "powershell guard exited {:?}: {}",
+                out.status.code(),
+                err
+            ))
+        }
+        Err(e) => Err(format!("failed to spawn powershell guard: {}", e)),
+    }
+}
+
+pub fn sync_guard_sync(params: GuardSyncParams) -> String {
+    let verified = validate_guard_executables(&params.executables);
+    let mut armed = FIREWALL_ARMED_GUARD_EXES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !params.force && armed.as_ref() == Some(&verified) {
+        return String::new();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = build_guard_sync_powershell(&verified);
+        if let Err(err) = run_hidden_powershell_script(&script) {
+            log_message(format!("[wfp-guard] sync failed: {}", err));
+            return err;
+        }
+    }
+    *armed = Some(verified);
+    String::new()
+}
+
+pub fn clear_guard_sync() -> String {
+    let mut armed = FIREWALL_ARMED_GUARD_EXES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "windows")]
+    {
+        let script = build_guard_clear_powershell();
+        if let Err(err) = run_hidden_powershell_script(&script) {
+            log_message(format!("[wfp-guard] clear failed: {}", err));
+            return err;
+        }
+    }
+    *armed = None;
+    String::new()
+}
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn strip_windows_verbatim_prefix(raw: &str) -> String {
@@ -731,9 +985,54 @@ pub async fn run_service() -> anyhow::Result<()> {
             )
         });
 
-    warp::serve(api_ping.or(api_start).or(api_stop).or(api_logs))
-        .run(([127, 0, 0, 1], LISTEN_PORT))
-        .await;
+    let api_guard_sync = warp::post()
+        .and(warp::path("guard"))
+        .and(warp::path("sync"))
+        .and(warp::path::end())
+        .and(auth_header)
+        .and(warp::body::content_length_limit(16384))
+        .and(warp::body::json())
+        .and_then(|hdr: Option<String>, params: GuardSyncParams| async move {
+            if !is_request_authorized(hdr) {
+                return Ok::<_, std::convert::Infallible>(warp::reply::with_status(
+                    "unauthorized".to_string(),
+                    StatusCode::UNAUTHORIZED,
+                ));
+            }
+            let body = tokio::task::spawn_blocking(move || sync_guard_sync(params))
+                .await
+                .unwrap_or_else(|e| format!("helper guard sync error: {}", e));
+            Ok(warp::reply::with_status(body, StatusCode::OK))
+        });
+
+    let api_guard_clear = warp::post()
+        .and(warp::path("guard"))
+        .and(warp::path("clear"))
+        .and(warp::path::end())
+        .and(auth_header)
+        .and_then(|hdr: Option<String>| async move {
+            if !is_request_authorized(hdr) {
+                return Ok::<_, std::convert::Infallible>(warp::reply::with_status(
+                    "unauthorized".to_string(),
+                    StatusCode::UNAUTHORIZED,
+                ));
+            }
+            let body = tokio::task::spawn_blocking(clear_guard_sync)
+                .await
+                .unwrap_or_else(|e| format!("helper guard clear error: {}", e));
+            Ok(warp::reply::with_status(body, StatusCode::OK))
+        });
+
+    warp::serve(
+        api_ping
+            .or(api_start)
+            .or(api_stop)
+            .or(api_logs)
+            .or(api_guard_sync)
+            .or(api_guard_clear),
+    )
+    .run(([127, 0, 0, 1], LISTEN_PORT))
+    .await;
 
     Ok(())
 }
@@ -791,5 +1090,56 @@ mod tests {
                 "profile=any",
             ]
         );
+    }
+
+    #[test]
+    fn guard_executable_validator_accepts_only_real_allowlisted_ai_binaries() {
+        let dir = std::env::temp_dir().join(format!("mclash_guard_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let agy_ls = dir.join("language_server_windows_x64.exe");
+        let claude_bin = dir.join("claude.exe");
+        let forbidden_sys = dir.join("svchost.exe");
+        let forbidden_mclash = dir.join("FlClashCore.exe");
+        for f in [&agy_ls, &claude_bin, &forbidden_sys, &forbidden_mclash] {
+            std::fs::write(f, b"MZ-stub").unwrap();
+        }
+
+        let validated = validate_guard_executables(&[
+            agy_ls.to_string_lossy().to_string(),
+            claude_bin.to_string_lossy().to_string(),
+            forbidden_sys.to_string_lossy().to_string(),
+            forbidden_mclash.to_string_lossy().to_string(),
+            dir.join("missing_codex.exe").to_string_lossy().to_string(),
+            format!("{}; Remove-Item C:\\", agy_ls.to_string_lossy()),
+        ]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(validated.len(), 2);
+        assert!(validated.iter().any(|p| p.ends_with("claude.exe")));
+        assert!(validated
+            .iter()
+            .any(|p| p.ends_with("language_server_windows_x64.exe")));
+    }
+
+    #[test]
+    fn guard_powershell_builder_scopes_physical_nics_and_excludes_tun_and_fake_ip() {
+        let script = build_guard_sync_powershell(&[
+            r"C:\Users\Alice\AppData\Local\Programs\Antigravity\Antigravity.exe".to_string(),
+            r"C:\Users\O'Connor\bin\claude.exe".to_string(),
+        ]);
+        assert!(script.contains("Mclash AI Fail-Closed Guard #$idx (IPv4)"));
+        assert!(script.contains("Mclash AI Fail-Closed Guard #$idx (IPv6)"));
+        assert!(script.contains("-InterfaceAlias $ifaces"));
+        assert!(script.contains("$liveExes = @(Get-Process -Name"));
+        assert!(script.contains("'198.20.0.0-223.255.255.255'"));
+        assert!(!script.contains("198.18."));
+        assert!(!script.contains("127.0.0."));
+        assert!(script.contains("O''Connor"));
+
+        let encoded = encode_powershell_utf16le_base64("Write-Output 'ok'");
+        assert!(!encoded.is_empty());
     }
 }

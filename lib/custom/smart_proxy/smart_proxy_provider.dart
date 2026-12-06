@@ -781,10 +781,17 @@ bool _isSubscriptionMetadataNode(String name) {
   return name.contains('剩余流量') ||
       name.contains('套餐到期') ||
       name.contains('距离下次重置') ||
+      name.contains('流量重置') ||
       name.contains('官网') ||
       name.contains('网址') ||
       lower.contains('expire:') ||
-      lower.contains('traffic:');
+      lower.contains('expire date') ||
+      lower.contains('traffic:') ||
+      lower.contains('traffic reset') ||
+      lower.contains('days left') ||
+      RegExp(
+        r'\b\d+(?:\.\d+)?\s*[tgmk]i?b\s*\|\s*\d+(?:\.\d+)?\s*[tgmk]i?b\b',
+      ).hasMatch(lower);
 }
 
 String? _inferCandidateCountry({

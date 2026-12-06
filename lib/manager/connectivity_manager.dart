@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
+import 'package:fl_clash/custom/ai_shield/windows_wfp_guard.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/app.dart';
+import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/material.dart';
 import 'package:wifi_ssid/wifi_ssid.dart';
@@ -36,6 +39,21 @@ class _ConnectivityManagerState extends State<ConnectivityManager> {
         });
       } else {
         globalState.container.read(currentSSIDProvider.notifier).value = null;
+      }
+      if (system.isWindows) {
+        final c = globalState.container;
+        final aiEnabled = c.read(aiShieldLiveSummaryProvider).enabled;
+        final strictFailClosed =
+            c.read(aiShieldConfigProvider).strictFailClosed;
+        if (c.read(isStartProvider) &&
+            c.read(realTunEnableProvider) &&
+            aiEnabled &&
+            strictFailClosed) {
+          WindowsWfpFailClosedController.instance.reconcile(
+            WindowsWfpGuardDirective.arm,
+            force: true,
+          );
+        }
       }
       if (widget.onConnectivityChanged != null) {
         widget.onConnectivityChanged!(results);

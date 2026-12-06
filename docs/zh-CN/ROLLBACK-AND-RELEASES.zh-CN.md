@@ -1,6 +1,6 @@
 # Mclash 阶段版本台账与完整可回滚手册
 
-**更新日期**：2026-12-04 · **当前生效版本**：`0.9.21+2026120406`（线上发行号 `v0.9.21-2026120406`）
+**更新日期**：2026-12-06 · **当前生效版本**：`0.9.22+2026120601`（线上发行号 `v0.9.22-2026120601`）
 
 本文档是 Mclash 全生命周期各阶段版本的**可重放锚点与无损回滚总入口**。任何后续大版本迭代前，均须在此登记新的 Git Tag、内核树哈希与制品摘要。
 
@@ -10,7 +10,8 @@
 
 | 阶段标签 (Git Tag / Release) | 客户端版本 | 内核版本 / 提交 / 树哈希 | 验证基线与定位 | 对应制品与 SHA-256 摘要 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v0.9.21-2026120406`** *(当前线上正式版)* | `0.9.21+2026120406` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`588/588` 测试全绿**；Windows TUN 默认升级 `gvisor` + 三层入出站防火墙放行、Antigravity / Codex / Claude / Cursor 全域名收口、单家宽默认防漂移锁死、一键熔断防抖重构、跨版本覆盖升级无损自愈引擎（`UpgradeSelfHeal`）与通俗代理诊断术语更新 | `macos-arm64.dmg` (`3117e62a...`)<br/>`macos-x64.dmg` (`a38eb14e...`)<br/>`windows-x64-setup.exe` (`23cb63e8...`)<br/>`windows-x64-portable.zip` (`eea6869a...`) |
+| **`v0.9.22-2026120601`** *(当前线上正式版)* | `0.9.22+2026120601` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`594/594` 测试全绿**；Windows `MclashHelperService` 零单点故障自愈（`sc failure` + `failureflag 1` + 免 UAC 静默重连）、内核态 WFP 防直连守卫（`Mclash AI Fail-Closed Guard`）及 GitHub Issues `#2` / `#3` / `#4` 安全修复 | 见 GitHub Release `v0.9.22-2026120601` `SHA256SUMS.txt` |
+| **`v0.9.21-2026120406`** *(上一稳定锚点)* | `0.9.21+2026120406` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`588/588` 测试全绿**；Windows TUN 默认升级 `gvisor` + 三层入出站防火墙放行、Antigravity / Codex / Claude / Cursor 全域名收口、单家宽默认防漂移锁死、一键熔断防抖重构、跨版本覆盖升级无损自愈引擎（`UpgradeSelfHeal`）与通俗代理诊断术语更新 | `macos-arm64.dmg` (`3117e62a...`)<br/>`macos-x64.dmg` (`a38eb14e...`)<br/>`windows-x64-setup.exe` (`23cb63e8...`)<br/>`windows-x64-portable.zip` (`eea6869a...`) |
 | **`v0.9.20-2026120404`** *(上一稳定锚点)* | `0.9.20+2026120404` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`579/579` 测试全绿**；根治国内分流海外 DoH 死锁与双栈 IPv6 直连（淘宝/小红书/B 站/微信/Stype 满速直连）、合入 PR `#1` 修复 `:7890` 漂移、修复 Codex 机场跨国误熔断与 `.openai.org`/嵌套沙盒、新增免二次密码自动时区锁与多国秒切及 Claude 隐私闭环 | `macos-arm64.dmg` (`2966e432...`)<br/>`macos-x64.dmg` (`71783d1c...`)<br/>`windows-x64-setup.exe` (`2761644d...`)<br/>`windows-x64-portable.zip` (`452b3a7b...`) |
 | **`v0.9.19-2026120403`** *(上一稳定锚点)* | `0.9.19+2026120403` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`575/575` 测试全绿**；根治 Seatbelt `/private/var/run/mDNSResponder` 熔断死循环、修复 `strictFailClosed=false` 下 Mihomo `empty-fallback` 策略组拒绝及冷启动首次 TUN 提权回滚 | `macos-arm64.dmg` (`72c05e84...`)<br/>`macos-x64.dmg` (`f98a8c48...`)<br/>`windows-x64-setup.exe` (`de5d9d98...`)<br/>`windows-x64-portable.zip` (`404494dc...`) |
 | **`v0.9.18-2026120402`** *(上一稳定锚点)* | `0.9.18+2026120402` | `v1.19.34-mclash.1`<br/>commit `4c3a99e0`<br/>tree `d79d0da4` | **`573/573` 测试全绿**；应用内双阶段 SHA-256 更新中心、零依赖 `mclash-agent` CLI 与官网 57 秒有声首屏升级 | `macos-arm64.dmg` (`5cfebd3e...`)<br/>`macos-x64.dmg` (`1b2b71ed...`)<br/>`windows-x64-setup.exe` (`d4c1847e...`)<br/>`windows-x64-portable.zip` (`3a6c654a...`) |

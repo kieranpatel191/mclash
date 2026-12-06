@@ -192,29 +192,61 @@ class AgentCliError(Exception):
         self.code = code
 
 
-def resolve_paths(home_override: str | None = None, appdata_override: str | None = None) -> dict[str, Path]:
-    sys_name = platform.system()
-    home = Path(home_override) if home_override else Path.home()
+def resolve_paths(
+    home_override: str | None = None,
+    appdata_override: str | None = None,
+    *,
+    system_override: str | None = None,
+    environ_override: dict[str, str] | None = None,
+) -> dict[str, object]:
+    sys_name = system_override or platform.system()
+    env = environ_override if environ_override is not None else os.environ
+    real_home = Path.home()
+    home = Path(home_override).expanduser() if home_override else real_home
+    isolated = bool(appdata_override) or (
+        bool(home_override) and home.resolve() != real_home.resolve()
+    )
     if sys_name == "Darwin":
         data_dir = home / "Library" / "Application Support" / BUNDLE_ID
         prefs_file = home / "Library" / "Preferences" / f"{BUNDLE_ID}.plist"
-        app_path = Path("/Applications/Mclash.app")
-        if not app_path.exists() and (home / "Applications/Mclash.app").exists():
-            app_path = home / "Applications/Mclash.app"
+        if isolated:
+            app_path = home / "Applications" / "Mclash.app"
+        else:
+            app_path = Path("/Applications/Mclash.app")
+            if not app_path.exists() and (home / "Applications/Mclash.app").exists():
+                app_path = home / "Applications/Mclash.app"
     elif sys_name == "Windows":
-        appdata = Path(appdata_override or os.environ.get("APPDATA") or (home / "AppData" / "Roaming"))
+        if appdata_override:
+            appdata = Path(appdata_override).expanduser()
+        elif home_override:
+            # Never read host %APPDATA% when --home is explicitly overridden!
+            appdata = home / "AppData" / "Roaming"
+        else:
+            appdata = Path(env.get("APPDATA") or (home / "AppData" / "Roaming"))
         data_dir = appdata / "com.follow" / "mclash"
         prefs_file = data_dir / "shared_preferences.json"
-        pf = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Mclash" / "Mclash.exe"
-        local_pf = Path(os.environ.get("LOCALAPPDATA", str(home / "AppData" / "Local"))) / "Programs" / "Mclash" / "Mclash.exe"
-        app_path = pf if pf.exists() else local_pf
+        if isolated:
+            app_path = home / "AppData" / "Local" / "Programs" / "Mclash" / "Mclash.exe"
+            host_appdata = env.get("APPDATA")
+            if home_override and not appdata_override and host_appdata:
+                host_data_dir = Path(host_appdata) / "com.follow" / "mclash"
+                if str(data_dir).lower() == str(host_data_dir).lower() and str(home).lower() != str(real_home).lower():
+                    raise AgentCliError(
+                        f"安全哨兵阻断：--home 隔离模式下解析到了宿主机真实 APPDATA ({data_dir})",
+                        code=68,
+                    )
+        else:
+            pf = Path(env.get("ProgramFiles", r"C:\Program Files")) / "Mclash" / "Mclash.exe"
+            local_pf = Path(env.get("LOCALAPPDATA", str(home / "AppData" / "Local"))) / "Programs" / "Mclash" / "Mclash.exe"
+            app_path = pf if pf.exists() else local_pf
     else:
         data_dir = home / ".local" / "share" / BUNDLE_ID
         prefs_file = data_dir / "shared_preferences.json"
-        app_path = Path("/usr/bin/mclash")
+        app_path = (home / ".local" / "bin" / "mclash") if isolated else Path("/usr/bin/mclash")
 
     return {
         "home": home,
+        "isolated": isolated,
         "dataDir": data_dir,
         "supportDir": data_dir,
         "dbFile": data_dir / "database.sqlite",
@@ -407,7 +439,7 @@ def http_fetch_bytes(url: str, *, max_bytes: int, block_private_redirects: bool 
         opener = urllib.request.build_opener(*chain)
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "Mclash/v0.9.21 clash-verge clash.meta"},
+            headers={"User-Agent": "Mclash/v0.9.22 clash-verge clash.meta"},
         )
         try:
             with opener.open(req, timeout=timeout) as resp:
@@ -1175,7 +1207,7 @@ def cmd_status(paths: dict[str, Path]) -> dict[str, object]:
         "ok": True,
         "installedVersion": installed_app_version(paths),
         "appPath": str(paths["appPath"]),
-        "running": is_mclash_running(),
+        "running": False if paths.get("isolated") else is_mclash_running(),
         "dedicatedPort": runtime_ai_port,
         "dedicatedPortOpen": ai_port_listening,
         "everydayPort": runtime_mixed_port,
@@ -1238,7 +1270,7 @@ def cmd_install(paths: dict[str, Path], *, force: bool = False) -> dict[str, obj
     if actual_sha != expected_sha:
         raise AgentCliError(f"安装包 SHA-256 校验不匹配 (expected={expected_sha}, actual={actual_sha})，已拒绝安装", code=66)
 
-    if paths["home"].resolve() == Path.home().resolve():
+    if not paths.get("isolated") and paths["home"].resolve() == Path.home().resolve():
         stop_mclash_gracefully()
     with tempfile.TemporaryDirectory(prefix="mclash-install-") as tmp:
         pkg_file = Path(tmp) / Path(urllib.parse.urlparse(dl_url).path).name
@@ -1431,7 +1463,7 @@ def cmd_bootstrap(
     if dry_run:
         return plan_summary
 
-    if paths["home"].resolve() == Path.home().resolve():
+    if not paths.get("isolated") and paths["home"].resolve() == Path.home().resolve():
         stop_mclash_gracefully()
     if paths["dbFile"].exists():
         stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
@@ -1644,7 +1676,7 @@ def cmd_config(
     validate_config_dict(cfg)
     if not write:
         return {"ok": True, "dryRun": True, "file": str(target_file), "config": cfg}
-    if not allow_running and is_mclash_running():
+    if not allow_running and not paths.get("isolated") and not file_override and is_mclash_running():
         raise AgentCliError("Mclash 正在运行；请先退出 Mclash 再执行 --write，或改用 bootstrap 自动停启编排", code=64)
     bak = write_preferences(target_file, outer, cfg, create_backup=True)
     return {"ok": True, "dryRun": False, "saved": str(target_file), "backup": str(bak) if bak else None}
@@ -1838,12 +1870,13 @@ def cmd_fix_env(paths: dict[str, Path], *, write: bool = False) -> dict[str, obj
                 shutil.copy2(zshrc, backup_dir / "zshrc.bak")
             zshrc.write_text(updated, encoding="utf-8")
 
-        for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-            val = subprocess.run(["launchctl", "getenv", var], capture_output=True, text=True, timeout=3).stdout.strip()
-            if f":{ai_port}" in val:
-                actions.append(f"清理污染国内软件的 launchctl 全局变量 {var}={val}")
-                if write:
-                    subprocess.run(["launchctl", "unsetenv", var], capture_output=True, timeout=3)
+        if not paths.get("isolated"):
+            for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+                val = subprocess.run(["launchctl", "getenv", var], capture_output=True, text=True, timeout=3).stdout.strip()
+                if f":{ai_port}" in val:
+                    actions.append(f"清理污染国内软件的 launchctl 全局变量 {var}={val}")
+                    if write:
+                        subprocess.run(["launchctl", "unsetenv", var], capture_output=True, timeout=3)
 
     elif sys_name == "Windows":
         ps_profile = paths["home"] / "Documents" / "PowerShell" / "Microsoft.PowerShell_profile.ps1"

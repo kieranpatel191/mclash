@@ -48,9 +48,9 @@
 
 **Mclash** 是面向 macOS（Apple Silicon / Intel）、Windows 10/11（x64）、Linux 与 Android 打造的下一代智能网络代理与 **AI Agent 纯净专线护航客户端**。项目基于定制加固版 **`mihomo v1.19.34-mclash.1`** 内核（`sing-tun v0.4.29`）与 Flutter / Rust FFI 构建，将复杂的网络工程防线收敛为非技术用户一眼看懂的极简操作台，同时为 Claude Code、Codex CLI、Cursor、Antigravity 及自研 AI Agent 提供开箱即用的数据面隔离专口与控制面 JSON CLI。
 
-- **当前正式版本**：`v0.9.21+2026120406`（线上发行标签 `v0.9.21-2026120406`）
+- **当前正式版本**：`v0.9.22+2026120601`（线上发行标签 `v0.9.22-2026120601`）
 - **代理内核基线**：`mihomo v1.19.34-mclash.1`（锁定树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`）
-- **自动化验证基线**：Flutter 单元/组件/真实内核 IPC 测试 **`578 / 578` 全绿** · `plugins/proxy` `10 / 10` 全绿（共 **`588 / 588`**） · Go 内核双架构与 Windows/Linux 交叉编译全绿 · Rust 守护服务与 IPC 单测全绿
+- **自动化验证基线**：Flutter 单元/组件/真实内核 IPC 测试 **`584 / 584` 全绿** · `plugins/proxy` `10 / 10` 全绿（共 **`594 / 594`**） · Go 内核双架构与 Windows/Linux 交叉编译全绿 · Rust 守护服务与内核 WFP 防直连单测全绿
 
 <p align="center">
   <img src="website/assets/media/showcase-cockpit.jpg" alt="Mclash 极简连接驾驶舱" width="92%" />

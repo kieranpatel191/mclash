@@ -104,6 +104,7 @@ begin
     Exec('sc', 'delete MclashHelperService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('netsh', 'advfirewall firewall delete rule name="Mclash Core"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('netsh', 'advfirewall firewall delete rule name="Mclash App"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('powershell.exe', '-NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like ''Mclash AI Fail-Closed Guard*'' -or $_.Group -eq ''Mclash AI Fail-Closed Guard'' } | Remove-NetFirewallRule -ErrorAction SilentlyContinue"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('schtasks', '/Delete /TN Mclash /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Mclash');
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'Mclash');
@@ -166,6 +167,9 @@ begin
     begin
       Exec('sc', 'create MclashHelperService ' + BinArg, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     end;
+    Exec('sc', 'failure MclashHelperService reset= 86400 actions= restart/1500/restart/2000/restart/5000', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('sc', 'failureflag MclashHelperService 1', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('sc', 'sdset MclashHelperService D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('sc', 'start MclashHelperService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
 end;

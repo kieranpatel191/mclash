@@ -188,25 +188,202 @@ bool _hasReliableDomesticResolver(Iterable<String> resolvers) {
   return false;
 }
 
-/// 修复机场订阅常见的「直连海外 DoH 死锁」缺陷：
-/// 许多订阅（如 PPVPN）将 `dns.nameserver` 仅写为 `https://1.1.1.1/dns-query` / `https://dns.google/dns-query` 且 `respect-rules: false`，
-/// 在国内网络下 Mihomo 解析微信 (`qpic.cn`/`weixin.qq.com`)、本地云输入法 (`volces.com`/`bytedance.com`) 等走 `DIRECT` 的域名时，
-/// 会直连撞墙超时 5-10 秒或拿到海外绕路 CDN IP。此处在分流/直连模式下自动剔除未挂代理的被封海外解析器并补齐国内高速 DNS，
-/// 而海外/AI 域名仍严格由 `nameserver-policy` (`#Mclash-AI-Ingress`) 走加密隧道解析，绝不发生 AI DNS 泄露。
+const List<String> _kDomesticDirectPolicyResolvers = <String>[
+  'https://doh.pub/dns-query',
+  'https://dns.alidns.com/dns-query',
+];
+
+const List<String> _kDomesticPolicyWildcardDomains = <String>[
+  '+.cn',
+  '+.xn--fiqs8s',
+  'localhost',
+  '+.lan',
+  '+.local',
+  '+.qq.com',
+  '+.weixin.qq.com',
+  '+.qpic.cn',
+  '+.gtimg.com',
+  '+.wechat.com',
+  '+.tenpay.com',
+  '+.servicewechat.com',
+  '+.taobao.com',
+  '+.tmall.com',
+  '+.alicdn.com',
+  '+.alipay.com',
+  '+.1688.com',
+  '+.aliyun.com',
+  '+.xiaohongshu.com',
+  '+.xhscdn.com',
+  '+.bilibili.com',
+  '+.bilivideo.com',
+  '+.hdslb.com',
+  '+.jd.com',
+  '+.360buyimg.com',
+  '+.pinduoduo.com',
+  '+.yangkeduo.com',
+  '+.douyin.com',
+  '+.bytedance.com',
+  '+.snssdk.com',
+  '+.volces.com',
+  '+.volcengine.com',
+  '+.baidu.com',
+  '+.bdstatic.com',
+  '+.163.com',
+  '+.126.net',
+  '+.meituan.com',
+  '+.dianping.com',
+  '+.weibo.com',
+  '+.sinaimg.cn',
+  '+.zhihu.com',
+  '+.kuaishou.com',
+  '+.mi.com',
+  '+.xiaomi.com',
+  '+.huawei.com',
+];
+
+const Set<String> _kDomesticRuleProviderCandidates = <String>{
+  'cn',
+  'cn-domain',
+  'cn_domain',
+  'china',
+  'china-domain',
+  'china_domain',
+  'chinamax',
+  'china-max',
+  'china_max',
+  'direct',
+  'applications',
+};
+
+String? resolvePrimaryProxyGroupForSplitDns(Map<String, dynamic> rawConfig) {
+  const reservedTargets = <String>{
+    'DIRECT',
+    'REJECT',
+    'REJECT-DROP',
+    'PASS',
+    'COMPATIBLE',
+    'GLOBAL',
+  };
+  final validGroupNames = <String>{};
+  String? firstSelectorGroup;
+  final rawGroups = rawConfig['proxy-groups'];
+  if (rawGroups is List) {
+    for (final item in rawGroups) {
+      if (item is! Map) continue;
+      final name = item['name']?.toString().trim() ?? '';
+      if (name.isEmpty || reservedTargets.contains(name.toUpperCase())) {
+        continue;
+      }
+      validGroupNames.add(name);
+      final type = item['type']?.toString().trim().toLowerCase() ?? '';
+      if (firstSelectorGroup == null &&
+          (type == 'select' || type == 'url-test' || type == 'fallback')) {
+        firstSelectorGroup = name;
+      }
+    }
+  }
+  final rawRules = rawConfig['rules'];
+  if (rawRules is List) {
+    for (var i = rawRules.length - 1; i >= 0; i--) {
+      final line = rawRules[i]?.toString().trim() ?? '';
+      if (!line.toUpperCase().startsWith('MATCH,')) continue;
+      final parts = line.split(',');
+      if (parts.length >= 2) {
+        final target = parts[1].trim();
+        if (validGroupNames.contains(target)) {
+          return target;
+        }
+      }
+    }
+  }
+  return firstSelectorGroup;
+}
+
+List<String> enforceNoResolveOnDirectIpRules(
+  List<String> sourceRules, {
+  Map<String, dynamic>? ruleProviders,
+}) {
+  if (sourceRules.isEmpty) return sourceRules;
+  final ipcidrProviders = <String>{};
+  final domainCnProviders = <String>{};
+  if (ruleProviders != null) {
+    for (final entry in ruleProviders.entries) {
+      final keyLower = entry.key.trim().toLowerCase();
+      final val = entry.value;
+      if (val is! Map) continue;
+      final behavior = (val['behavior'] ?? 'classical')
+          .toString()
+          .trim()
+          .toLowerCase();
+      if (behavior == 'ipcidr') {
+        ipcidrProviders.add(keyLower);
+      } else if (_kDomesticRuleProviderCandidates.contains(keyLower)) {
+        domainCnProviders.add(keyLower);
+      }
+    }
+  }
+
+  final hasExplicitChinaDomainRule = sourceRules.any((raw) {
+    final parts = raw.split(',').map((e) => e.trim()).toList();
+    if (parts.length < 3) return false;
+    final type = parts[0].toUpperCase();
+    final payload = parts[1].toLowerCase();
+    final target = parts[2].toUpperCase();
+    if (target != 'DIRECT') return false;
+    if (type == 'DOMAIN-SUFFIX' && payload == 'cn') return true;
+    if (type == 'GEOSITE' && payload == 'cn') return true;
+    if (type == 'RULE-SET' && domainCnProviders.contains(payload)) return true;
+    return false;
+  });
+
+  if (!hasExplicitChinaDomainRule) {
+    return sourceRules;
+  }
+
+  return sourceRules.map((raw) {
+    final parts = raw.split(',').map((e) => e.trim()).toList();
+    if (parts.length != 3) return raw;
+    final type = parts[0].toUpperCase();
+    final payloadLower = parts[1].toLowerCase();
+    final target = parts[2].toUpperCase();
+    if (target != 'DIRECT') return raw;
+    if (type == 'GEOIP' || type == 'IP-CIDR' || type == 'IP-CIDR6') {
+      return '$raw,no-resolve';
+    }
+    if (type == 'RULE-SET' && ipcidrProviders.contains(payloadLower)) {
+      return '$raw,no-resolve';
+    }
+    return raw;
+  }).toList();
+}
+
+/// 修复机场订阅常见的「直连海外 DoH 死锁」与「通用海外 DNS/EDNS 国内递归泄露」双重缺陷：
+/// 1. 若订阅已显式配置代理链海外解析器（如 `https://dns.google/dns-query#🚀 节点选择`）或开启了 `respect-rules: true`，
+///    **绝不**向通用 `dns.nameserver` 混入国内 DNS；
+/// 2. 若订阅写了未挂代理的被封海外解析器（如 `https://1.1.1.1/dns-query`）或旧式 `223.5.5.5` + 未挂代理 `fallback: [1.1.1.1, 8.8.8.8]`，
+///    且规则模式下存在主代理策略组（`primaryProxyGroup`），自动将通用 `dns.nameserver` 升级为走主策略组的加密海外 DoH，
+///    同时将国内直连域名与国内 `rule-providers` 定向收敛进 `nameserver-policy`（走国内高速 DoH），并补齐 `proxy-server-nameserver`，
+///    兼顾海外零 DNS 泄露（`ip.net.coffee/dns` 全绿）与国内微信/淘宝/B 站满速 CDN 直连。
 Map<String, dynamic> healDomesticDnsResolvers(
   Map<String, dynamic> sourceDns, {
   required Mode outboundMode,
+  Map<String, dynamic>? ruleProviders,
+  String? primaryProxyGroup,
 }) {
   final dnsMap = Map<String, dynamic>.from(sourceDns);
   if (dnsMap['enable'] != true || outboundMode == Mode.global) {
     return dnsMap;
   }
   final respectRules = dnsMap['respect-rules'] == true;
+  final cleanPrimaryGroup = primaryProxyGroup?.trim();
+  final canRouteOverseasDnsViaGroup =
+      outboundMode == Mode.rule &&
+      cleanPrimaryGroup != null &&
+      cleanPrimaryGroup.isNotEmpty;
 
-  List<String> sanitizeList(
+  List<String> sanitizeBootstrapOrProxyServerList(
     Object? raw, {
     required List<String> fallback,
-    required bool stripUnproxiedOverseas,
   }) {
     final items = raw is List
         ? raw
@@ -214,9 +391,9 @@ Map<String, dynamic> healDomesticDnsResolvers(
               .where((e) => e.isNotEmpty)
               .toList()
         : <String>[];
-    final filtered = stripUnproxiedOverseas
-        ? items.where((r) => !_isUnproxiedBlockedOverseasResolver(r)).toList()
-        : items;
+    final filtered = items
+        .where((r) => !_isUnproxiedBlockedOverseasResolver(r))
+        .toList();
     if (filtered.isEmpty) {
       return List<String>.from(fallback);
     }
@@ -226,23 +403,123 @@ Map<String, dynamic> healDomesticDnsResolvers(
     return filtered;
   }
 
-  dnsMap['default-nameserver'] = sanitizeList(
+  final rawNameservers = dnsMap['nameserver'] is List
+      ? (dnsMap['nameserver'] as List)
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+      : <String>[];
+  final hadBlockedUnproxiedNameserver =
+      !respectRules && rawNameservers.any(_isUnproxiedBlockedOverseasResolver);
+  final filteredNameservers = !respectRules
+      ? rawNameservers
+            .where((r) => !_isUnproxiedBlockedOverseasResolver(r))
+            .toList()
+      : rawNameservers;
+
+  final rawFallback = dnsMap['fallback'] is List
+      ? (dnsMap['fallback'] as List)
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+      : <String>[];
+  final hadBlockedUnproxiedFallback =
+      !respectRules && rawFallback.any(_isUnproxiedBlockedOverseasResolver);
+  if (hadBlockedUnproxiedFallback) {
+    dnsMap['fallback'] = rawFallback
+        .where((r) => !_isUnproxiedBlockedOverseasResolver(r))
+        .toList();
+  }
+
+  List<String> buildProxiedOverseasDoH(String groupName) => <String>[
+    'https://cloudflare-dns.com/dns-query#$groupName&h3=false',
+    'https://dns.google/dns-query#$groupName&h3=false',
+  ];
+
+  final List<String> finalNameservers;
+  if (filteredNameservers.isEmpty) {
+    finalNameservers = canRouteOverseasDnsViaGroup && hadBlockedUnproxiedNameserver
+        ? buildProxiedOverseasDoH(cleanPrimaryGroup)
+        : List<String>.from(_kReliableDomesticNameservers);
+  } else if (canRouteOverseasDnsViaGroup &&
+      hadBlockedUnproxiedFallback &&
+      (dnsMap['fallback'] as List).isEmpty &&
+      _hasReliableDomesticResolver(filteredNameservers) &&
+      filteredNameservers.every((r) => !r.contains('#'))) {
+    // Legacy Clash `nameserver: [223.5.5.5] + fallback: [1.1.1.1, 8.8.8.8]` pattern:
+    // upgrade generic nameserver to proxied overseas DoH and move domestic to nameserver-policy!
+    finalNameservers = buildProxiedOverseasDoH(cleanPrimaryGroup);
+  } else if (outboundMode == Mode.direct &&
+      !_hasReliableDomesticResolver(filteredNameservers)) {
+    finalNameservers = <String>{
+      ..._kReliableDomesticNameservers,
+      ...filteredNameservers,
+    }.toList();
+  } else {
+    finalNameservers = filteredNameservers;
+  }
+
+  dnsMap['default-nameserver'] = sanitizeBootstrapOrProxyServerList(
     dnsMap['default-nameserver'],
     fallback: _kReliableDomesticBootstrapIps,
-    stripUnproxiedOverseas: true,
   );
-  dnsMap['nameserver'] = sanitizeList(
-    dnsMap['nameserver'],
-    fallback: _kReliableDomesticNameservers,
-    stripUnproxiedOverseas: !respectRules,
-  );
+  dnsMap['nameserver'] = finalNameservers;
+
   final rawProxyServerNs = dnsMap['proxy-server-nameserver'];
-  if (rawProxyServerNs is List && rawProxyServerNs.isNotEmpty) {
-    dnsMap['proxy-server-nameserver'] = sanitizeList(
+  final needsProxyServerNs =
+      respectRules || finalNameservers.any((r) => r.contains('#'));
+  if ((rawProxyServerNs is List && rawProxyServerNs.isNotEmpty) ||
+      needsProxyServerNs) {
+    dnsMap['proxy-server-nameserver'] = sanitizeBootstrapOrProxyServerList(
       rawProxyServerNs,
-      fallback: _kReliableDomesticNameservers,
-      stripUnproxiedOverseas: true,
+      fallback: _kDomesticDirectPolicyResolvers,
     );
+  }
+
+  if (dnsMap['nameserver-policy'] is Map) {
+    final cleanedPolicy = Map<String, dynamic>.from(
+      dnsMap['nameserver-policy'] as Map,
+    );
+    // Avoid hard dependency on external GEOSITE.dat when defaultDns template was serialized.
+    if (cleanedPolicy.containsKey('geosite:cn')) {
+      final cnVal = cleanedPolicy.remove('geosite:cn');
+      cleanedPolicy.putIfAbsent('+.cn', () => cnVal);
+    }
+    dnsMap['nameserver-policy'] = cleanedPolicy;
+  }
+
+  if (outboundMode == Mode.rule &&
+      !_hasReliableDomesticResolver(finalNameservers)) {
+    final policyMap = dnsMap['nameserver-policy'] is Map
+        ? Map<String, dynamic>.from(dnsMap['nameserver-policy'] as Map)
+        : <String, dynamic>{};
+    for (final pattern in _kDomesticPolicyWildcardDomains) {
+      policyMap.putIfAbsent(
+        pattern,
+        () => List<String>.from(_kDomesticDirectPolicyResolvers),
+      );
+    }
+    if (ruleProviders != null) {
+      for (final entry in ruleProviders.entries) {
+        final key = entry.key.trim();
+        if (!_kDomesticRuleProviderCandidates.contains(key.toLowerCase())) {
+          continue;
+        }
+        final val = entry.value;
+        if (val is! Map) continue;
+        final behavior = (val['behavior'] ?? 'classical')
+            .toString()
+            .trim()
+            .toLowerCase();
+        if (behavior == 'domain' || behavior == 'classical') {
+          policyMap.putIfAbsent(
+            'rule-set:$key',
+            () => List<String>.from(_kDomesticDirectPolicyResolvers),
+          );
+        }
+      }
+    }
+    dnsMap['nameserver-policy'] = policyMap;
   }
   return dnsMap;
 }
@@ -505,6 +782,10 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     rawConfig['dns'] = healDomesticDnsResolvers(
       Map<String, dynamic>.from(rawConfig['dns'] as Map),
       outboundMode: realPatchConfig.mode,
+      ruleProviders: rawConfig['rule-providers'] is Map
+          ? Map<String, dynamic>.from(rawConfig['rule-providers'] as Map)
+          : null,
+      primaryProxyGroup: resolvePrimaryProxyGroupForSplitDns(rawConfig),
     );
   }
   // 保障即使旧版持久化配置只存了 2 条 fake-ip-filter，在开启 Fake-IP 时仍合并关键内网/NCSI/OrbStack/Tailscale 豁免。
@@ -580,6 +861,14 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     }
   } else {
     rules = data.rules.map((item) => item.rawValue).toList();
+  }
+  if (realPatchConfig.mode == Mode.rule) {
+    rules = enforceNoResolveOnDirectIpRules(
+      rules,
+      ruleProviders: rawConfig['rule-providers'] is Map
+          ? Map<String, dynamic>.from(rawConfig['rule-providers'] as Map)
+          : null,
+    );
   }
   if (data.proxyGroups.isNotEmpty) {
     rawConfig['proxy-groups'] = data.proxyGroups;

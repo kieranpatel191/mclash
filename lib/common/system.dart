@@ -464,8 +464,37 @@ if (${serviceAlreadyPresent ? r'$true' : r'$false'}) {
 } else {
   & sc.exe create \$svc \$binArg \$startArg | Out-Null
 }
+& sc.exe failure \$svc reset= 86400 actions= restart/1500/restart/2000/restart/5000 | Out-Null
+& sc.exe failureflag \$svc 1 | Out-Null
+& sc.exe sdset \$svc 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)' 2>\$null | Out-Null
 Start-Service -Name \$svc
 ''';
+  }
+
+  /// Attempt to wake an already-registered `MclashHelperService` without UAC:
+  /// covers SCM `FailureActions` auto-restart in progress as well as manual
+  /// `Stop-Service` recovery (permitted by the `RP` interactive-user SDDL ACE).
+  Future<bool> tryWakeInstalledService({
+    Duration maxWait = const Duration(milliseconds: 3600),
+  }) async {
+    final initial = await checkService();
+    if (initial == WindowsHelperServiceStatus.running) {
+      return true;
+    }
+    if (initial == WindowsHelperServiceStatus.none) {
+      return false;
+    }
+    try {
+      await Process.run('sc.exe', ['start', appHelperService]);
+    } catch (_) {}
+    final deadline = DateTime.now().add(maxWait);
+    while (DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      if (await checkService() == WindowsHelperServiceStatus.running) {
+        return true;
+      }
+    }
+    return await checkService() == WindowsHelperServiceStatus.running;
   }
 
   Future<bool> registerService() async {
@@ -473,6 +502,11 @@ Start-Service -Name \$svc
 
     if (status == WindowsHelperServiceStatus.running) {
       return true;
+    }
+    if (status == WindowsHelperServiceStatus.presence) {
+      if (await tryWakeInstalledService()) {
+        return true;
+      }
     }
 
     final script = buildWindowsServiceRegistrationPowerShell(

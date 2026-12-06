@@ -232,39 +232,72 @@ rules:
   - MATCH,PROXY
 ''');
 
+        Future<String> resolvePython() async {
+          for (final candidate in const ['python3', 'python']) {
+            try {
+              final res = await Process.run(candidate, const ['--version']);
+              if (res.exitCode == 0) return candidate;
+            } catch (_) {}
+          }
+          return 'python3';
+        }
+
+        final pyExe = await resolvePython();
+        final fakeAppData = Directory('${fakeHome.path}/AppData/Roaming');
+        final fakeLocalAppData = Directory('${fakeHome.path}/AppData/Local');
+        await fakeAppData.create(recursive: true);
+        await fakeLocalAppData.create(recursive: true);
+        final isolatedEnv = <String, String>{
+          'HOME': fakeHome.path,
+          'USERPROFILE': fakeHome.path,
+          'APPDATA': fakeAppData.path,
+          'LOCALAPPDATA': fakeLocalAppData.path,
+        };
+
         // 2. Reject restricted AI country (HK)
-        final badRes = await Process.run('python3', [
-          'tools/mclash-agent',
-          '--home',
-          fakeHome.path,
-          'bootstrap',
-          '--sub',
-          sampleSub.path,
-          '--ai-country',
-          'HK',
-          '--dry-run',
-        ]);
+        final badRes = await Process.run(
+          pyExe,
+          [
+            'tools/mclash-agent',
+            '--home',
+            fakeHome.path,
+            '--appdata',
+            fakeAppData.path,
+            'bootstrap',
+            '--sub',
+            sampleSub.path,
+            '--ai-country',
+            'HK',
+            '--dry-run',
+          ],
+          environment: isolatedEnv,
+        );
         expect(badRes.exitCode, 64);
 
         // 3. Full bootstrap with daily SG + two-hop US static residential proxy
-        final bootRes = await Process.run('python3', [
-          'tools/mclash-agent',
-          '--home',
-          fakeHome.path,
-          'bootstrap',
-          '--sub',
-          sampleSub.path,
-          '--static-proxy',
-          '154.23.45.67:5868:res_user:res_pass',
-          '--ai-country',
-          'US',
-          '--daily-country',
-          'SG',
-          '--mode',
-          'deep',
-          '--allow-running-test-noop',
-        ]..removeLast());
-        // Note: if real Mclash isn't running on host, bootstrap writes cleanly to fakeHome!
+        final bootRes = await Process.run(
+          pyExe,
+          [
+            'tools/mclash-agent',
+            '--home',
+            fakeHome.path,
+            '--appdata',
+            fakeAppData.path,
+            'bootstrap',
+            '--sub',
+            sampleSub.path,
+            '--static-proxy',
+            '154.23.45.67:5868:res_user:res_pass',
+            '--ai-country',
+            'US',
+            '--daily-country',
+            'SG',
+            '--mode',
+            'deep',
+          ],
+          environment: isolatedEnv,
+        );
+        // Isolated mode never touches or stops any host running Mclash instance.
         if (bootRes.exitCode != 0) {
           fail('mclash-agent bootstrap failed: ${bootRes.stderr}');
         }
@@ -275,13 +308,19 @@ rules:
         final profileId = bootJson['profileId'] as int;
 
         // 4. Verify Python-written preferences deserialize 100% cleanly via Dart Config.realFromJson!
-        final cfgGetRes = await Process.run('python3', [
-          'tools/mclash-agent',
-          '--home',
-          fakeHome.path,
-          'config',
-          'get',
-        ]);
+        final cfgGetRes = await Process.run(
+          pyExe,
+          [
+            'tools/mclash-agent',
+            '--home',
+            fakeHome.path,
+            '--appdata',
+            fakeAppData.path,
+            'config',
+            'get',
+          ],
+          environment: isolatedEnv,
+        );
         expect(cfgGetRes.exitCode, 0);
         final rawCfgMap =
             json.decode(cfgGetRes.stdout as String) as Map<String, dynamic>;
@@ -310,15 +349,21 @@ rules:
             'vless://11111111-2222-3333-4444-555555555555@198.51.100.11:443?security=tls&type=ws#🇺🇸US-VLESS\n';
         final b64File = File('${fakeHome.path}/b64-sub.txt');
         await b64File.writeAsString(base64.encode(utf8.encode(rawUris)));
-        final b64Dry = await Process.run('python3', [
-          'tools/mclash-agent',
-          '--home',
-          fakeHome.path,
-          'bootstrap',
-          '--sub',
-          b64File.path,
-          '--dry-run',
-        ]);
+        final b64Dry = await Process.run(
+          pyExe,
+          [
+            'tools/mclash-agent',
+            '--home',
+            fakeHome.path,
+            '--appdata',
+            fakeAppData.path,
+            'bootstrap',
+            '--sub',
+            b64File.path,
+            '--dry-run',
+          ],
+          environment: isolatedEnv,
+        );
         expect(b64Dry.exitCode, 0);
         final b64Plan =
             json.decode(b64Dry.stdout as String) as Map<String, dynamic>;

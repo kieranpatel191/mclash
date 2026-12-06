@@ -44,6 +44,107 @@ Future<String> _hostGoArch() async {
   return machine;
 }
 
+String normalizeWindowsComparisonPath(String rawPath) {
+  var cleaned = rawPath.trim();
+  if (cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2) {
+    cleaned = cleaned.substring(1, cleaned.length - 1).trim();
+  }
+  if (cleaned.startsWith(r'\\?\')) {
+    cleaned = cleaned.substring(4);
+  }
+  cleaned = cleaned.replaceAll('/', r'\');
+  while (cleaned.length > 3 && cleaned.endsWith(r'\')) {
+    cleaned = cleaned.substring(0, cleaned.length - 1);
+  }
+  return p.windows.normalize(cleaned).toLowerCase();
+}
+
+bool isWindowsPathInsideWorkspace(String executablePath, String workspaceRoot) {
+  final normExe = normalizeWindowsComparisonPath(executablePath);
+  final normRoot = normalizeWindowsComparisonPath(workspaceRoot);
+  if (normExe.isEmpty || normRoot.isEmpty || normRoot == '.') {
+    return false;
+  }
+  if (normExe == normRoot) {
+    return true;
+  }
+  final prefix = normRoot.endsWith(r'\') ? normRoot : '$normRoot\\';
+  return normExe.startsWith(prefix);
+}
+
+List<int> selectWorkspaceHelperPidsToKill(
+  String cimJsonOutput,
+  String workspaceRoot,
+) {
+  final trimmed = cimJsonOutput.trim();
+  if (trimmed.isEmpty) return const <int>[];
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(trimmed);
+  } catch (_) {
+    return const <int>[];
+  }
+  final entries = switch (decoded) {
+    final List<dynamic> list => list,
+    final Map<String, dynamic> single => <dynamic>[single],
+    _ => const <dynamic>[],
+  };
+  final pids = <int>[];
+  for (final item in entries) {
+    if (item is! Map) continue;
+    final rawPid = item['ProcessId'];
+    final rawPath = item['ExecutablePath'];
+    final pid = switch (rawPid) {
+      final int v => v,
+      final num v => v.toInt(),
+      final String s => int.tryParse(s.trim()),
+      _ => null,
+    };
+    if (pid == null || pid <= 0) continue;
+    if (rawPath is! String || rawPath.trim().isEmpty) {
+      // Never kill SYSTEM/external services whose ExecutablePath is redacted or absent.
+      continue;
+    }
+    if (isWindowsPathInsideWorkspace(rawPath, workspaceRoot)) {
+      pids.add(pid);
+    }
+  }
+  return pids;
+}
+
+Future<void> _terminateWorkspaceHelperProcesses({
+  required String workspaceRoot,
+  required String helperExecutableName,
+}) async {
+  if (!Platform.isWindows) return;
+  final escapedName = helperExecutableName.replaceAll("'", "''");
+  final psQuery =
+      "Get-CimInstance Win32_Process -Filter \"Name = '$escapedName'\" "
+      "-ErrorAction SilentlyContinue | "
+      'Select-Object ProcessId, ExecutablePath | ConvertTo-Json -Compress';
+  try {
+    final res = await Process.run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      psQuery,
+    ]);
+    if (res.exitCode != 0) return;
+    final pids = selectWorkspaceHelperPidsToKill(
+      res.stdout?.toString() ?? '',
+      workspaceRoot,
+    );
+    for (final pid in pids) {
+      _log.info(
+        'Stopping workspace debug helper process PID $pid under $workspaceRoot',
+      );
+      await Process.run('taskkill', ['/F', '/PID', '$pid']);
+    }
+  } catch (e) {
+    _log.warning('Scoped workspace helper cleanup skipped: $e');
+  }
+}
+
 abstract class BuildCommand extends Command {
   Future<void> runBuildCommand();
 
@@ -161,11 +262,11 @@ class BuildWindowsCommand extends BuildCommand {
     _log.info('Build mode: ${debug ? 'debug' : 'release'}');
 
     if (debug) {
-      await Process.run('taskkill', [
-        '/F',
-        '/IM',
-        '${config.helperName}${targets.first.executableExtension}',
-      ]);
+      await _terminateWorkspaceHelperProcesses(
+        workspaceRoot: Directory(_rootDir).absolute.path,
+        helperExecutableName:
+            '${config.helperName}${targets.first.executableExtension}',
+      );
       final rustBuilder = RustBuilder(rootDir: _rootDir, config: config);
       await rustBuilder.build(targets.first, '', release: false);
     } else {

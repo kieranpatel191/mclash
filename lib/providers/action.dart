@@ -6,6 +6,7 @@ import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_conflict.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
+import 'package:fl_clash/custom/ai_shield/windows_wfp_guard.dart';
 import 'package:fl_clash/custom/app_updater.dart';
 import 'package:fl_clash/custom/core_startup_guard.dart';
 import 'package:fl_clash/custom/host_proxy_radar.dart';
@@ -295,6 +296,7 @@ class SetupAction extends _$SetupAction {
   Future handleStop() async {
     _desiredStart = false;
     clearRuntime();
+    await WindowsWfpFailClosedController.instance.disarmOnExit();
     await _setListener(false, _runGeneration);
   }
 
@@ -1289,7 +1291,7 @@ class SetupAction extends _$SetupAction {
                   logLevel: LogLevel.error,
                 );
                 globalState.showNotifier(
-                  '深度代理未能就绪（已自动恢复日常连接），可点击顶部「服务日志」一键导出问题日志',
+                  '深度代理未能就绪（已自动恢复日常连接），可点击顶部状态栏打开「代理连接诊断」导出日志',
                 );
                 ref
                     .read(patchClashConfigProvider.notifier)
@@ -1718,6 +1720,8 @@ class SystemAction extends _$SystemAction {
     try {
       await Future.wait([
         if (needSave) preferences.saveConfig(ref.read(configProvider)),
+        if (system.isWindows)
+          WindowsWfpFailClosedController.instance.disarmOnExit(),
         if (macOS != null) macOS!.updateDns(true),
         if (proxy != null) proxy!.stopProxy(),
         if (tray != null) tray!.destroy(),

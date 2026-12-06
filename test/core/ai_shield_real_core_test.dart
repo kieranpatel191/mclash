@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fl_clash/common/task.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/custom/custom.dart';
@@ -13,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod/riverpod.dart';
+import 'package:yaml/yaml.dart';
 
 class _AiShieldFixtureCore extends CoreHandlerInterface {
   final Process process;
@@ -718,6 +720,87 @@ void main() {
       final softOpenRes = await probe(aiPort, 'chatgpt.com');
       expect(softOpenRes['status'], 200);
       expect(softOpenRes['body'], 'NEW_RESIDENTIAL_ISP_EXIT');
+
+      // 6d) Issue #4 Real-Core DNS Policy Verification: proxied overseas DoH (`#🚀 节点选择`)
+      // must NOT pull domestic resolvers into generic `dns.nameserver`, and all generated
+      // domestic `nameserver-policy` entries must pass real Mihomo `validateConfig` without GEOSITE.dat!
+      final issue4Prepared = await makeRealProfileTask(
+        MakeRealProfileState(
+          profilesPath: ready['home'] as String,
+          profileId: 922,
+          rawConfig: <String, dynamic>{
+            'mixed-port': mixedPort,
+            'mode': 'rule',
+            'proxies': [
+              {
+                'name': '🇺🇸 US Residential',
+                'type': 'socks5',
+                'server': '127.0.0.1',
+                'port': targetPort,
+              },
+            ],
+            'proxy-groups': [
+              {
+                'name': '🚀 节点选择',
+                'type': 'select',
+                'proxies': ['🇺🇸 US Residential'],
+              },
+            ],
+            'dns': {
+              'enable': true,
+              'listen': '127.0.0.1:0',
+              'enhanced-mode': 'fake-ip',
+              'respect-rules': false,
+              'nameserver': ['https://dns.google/dns-query#🚀 节点选择'],
+            },
+            'rules': ['MATCH,🚀 节点选择'],
+          },
+          realPatchConfig: const PatchClashConfig(
+            mode: Mode.rule,
+            ipv6: false,
+            tun: Tun(enable: false),
+          ),
+          overrideDns: false,
+          appendSystemDns: false,
+          proxyGroups: const [],
+          rules: const [],
+          addedRules: const [],
+          defaultUA: 'clash.meta',
+          lanes: const [
+            ProxyLane(
+              scene: LaneScene.ai,
+              enable: true,
+              target: BeginnerProxyTarget(
+                groupName: '🚀 节点选择',
+                proxyName: '🇺🇸 US Residential',
+                countryCode: 'US',
+              ),
+            ),
+          ],
+          aiShield: AiShieldConfig(
+            dedicatedIngressEnabled: true,
+            dedicatedPort: aiPort,
+            strictFailClosed: true,
+          ),
+        ),
+      );
+      final issue4TempDir = Directory('${ready['home']}/temp');
+      await issue4TempDir.create(recursive: true);
+      final issue4File = File('${issue4TempDir.path}/issue4-dns.yaml');
+      await issue4File.writeAsString(issue4Prepared.yaml);
+      expect(
+        await backend.validateConfig(issue4File.path),
+        isEmpty,
+        reason:
+            'Real Mihomo core must validate domestic nameserver-policy without GEOSITE.dat',
+      );
+      final issue4Dns =
+          (loadYaml(issue4Prepared.yaml) as YamlMap)['dns'] as YamlMap;
+      expect(
+        List<String>.from(issue4Dns['nameserver'] as List),
+        equals(const <String>['https://dns.google/dns-query#🚀 节点选择']),
+      );
+      expect(issue4Prepared.yaml, contains('+.weixin.qq.com'));
 
       // Long-running stop/restart listener hygiene check (verifies Go stopListeners()
       // closes inboundListeners so AI Shield dedicatedPort never leaks on Stop/Suspend).

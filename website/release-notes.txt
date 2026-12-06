@@ -1,5 +1,5 @@
-0.9.21：根治 Windows 深度代理 TUN 防火墙丢包超时（默认升级 gvisor 栈 + 三层入出站放行）与 Antigravity / Codex / Claude / Cursor 全系域名分流断链；单家宽唯一出口默认防漂移锁死；重构「一键熔断」启动宽限期、二次确认防抖与仅清退 AI 连接；新增跨版本覆盖升级无损自愈引擎、双软件全端口/虚拟网卡冲突自动避让与通俗易懂的代理连接诊断界面（macOS 双架构公证包 + Windows x64 四包同发）。
-1. 根治 Windows 端 Fake-IP TCP 连接 21s `connectex` 超时：Windows 运行态自动将遗留 `mixed` 栈提升为用户态 `gvisor` 栈绕开公用网络 WFP 拦截，并在安装包、便携版提权与 `MclashHelperService` 三处幂等注册 `FlClashCore.exe` 防火墙入出站放行规则。
-2. 补齐 Antigravity / Codex / Claude / Cursor / Copilot 全系精准防漏矩阵：置顶收口 Google Cloud Code（`daily-cloudcode-pa.googleapis.com` / `antigravity-pa.googleapis.com` / `oauth2.googleapis.com`）、OpenAI Azure/LiveKit 存储域（排在 `RULE-SET,microsoft,DIRECT` 之前）、Turnstile / Auth0 / Statsig 门控域与 Windows `.exe` 遥测进程匹配，并自动提权原订阅 `openai / claude / gemini` 规则集。
-3. 重构「一键熔断」防抖架构与外科手术式断流：新增启动/切配置 12 秒探活宽限期杜绝瞬态假红灯与误导关总开关；180 秒后台巡检升级为「3 秒间隔连续 2 次确认防抖」；拉闸时仅精准切断 AI 连接（零误伤微信/SSH/下载），并将拉闸记录持久化落盘至 `killswitch-history.jsonl`。
-4. 家宽同出口 IP 优先与机房层级硬隔离：锁定家宽节点（如 `108.241.x.x ①/②/③`）时优先锁定同 IP 多入口冗余，严禁自动混入 `38.114.x.x` 原生机房节点，彻底守护唯一家宽养号纯净度。
+0.9.22：根治 Windows 特权服务单点故障（SCM 秒级自动拉起 + 免 UAC 静默自愈重连 + 内核级 WFP 防直连守卫，即使服务或内核被强制终止亦零字节外泄），并彻底修复 GitHub Issues #2 / #3 / #4（Debug 构建误杀系统服务、Windows CLI `--home` 沙盒污染真实 `%APPDATA%`、规则模式向代理海外 DNS 混入国内解析器导致地域暴露）。
+1. 终结 Windows `MclashHelperService` 单点故障：安装包与提权脚本同步配置 `sc failure` 秒级重启 + `failureflag 1`（覆盖 `TerminateProcess` 异常退出）+ 最小权限服务唤醒 SDDL，配合 `CoreManager` 静默等待重连，彻底消除崩溃后 20 分钟断网裸奔与 UAC 弹窗打断。
+2. 新增 Windows 内核态 WFP 防直连守卫（`Mclash AI Fail-Closed Guard`）：开启深度代理与自动断网保护后，在物理网卡层面对 Antigravity / `language_server` / Claude / Codex / Cursor / Windsurf 出站公网流量挂载内核级兜底阻断（放行虚拟网卡、环回专口与局域网），即便内核与守护进程同时被强杀，AI 客户端亦绝不回落家宽直连；主动关闭代理或退出应用时毫秒级自动卸载。
+3. 修复 GitHub Issue #2 与 #3：Windows Debug 构建按仓库路径精准回收工作区内调试进程，绝不误杀已安装的系统服务；`mclash-agent` 在 `--home` 沙盒模式下严格隔离 Windows `APPDATA` 并内置宿主机防写哨兵，绝不污染真实订阅与缓存。
+4. 修复 GitHub Issue #4：规则模式下若订阅已配置显式走代理的海外 DoH（`#节点组`）或 `respect-rules: true`，不再向通用 `dns.nameserver` 混入国内 DNS，改为通过 `nameserver-policy` 定向解析国内直连域名，彻底杜绝通用海外域名 DNS/EDNS 地域暴露。
