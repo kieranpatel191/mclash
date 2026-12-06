@@ -1,18 +1,18 @@
 # Mclash 当前状态与交接卡 · 2026-12-06
 
-当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.24+2026120605`**（线上发行号与 Release 标签 `v0.9.24-2026120605`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
+当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.25+2026120606`**（线上发行号与 Release 标签 `v0.9.25-2026120606`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
 
 ## 1. 版本与内核权威核对表
 
-| 项目 | 当前权威值（`0.9.24+2026120605` 正式版） |
+| 项目 | 当前权威值（`0.9.25+2026120606` 正式版） |
 | :--- | :--- |
-| **客户端版本** | `pubspec.yaml`：`0.9.24+2026120605` · `website/VERSION`：`0.9.24-2026120605` |
+| **客户端版本** | `pubspec.yaml`：`0.9.25+2026120606` · `website/VERSION`：`0.9.25-2026120606` |
 | **代理内核基线** | `mihomo v1.19.34-mclash.1`（提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`，`sing-tun v0.4.29`） |
-| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.24-2026120605` · 官网 `https://mclash.morewater.top/` |
-| **公证与校验制品摘要** | `macos-arm64.dmg`：`a418b9e1610f6c0e9ff52300b42151853f350d93749dc2c6a44de4d375590d84`<br/>`macos-x64.dmg`：`24de98f346c52fa0ab2af626d5a83ba48730f1e7f44837279cc1b37586fa1787`<br/>`windows-x64-setup.exe`：`9f2f7b0dcfe6543c05e7c04c30022023cf749867590e4eb96d6ec9d65b8aea4d`<br/>`windows-x64-portable.zip`：`b0ac2856e01025e537222ac96d61dd59f1689edb77c9dd732ddde3a4f9056d00` |
-| **自动化验证矩阵** | Flutter 根工程 **`592 / 592`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿 + `build_tool` `12 / 12` 全绿（共 **`614 / 614`**）；Go `core` 控制面隔离与背压容灾单测全绿；Rust `rust_api` 与 Windows `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI 与 `mclash_agent_config.dart` Schema 校验通过 |
+| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.25-2026120606` · 官网 `https://mclash.morewater.top/` |
+| **公证与校验制品摘要** | `macos-arm64.dmg`：`9b12664a58991a4eb87b1f800a9d88d2684a9b98a6dd951801b20478cc0a8985`<br/>`macos-x64.dmg`：`1a8f5e310cde2fca475796d86dfd5ef1f11e41908bfe2bb6b1fffd5b39c7eab3`<br/>`macos-arm64.zip`：`044dd4eb423ee14b9f619a6e1d25c2e8e1a3a7db278b935ae42748565083142b`<br/>`macos-x64.zip`：`4d63dac43cfe23902a1ee2829d0db251c434b86333d78b7df4da63e5124a7a9e`<br/>`windows-x64-setup.exe`：`fbc5e66cab72bb7209acfbb658c3ef38a2ecf9d6febd122c248d81642ddbbe53`<br/>`windows-x64-portable.zip`：`39138fb5d0ac92d4dde14955fbe41ace4a52f0ae1ee829a7411034fb0194198a` |
+| **自动化验证矩阵** | Flutter 根工程 **`596 / 596`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿 + `build_tool` `12 / 12` 全绿（共 **`618 / 618`**）；Go `core` 控制面隔离与背压容灾单测全绿；Rust `rust_api` 与 Windows `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI 与 `mclash_agent_config.dart` Schema 校验通过 |
 
-## 2. `0.9.7 → 0.9.24` 已闭环关键能力里程碑
+## 2. `0.9.7 → 0.9.25` 已闭环关键能力里程碑
 
 1. **AI 护航 v6 四大正交核心板块与总汇实时状态机（`0.9.11`–`0.9.15`）**：
    - 将复杂的网络防漏工程收敛为「① AI 专线护航 · ② AI 环境与 IP 检测 · ③ 支持双向独立开关的自动断网保护 · ④ AI 隐私遥测静默」四大板块与实时交互状态机；
@@ -57,3 +57,7 @@
    - **零泄露且零死锁黄金分流 DNS**：海外域名 `100%` 经代理链加密 DoH 解析，代理节点入口域名并入纯 IP 字面量 `DoH (#h3=false) + DoT (:853)` 加密双通道冗余，国内白名单走高速 UDP + 纯 IP DoH 秒解，策略组健康检查自动升级 HTTPS TLS，根除弱网与网卡重绑 DNS 死锁；
    - **探测超时与受限区精准解耦**：区分网络拥塞 `0/6` 超时（`supportedRegion: null`）与真实落入受限国家代码（`CN`/`HK`/`RU`），彻底消除带宽打满时误拉起持久化 `emergencyKillSwitch`；
    - **特权内核 CDHash 密码学直连与二次确认自愈看门狗**：macOS 特权 Helper 在严格校验 Developer ID 指定签名策略下支持 `CDHash` 代码页等价直连，覆盖升级后 `434ms` 免密码弹窗直接启动 `utun` 虚拟网卡；看门狗端口与网卡探活升级为双次确认防抖并避让配置事务，过期订阅拉取失败自动进入 6 小时退避。
+13. **全局右上角零打扰三态微胶囊更新中心、双源分级灰度控场与 macOS 免拖 DMG 原位热升级（`0.9.25`）**：
+   - **右上角三态静默微胶囊（`MorewaterAmbientUpdatePill`）**：移除启动强弹窗与「取消即永久关闭更新」陷阱，统一覆盖首页、AI 护航顶栏、Windows/Linux 窗口栏（兼容无 `Overlay`/`Navigator` 顶层节点）与系统托盘菜单；支持 `silent` / `normal` / `critical` / `readyToInstall` 递进、`headline` 一句话悬停气泡与单版本静音持久化（`update-state.json`）；
+   - **官网与 GitHub 双源互备 + ETag/灰度协议**：清单与安装包流式支持 `mclash.morewater.top` 与 GitHub Releases 镜像无缝回退（全程校验同一份 64 位 SHA-256 并拦截 `download['file']` 路径穿越），首查推迟至代理内核就绪 8s 后并支持 HTTP `If-None-Match (304)` 与 `rollout (0..100)` 灰度；
+   - **macOS 免拖 DMG 三重签名原位热替换**：客户端自动优先下载公证 `.app.zip`，经双阶段 SHA-256 与 Apple Developer ID OID + Team `42M7GZT4B7` 三重 `codesign` 核验后，由零字符串插值 POSIX 原子脚本等待旧进程退出、原位替换（失败自动回滚）并重启，配合 `CDHash` 特权直连实现免拖 DMG、免输开机密码 3 秒恢复虚拟网卡护航。
