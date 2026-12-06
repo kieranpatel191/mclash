@@ -208,11 +208,11 @@
     ],
     aishield: [
       `/assets/media/showcase-ai-shield.jpg${rev}`,
-      'Mclash AI 护航四大正交核心板块工作台展板',
-      'AI SHIELD · :27890 & TWO-HOP RESIDENTIAL',
-      '四大核心板块，把专线、两跳家宽、断网保护与遥测静默一次理清。',
-      '围绕「① AI 专线护航 (:27890 与独享静态家宽两跳) · ② AI 环境与 IP 净度检测 · ③ 可独立开关的自动断网保护 · ④ AI 隐私遥测静默」构建实时状态机。',
-      [[':27890', '日常高速梯子 → 独享静态家宽两跳中转'], ['可开关', '自动断网保护 + 1 秒恢复 AI 联网横幅']],
+      'Mclash AI 护航三层渐进流光总控台与家宽两跳展板',
+      'AI SHIELD V7 · FLUID CONDUIT & TWO-HOP RESIDENTIAL',
+      '三层渐进流光总控台，复杂防封系统一眼学会。',
+      '首屏深空流光主舞台实时绘制双轨光子流导管与环形连接表盘，串联独享静态家宽两跳、免密出口时区对齐、零误杀防漏熔断与四层遥测静默。',
+      [[':27890', '实时光子流导管 + 独享家宽两跳中转'], ['0 误杀', '超时与受限区精准解耦 + 1 秒恢复联网']],
     ],
     purity: [
       `/assets/media/showcase-purity-telemetry.jpg${rev}`,
@@ -232,11 +232,11 @@
     ],
     blueprint: [
       `/assets/media/showcase-blueprint.jpg${rev}`,
-      'Mclash 五擎合一底座与四路确定性分流蓝图',
-      'ARCHITECTURE BLUEPRINT · 5 ENGINES UNIFIED',
-      '五套独立工程底座，咬合于一份公证安装包。',
-      'Flutter 极简视图层、Rust 零拷贝 IPC、定制 mihomo 1.19.34-mclash.1 内核、无头 Swift 审计核与 SQLite 时序评分库协同运转，通过 582+ 项自动化测试门禁。',
-      [['0 残留', '原生 SCDynamicStore 动态管理虚拟网卡 DNS'], ['60,000+', 'Geosite-CN 权威国内域名置顶护网银']],
+      'Mclash 五擎合一底座与零泄露分流 DNS 蓝图',
+      'ARCHITECTURE BLUEPRINT · ZERO-LEAK DNS & WATCHDOG',
+      '五套独立工程底座，通过 592+ 项自动化门禁。',
+      '海外解析全走代理链 DoH 零国内暴露，节点入口配纯 IP DoH/DoT (:853) 防死锁；IPC 控制/遥测解耦配合 CDHash 免密直连实现睡眠唤醒不断流。',
+      [['0 泄露', '代理链 DoH + 纯 IP DoH/DoT (:853) 双栈防死锁'], ['434ms', 'CDHash 特权核免密直连 · 后台 CPU <1%']],
     ],
   };
   tabs('[data-showcase]', button => {

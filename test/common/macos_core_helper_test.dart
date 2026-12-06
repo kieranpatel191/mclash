@@ -57,6 +57,79 @@ void main() {
     expect(await checker().isReady(), isFalse);
   });
 
+  test(
+    'accepts re-signed helper with newer timestamp when strict codesign and CDHash match, and rejects mismatched CDHash',
+    () async {
+      await bundled.writeAsString('signed core v1 (timestamp B)');
+      await helper.writeAsString('signed core v1 (timestamp A)');
+
+      MacosCoreHelper cdHashChecker({
+        required String bundledCdHash,
+        required String helperCdHash,
+        int verifyExitCode = 0,
+      }) => MacosCoreHelper(
+        bundledPath: bundled.path,
+        helperPath: helper.path,
+        runner: (executable, args) async {
+          if (executable == '/bin/ls') {
+            return ProcessResult(0, 0, 'permissions owner path\n', '');
+          }
+          if (executable == '/usr/bin/stat') {
+            return ProcessResult(
+              0,
+              0,
+              args.last == helper.path ? '0:104755' : '0:41755',
+              '',
+            );
+          }
+          if (executable == '/usr/bin/cmp') {
+            return ProcessResult(0, 1, '', '');
+          }
+          if (executable == '/usr/bin/codesign') {
+            if (args.contains('--verify')) {
+              return ProcessResult(0, verifyExitCode, '', '');
+            }
+            if (args.contains('-dvvv')) {
+              final cdHash = args.last == helper.path
+                  ? helperCdHash
+                  : bundledCdHash;
+              return ProcessResult(
+                0,
+                0,
+                '',
+                'Identifier=com.follow.mclash.core\nCDHash=$cdHash\nTeamIdentifier=42M7GZT4B7\n',
+              );
+            }
+          }
+          return Process.run(executable, args);
+        },
+      );
+
+      expect(
+        await cdHashChecker(
+          bundledCdHash: '5c37cabcda68a94ab0f6e961d89aac94dfb16646',
+          helperCdHash: '5c37cabcda68a94ab0f6e961d89aac94dfb16646',
+        ).isReady(),
+        isTrue,
+      );
+      expect(
+        await cdHashChecker(
+          bundledCdHash: '5c37cabcda68a94ab0f6e961d89aac94dfb16646',
+          helperCdHash: '9999cabcda68a94ab0f6e961d89aac94dfb16646',
+        ).isReady(),
+        isFalse,
+      );
+      expect(
+        await cdHashChecker(
+          bundledCdHash: '5c37cabcda68a94ab0f6e961d89aac94dfb16646',
+          helperCdHash: '5c37cabcda68a94ab0f6e961d89aac94dfb16646',
+          verifyExitCode: 3,
+        ).isReady(),
+        isFalse,
+      );
+    },
+  );
+
   test('rejects ACL permissions not represented by POSIX mode', () async {
     const acl = ' 0: user:someone allow add_file,delete_child\n';
     expect(await checker(directoryAcl: acl).isReady(), isFalse);

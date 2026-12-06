@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io' show Platform;
-import 'dart:ui' as ui;
 
 import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
@@ -99,14 +98,6 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
 
     final isBroken = summary.status == AiShieldChannelStatus.circuitBroken;
     final inSubPage = runtime.activeTab != AiShieldSubTab.cockpit;
-    final activeNodeRaw = summary.emergencyKillSwitch
-        ? (summary.isManualKillSwitch ? '手动断网保护中 · 点右侧恢复' : '防漏断网保护中 · 点此换代理')
-        : (isBroken
-              ? '代理已失效 · 点此换新'
-              : (summary.activeExitNode != null &&
-                        summary.activeExitNode != 'REJECT'
-                    ? summary.activeExitNode!
-                    : (summary.pinnedNode ?? '更换 / 导入海外代理')));
 
     return MorewaterScope(
       theme: theme,
@@ -117,17 +108,21 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
             children: [
               Column(
                 children: [
-                  // 1. Clean Minimal Top Page Bar
+                  // 1. Clean Single-Row Top Page Bar (Zero duplicate master switches or node pickers on overview)
                   Container(
                     padding: EdgeInsets.fromLTRB(
                       24,
-                      18,
+                      16,
                       24,
                       inSubPage ? 0 : 16,
                     ),
                     decoration: BoxDecoration(
                       color: theme.backgroundAlt,
-                      border: Border(bottom: BorderSide(color: theme.line)),
+                      border: Border(
+                        bottom: BorderSide(
+                          color: theme.line.withValues(alpha: 0.7),
+                        ),
+                      ),
                     ),
                     child: Center(
                       child: ConstrainedBox(
@@ -160,7 +155,7 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                                     MorewaterShieldGlyph(
                                       size: 22,
                                       color: theme.ink.withValues(alpha: 0.92),
-                                      active: false,
+                                      active: summary.enabled && !isBroken,
                                     ),
                                     const SizedBox(width: 10),
                                     Text(
@@ -179,100 +174,42 @@ class _AiShieldViewState extends ConsumerState<AiShieldView> {
                                   runSpacing: 8,
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
+                                    if (inSubPage)
+                                      MorewaterStateCapsule(
+                                        key: const ValueKey(
+                                          'ai-header-node-capsule',
+                                        ),
+                                        label:
+                                            '${(summary.exitCountry ?? "US").toUpperCase()} · 换出口 ›',
+                                        showIndicator: false,
+                                        tone: isBroken
+                                            ? MorewaterCapsuleTone.warn
+                                            : MorewaterCapsuleTone.idle,
+                                        onTap: () =>
+                                            showAiNodePickerSheet(context, ref),
+                                      ),
                                     MorewaterStateCapsule(
                                       label: (isBroken ||
                                               summary.status ==
                                                   AiShieldChannelStatus
                                                       .portConflict)
                                           ? '待处理'
-                                          : '代理链路诊断',
+                                          : '链路诊断',
                                       tone: (isBroken ||
                                               summary.status ==
                                                   AiShieldChannelStatus
                                                       .portConflict)
                                           ? MorewaterCapsuleTone.warn
-                                          : MorewaterCapsuleTone.aqua,
+                                          : MorewaterCapsuleTone.idle,
+                                      showIndicator: isBroken ||
+                                          summary.status ==
+                                              AiShieldChannelStatus
+                                                  .portConflict,
                                       onTap: () =>
                                           showServiceDiagnosticsSheet(context),
                                     ),
-                                    InkWell(
-                                      key: const ValueKey(
-                                        'ai-header-node-capsule',
-                                      ),
-                                      borderRadius: BorderRadius.circular(999),
-                                      onTap: () =>
-                                          showAiNodePickerSheet(context, ref),
-                                      child: Container(
-                                        height: 34,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 13,
-                                        ),
-                                        decoration: ShapeDecoration(
-                                          color: isBroken
-                                              ? const Color(0xFF171012)
-                                              : theme.panel,
-                                          shape: StadiumBorder(
-                                            side: BorderSide(
-                                              color: isBroken
-                                                  ? coral.withValues(
-                                                      alpha: 0.42,
-                                                    )
-                                                  : theme.line,
-                                            ),
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              summary.exitCountry
-                                                      ?.toUpperCase() ??
-                                                  'US',
-                                              style: TextStyle(
-                                                color: isBroken
-                                                    ? coral
-                                                    : theme.muted,
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w600,
-                                                fontFeatures: const [
-                                                  ui.FontFeature.tabularFigures(),
-                                                ],
-                                              ),
-                                            ),
-                                            const SizedBox(width: 7),
-                                            ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                maxWidth: 168,
-                                              ),
-                                              child: Text(
-                                                stripLeadingFlagEmoji(
-                                                  activeNodeRaw,
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  color: isBroken
-                                                      ? coral
-                                                      : theme.ink,
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 7),
-                                            Text(
-                                              '换代理 ›',
-                                              style: TextStyle(
-                                                color: theme.muted,
-                                                fontSize: 11.5,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
                                     MorewaterStateCapsule(
-                                      label: '30 秒图解',
+                                      label: '30 秒看懂',
                                       showIndicator: false,
                                       tone: runtime.quickGuideOpen
                                           ? MorewaterCapsuleTone.active

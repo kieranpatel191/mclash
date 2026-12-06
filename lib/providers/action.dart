@@ -363,6 +363,8 @@ class SetupAction extends _$SetupAction {
     _setupGeneration++;
   }
 
+  bool get hasPendingSetup => _pendingSetup != null;
+
   Future<void> initStatus() async {
     if (!globalState.needInitStatus) {
       commonPrint.log('init status cancel');
@@ -1744,37 +1746,43 @@ class CoreAction extends _$CoreAction {
     ref.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
   }
 
+  static Future<bool> _scanTunInterfacesOnce() async {
+    final interfaces = await NetworkInterface.list(
+      includeLoopback: false,
+      includeLinkLocal: false,
+    );
+    for (final nic in interfaces) {
+      final lower = nic.name.toLowerCase();
+      if (lower == 'mclash' || lower.contains('mclash')) {
+        return true;
+      }
+      final hasFakeIp = nic.addresses.any(
+        (a) =>
+            a.type == InternetAddressType.IPv4 &&
+            a.address.startsWith('198.18.'),
+      );
+      if (hasFakeIp) return true;
+    }
+    return false;
+  }
+
   static Future<bool> _defaultTunInterfaceAlive() async {
     try {
-      final interfaces = await NetworkInterface.list(
-        includeLoopback: false,
-        includeLinkLocal: false,
-      );
-      for (final nic in interfaces) {
-        final lower = nic.name.toLowerCase();
-        if (lower == 'mclash' || lower.contains('mclash')) {
-          return true;
-        }
-        final hasFakeIp = nic.addresses.any(
-          (a) =>
-              a.type == InternetAddressType.IPv4 &&
-              a.address.startsWith('198.18.'),
-        );
-        if (hasFakeIp) return true;
-      }
-      return false;
+      if (await _scanTunInterfacesOnce()) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      return await _scanTunInterfacesOnce();
     } catch (_) {
       return true;
     }
   }
 
-  static Future<bool> _defaultLocalTcpPortAlive(int port) async {
+  static Future<bool> _probeTcpPortOnce(int port) async {
     Socket? sock;
     try {
       sock = await Socket.connect(
         '127.0.0.1',
         port,
-        timeout: const Duration(milliseconds: 900),
+        timeout: const Duration(milliseconds: 1800),
       );
       return true;
     } catch (_) {
@@ -1782,6 +1790,13 @@ class CoreAction extends _$CoreAction {
     } finally {
       sock?.destroy();
     }
+  }
+
+  static Future<bool> _defaultLocalTcpPortAlive(int port) async {
+    if (await _probeTcpPortOnce(port)) return true;
+    // 防 macOS 后台 App Nap 事件循环唤醒瞬时抖动误判：间隔 500ms 二次确认仍不通才判定未就绪
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    return _probeTcpPortOnce(port);
   }
 
   /// End-to-end runtime liveness & self-heal reconciler across macOS/Windows
@@ -1812,6 +1827,7 @@ class CoreAction extends _$CoreAction {
     if (ref.read(inPrivilegeEscalationProvider) ||
         ref.read(suspendProvider) ||
         setup.hasActiveStatusTransaction ||
+        setup.hasPendingSetup ||
         _pendingRestart != null) {
       return true;
     }
@@ -2196,8 +2212,12 @@ class ProxiesAction extends _$ProxiesAction {
 
 @Riverpod(keepAlive: true)
 class ProfilesAction extends _$ProfilesAction {
+  final Map<int, DateTime> _autoUpdateBackoffUntil = <int, DateTime>{};
+
   @override
-  void build() {}
+  void build() {
+    _autoUpdateBackoffUntil.clear();
+  }
 
   void updateCurrentSelectedMap(String groupName, String proxyName) {
     final currentProfile = ref.read(currentProfileProvider);
@@ -2260,8 +2280,13 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> autoUpdateProfiles() async {
+    final now = DateTime.now();
     for (final profile in ref.read(profilesProvider)) {
       if (!profile.autoUpdate) continue;
+      final backoffUntil = _autoUpdateBackoffUntil[profile.id];
+      if (backoffUntil != null && now.isBefore(backoffUntil)) {
+        continue;
+      }
       final isNotNeedUpdate = profile.lastUpdateDate
           ?.add(profile.autoUpdateDuration)
           .isBeforeNow;
@@ -2270,7 +2295,12 @@ class ProfilesAction extends _$ProfilesAction {
       }
       try {
         await updateProfile(profile);
+        _autoUpdateBackoffUntil.remove(profile.id);
       } catch (e) {
+        // 失效/过期旧订阅拉取失败后退避 6 小时，避免每 20 分钟重复请求冲击内核校验与日志
+        _autoUpdateBackoffUntil[profile.id] = DateTime.now().add(
+          const Duration(hours: 6),
+        );
         commonPrint.log(e.toString(), logLevel: LogLevel.warning);
       }
     }
@@ -2343,6 +2373,7 @@ class ProfilesAction extends _$ProfilesAction {
       }
       ref.read(profilesProvider.notifier).put(profile);
       final newProfile = await profile.update();
+      _autoUpdateBackoffUntil.remove(profile.id);
       ref.read(profilesProvider.notifier).put(newProfile);
       if (profile.id == ref.read(currentProfileIdProvider)) {
         final activeAiLane = ref

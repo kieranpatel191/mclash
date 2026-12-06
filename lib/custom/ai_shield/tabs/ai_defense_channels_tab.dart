@@ -46,9 +46,14 @@ class AiDefenseChannelsTab extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -56,46 +61,77 @@ class AiDefenseChannelsTab extends ConsumerWidget {
                           '固定海外专线与端口选型台',
                           style: TextStyle(
                             color: theme.ink,
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 4),
                         Text(
                           '锁定单一高净度海外节点与独立本地专口，节点异常时立即触发断线熔断，绝不退回本地网络。',
-                          style: TextStyle(color: theme.soft, fontSize: 11.5),
+                          style: TextStyle(color: theme.soft, fontSize: 12),
                         ),
                       ],
                     ),
                   ),
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: theme.glow,
-                      side: BorderSide(color: theme.glow.withValues(alpha: 0.4)),
-                    ),
-                    onPressed: ctrl.copyAgentRepairPrompt,
-                    child: const Text(
-                      '复制给 Agent 诊断修复',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      MorewaterStateCapsule(
+                        key: const ValueKey('ai-emergency-kill-switch-btn'),
+                        label: summary.emergencyKillSwitch
+                            ? '解除断流锁死 · 恢复通道'
+                            : '应急手动断流锁死测试',
+                        tone: summary.emergencyKillSwitch
+                            ? MorewaterCapsuleTone.warn
+                            : MorewaterCapsuleTone.idle,
+                        showIndicator: summary.emergencyKillSwitch,
+                        busy: summary.isBusy,
+                        onTap: summary.isBusy
+                            ? null
+                            : () {
+                                if (summary.emergencyKillSwitch) {
+                                  ctrl.disengageEmergencyKillSwitch(
+                                    context: context,
+                                  );
+                                } else {
+                                  ctrl.engageEmergencyKillSwitch(
+                                    context: context,
+                                  );
+                                }
+                              },
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: theme.ink,
-                      side: BorderSide(color: theme.line),
-                    ),
-                    onPressed: ctrl.copyShellProxyEnv,
-                    child: Text(
-                      '复制专口命令 :${cfg.dedicatedPort}',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: theme.glow,
+                          side: BorderSide(
+                            color: theme.glow.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        onPressed: ctrl.copyAgentRepairPrompt,
+                        child: const Text(
+                          '复制给 Agent 诊断修复',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: theme.ink,
+                          side: BorderSide(color: theme.line),
+                        ),
+                        onPressed: ctrl.copyShellProxyEnv,
+                        child: Text(
+                          '复制专口命令 :${cfg.dedicatedPort}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

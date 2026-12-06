@@ -59,18 +59,54 @@ class MacosCoreHelper {
           return false;
         }
       }
-      // Only execute the exact signed core shipped by this app version.
+      // Fast path: exact byte-for-byte match.
       final comparison = await run('/usr/bin/cmp', [
         '-s',
         bundledPath,
         helperPath,
       ]);
-      return comparison.exitCode == 0;
+      if (comparison.exitCode == 0) {
+        return true;
+      }
+      // Cryptographic CDHash equivalence path: when an identical Go core binary
+      // is re-signed with a newer RFC3161 CMS timestamp during an app update,
+      // verify strict Apple Developer ID requirements on BOTH binaries and
+      // confirm identical Mach-O CodeDirectory hashes (CDHash) so TUN starts
+      // immediately on the privileged helper with zero non-root cold-start drop.
+      return await _matchesVerifiedCdHash();
     } on FileSystemException {
       return false;
     } on ProcessException {
       return false;
     }
+  }
+
+  static final RegExp _cdHashPattern = RegExp(
+    r'^CDHash=([0-9a-fA-F]{40,64})\s*$',
+    multiLine: true,
+  );
+
+  Future<String?> _verifiedCdHashOf(String binaryPath) async {
+    final verify = await run('/usr/bin/codesign', [
+      '--verify',
+      '--strict',
+      '-R',
+      signatureRequirement,
+      binaryPath,
+    ]);
+    if (verify.exitCode != 0) return null;
+    final info = await run('/usr/bin/codesign', ['-dvvv', binaryPath]);
+    if (info.exitCode != 0) return null;
+    final combined = '${info.stderr}\n${info.stdout}';
+    final match = _cdHashPattern.firstMatch(combined);
+    return match?.group(1)?.toLowerCase();
+  }
+
+  Future<bool> _matchesVerifiedCdHash() async {
+    final bundledHash = await _verifiedCdHashOf(bundledPath);
+    if (bundledHash == null || bundledHash.isEmpty) return false;
+    final helperHash = await _verifiedCdHashOf(helperPath);
+    return helperHash != null && helperHash == bundledHash;
   }
 
   static String _quote(String value) => "'${value.replaceAll("'", "'\\''")}'";

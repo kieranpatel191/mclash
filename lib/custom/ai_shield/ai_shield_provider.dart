@@ -1076,21 +1076,22 @@ String? detectAutoLeakCutoffReason({
       report.channelStatus == AiShieldChannelStatus.circuitBroken) {
     return null;
   }
-  if (report.purity.supportedRegion == false ||
-      report.domainChecks.any((c) => c.supportedRegion == false)) {
-    final leakedCountry =
-        report.domainChecks
-            .firstWhere(
-              (c) => c.supportedRegion == false && (c.country ?? '').isNotEmpty,
-              orElse: () => const AiDomainCheck(
-                domain: '',
-                purpose: '',
-                detail: '',
-              ),
-            )
-            .country ??
-        report.purity.countryCode ??
-        '受限区';
+  final domainRestricted = report.domainChecks
+      .where(
+        (c) =>
+            c.supportedRegion == false &&
+            (c.country?.trim().isNotEmpty ?? false) &&
+            isAiSupportedRegion(c.country) == false,
+      )
+      .firstOrNull;
+  final purityCode = report.purity.countryCode?.trim();
+  final purityRestricted =
+      report.purity.supportedRegion == false &&
+      purityCode != null &&
+      purityCode.isNotEmpty &&
+      isAiSupportedRegion(purityCode) == false;
+  if (domainRestricted != null || purityRestricted) {
+    final leakedCountry = domainRestricted?.country ?? purityCode!;
     return '实测出口 IP 落地受限地区（$leakedCountry），存在高危封号与归属暴露风险';
   }
   if (report.purity.torOrAbuseFlag == true) {

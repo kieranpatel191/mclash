@@ -1,3 +1,15 @@
+## v0.9.24 (Mclash · 2026-12-06)
+
+- Redesign AI Shield into the v7 Morewater Obsidian 3-layer progressive fluid cockpit (`ai_cockpit_tab.dart`, `ai_shield_view.dart`, `ai_defense_channels_tab.dart`) with real-time Bezier dual-stream photon conduit, orbital connection gauge, inline IPv4 masking (`108.241.*.*`), native `MorewaterRouteBar`, and tactile stadium capsule actions while keeping Beginner Home UI 100% untouched
+
+- Fix false-positive permanent `emergencyKillSwitch` lockouts during uplink congestion or transient proxy timeouts (`ai_shield_audit.dart`, `ai_shield_provider.dart`) by keeping `supportedRegion: null` on 0/6 probe timeouts and requiring positive restricted-country evidence (`CN`/`HK`/`RU`/etc.) or verified local sandbox leak before engaging persistent auto-cutoff
+
+- Eliminate proxy-bootstrap and domestic split-DNS deadlocks (`lib/common/task.dart`) by enriching `proxy-server-nameserver` with encrypted IP-literal `DoH (#h3=false) + DoT (:853)` diversity (immune to GFW port-53 UDP poisoning and zero hostname bootstrap), adding fast native UDP + IP-literal DoH to domestic `nameserver-policy`, and auto-upgrading `http://cp.cloudflare.com/generate_204` group/provider health checks to `https://`
+
+- Harden `CoreAction.ensureRuntimeHealthy` against macOS App Nap wake jitter (`lib/providers/action.dart`) via 2-attempt TCP/TUN confirmation, `hasPendingSetup` deferral, and 6-hour failure backoff on expired background subscription auto-updates
+
+- Add cryptographic Apple `CDHash` equivalence verification to `MacosCoreHelper.isReady()` (`lib/common/macos_core_helper.dart`) under strict Developer ID designated requirements so UI/Dart upgrades reuse `/Library/PrivilegedHelperTools/com.follow.mclash.core` in ~430ms with zero non-root cold-start drop or Touch ID re-prompt
+
 ## v0.9.23 (Mclash · 2026-12-06)
 
 - Isolate Go IPC control RPCs from async telemetry bursts (`core/server.go`, `core/hub.go`, `core/dial_socket.go`) via bounded non-blocking `asyncEventCh` (`cap=256`), `80/sec` wake-storm rate limiting, `512 KB` `AF_UNIX` socket buffers, and non-destructive `0`-byte write-deadline handling so UI/GPU stalls never close the `utun` tunnel

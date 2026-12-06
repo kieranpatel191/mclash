@@ -813,21 +813,18 @@ void main() {
       expect(find.text('AI 护航'), findsWidgets);
       expect(find.byKey(const ValueKey('ai-master-toggle-btn')), findsOneWidget);
       expect(find.byKey(const ValueKey('ai-pillar-escort')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ai-fact-port')), findsOneWidget);
       expect(find.byKey(const ValueKey('ai-pillar-audit')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ai-pillar-apps')), findsOneWidget);
       expect(find.byKey(const ValueKey('ai-pillar-killswitch')), findsOneWidget);
       expect(find.byKey(const ValueKey('ai-pillar-telemetry')), findsOneWidget);
-      expect(
-        find.textContaining('① AI 专线护航 · 固定海外通道与受护软件安全接管'),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('ai-advanced-drawer')), findsOneWidget);
+      expect(find.text('AI 软件实时连接去向'), findsOneWidget);
+      expect(find.textContaining('路径待确认'), findsNothing);
       expect(find.byType(DropdownButton), findsNothing);
 
-      // Click Pillar ③ (Auto Cutoff Protection) on the live state machine, then drill into Defense sub-page
+      // Click Kill-Switch fact cell -> 1-click direct drill-down into Defense sub-page
       await tester.tap(find.byKey(const ValueKey('ai-pillar-killswitch')));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('③ 自动断网保护 · 异常自动断流防漏门禁'), findsOneWidget);
-
-      await tester.tap(find.text('三层防线与选线 ›'));
       await tester.pumpAndSettle();
       expect(find.text('‹ 返回护航主页'), findsOneWidget);
       expect(find.text('驾驶舱总览'), findsOneWidget);
@@ -918,44 +915,41 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.text('已熔断阻断'), findsOneWidget);
-          expect(
-            find.textContaining('③ 自动断网保护 · 异常自动断流防漏门禁'),
-            findsOneWidget,
-          );
+          expect(find.text('原节点连接中断，已自动锁死防止漏回直连'), findsOneWidget);
+          expect(find.text('一键更换可用代理'), findsOneWidget);
           expect(tester.takeException(), isNull);
 
-          // Switch across all 4 core functional pillars without overflow on both wide and narrow viewports
+          // Expand Level-3 telemetry drawer without overflow on both wide and narrow viewports
           await tester.ensureVisible(
-            find.byKey(const ValueKey('ai-pillar-escort')),
+            find.byKey(const ValueKey('ai-advanced-drawer')),
           );
-          await tester.tap(find.byKey(const ValueKey('ai-pillar-escort')));
+          await tester.tap(find.byKey(const ValueKey('ai-advanced-drawer')));
           await tester.pumpAndSettle();
-          expect(
-            find.textContaining('① AI 专线护航 · 固定海外通道与受护软件安全接管'),
-            findsOneWidget,
-          );
+          expect(find.text('双通道响应与稳定性示波仪'), findsOneWidget);
+          expect(find.text('实时连接分流与防泄漏仪'), findsOneWidget);
           expect(tester.takeException(), isNull);
 
-          await tester.ensureVisible(
-            find.byKey(const ValueKey('ai-pillar-audit')),
+          // Navigate across capability sub-pages and return to overview with zero overflow
+          final auditDetail = find.descendant(
+            of: find.byKey(const ValueKey('ai-pillar-audit')),
+            matching: find.text('详情 ›'),
           );
-          await tester.tap(find.byKey(const ValueKey('ai-pillar-audit')));
+          await tester.ensureVisible(auditDetail);
+          await tester.tap(auditDetail);
           await tester.pumpAndSettle();
-          expect(
-            find.textContaining('② AI 环境与 IP 检测 · 出口纯净度与本机 100 分风控体检'),
-            findsOneWidget,
-          );
+          expect(find.text('12 项全链路纯净度与 IP 风控体检中心'), findsOneWidget);
           expect(tester.takeException(), isNull);
 
-          await tester.ensureVisible(
-            find.byKey(const ValueKey('ai-pillar-telemetry')),
-          );
-          await tester.tap(find.byKey(const ValueKey('ai-pillar-telemetry')));
+          await tester.tap(find.byKey(const ValueKey('ai-back-to-master-btn')));
           await tester.pumpAndSettle();
-          expect(
-            find.textContaining('④ AI 隐私遥测静默 · 查看与关闭各 AI 软件后台遥测上报'),
-            findsOneWidget,
+          final teleDetail = find.descendant(
+            of: find.byKey(const ValueKey('ai-pillar-telemetry')),
+            matching: find.text('详情 ›'),
           );
+          await tester.ensureVisible(teleDetail);
+          await tester.tap(teleDetail);
+          await tester.pumpAndSettle();
+          expect(find.text('一键关闭全部本机遥测'), findsOneWidget);
           expect(tester.takeException(), isNull);
         }
         await tester.binding.setSurfaceSize(null);
@@ -1638,6 +1632,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(container.read(aiShieldConfigProvider).emergencyKillSwitch, isTrue);
         expect(trackingCore.closeConnectionsCalls, 1);
+        expect(find.text('1 秒恢复联网'), findsOneWidget);
+
+        // Return to Cockpit overview -> Hero Card shows prominent kill-switch rescue CTA
+        await tester.tap(find.byKey(const ValueKey('ai-back-to-master-btn')));
+        await tester.pumpAndSettle();
         expect(
           find.text('已开启紧急断流锁死 · AI 流量与 DNS 100% 阻断保护中'),
           findsOneWidget,
@@ -1648,6 +1647,144 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('ai-master-toggle-btn')));
         await tester.pumpAndSettle();
         expect(container.read(aiShieldConfigProvider).emergencyKillSwitch, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'v7 Cockpit merges dedicated+tunFakeIp into binary safe flow and surfaces 1-click legacy/timezone actions',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1180, 960));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final container = ProviderContainer(
+          overrides: [
+            isStartProvider.overrideWith((_) => true),
+            currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+            profilesProvider.overrideWith(_TestProfiles.new),
+            groupsProvider.overrideWithBuild(
+              (_, _) => const [
+                Group(
+                  name: 'Mclash-AI-Ingress',
+                  type: GroupType.Fallback,
+                  now: '洛杉矶家宽 IP 108.241.85.47',
+                  all: [
+                    Proxy(name: '洛杉矶家宽 IP 108.241.85.47', type: 'socks5'),
+                    Proxy(name: 'REJECT', type: 'Reject'),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        container.read(beginnerHomeProvider.notifier).update(
+          (s) => s.copyWith(
+            aiShield: const AiShieldConfig(autoVerifyPurityOnSwitch: false),
+            profiles: const {
+              '1': BeginnerProfilePreset(
+                lanes: [
+                  ProxyLane(
+                    scene: LaneScene.ai,
+                    enable: true,
+                    target: BeginnerProxyTarget(
+                      groupName: 'PROXY',
+                      proxyName: '洛杉矶家宽 IP 108.241.85.47',
+                      countryCode: 'US',
+                    ),
+                  ),
+                ],
+              ),
+            },
+          ),
+        );
+
+        container.read(aiShieldRuntimeProvider.notifier).recordHostSnapshot(
+          const AiHostProtectionSnapshot(
+            dedicatedPort: 27890,
+            dedicatedPortOpen: true,
+            desktopTakeoverActive: true,
+            hasBackupManifest: true,
+            backupEntryCount: 2,
+            legacyBackupDetected: false,
+            legacyBackupImported: false,
+            shellBlockInstalled: true,
+            installedCount: 4,
+            runningCount: 2,
+            protectedCount: 4,
+            pendingRestartCount: 0,
+            overallScore: 96,
+            headline: '正常',
+            timeZoneId: 'America/Los_Angeles',
+            autoTimeZoneActive: false,
+            sockets: AiHostSocketSummary(
+              dedicated: 3,
+              tunFakeIp: 2,
+              everyday: 1,
+              offGuard: 0,
+              total: 6,
+            ),
+            agents: [],
+          ),
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: const MediaQuery(
+                data: MediaQueryData(
+                  size: Size(1180, 960),
+                  disableAnimations: true,
+                ),
+                child: AiShieldView(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 3 dedicated + 2 tunFakeIp = 5 safe sockets; 1 legacy socket -> 1-click guide CTA
+        expect(find.text('已走 AI 专线 5'), findsOneWidget);
+        expect(find.text('待切入旧会话 1'), findsOneWidget);
+        expect(find.text('查看并切入旧连接'), findsOneWidget);
+        expect(find.textContaining('路径待确认'), findsNothing);
+
+        // When timezone is unaligned (Asia/Shanghai vs US exit), Hero Card promotes 1-click TZ alignment CTA
+        container.read(aiShieldRuntimeProvider.notifier).recordHostSnapshot(
+          const AiHostProtectionSnapshot(
+            dedicatedPort: 27890,
+            dedicatedPortOpen: true,
+            desktopTakeoverActive: true,
+            hasBackupManifest: true,
+            backupEntryCount: 2,
+            legacyBackupDetected: false,
+            legacyBackupImported: false,
+            shellBlockInstalled: true,
+            installedCount: 4,
+            runningCount: 2,
+            protectedCount: 4,
+            pendingRestartCount: 0,
+            overallScore: 96,
+            headline: '正常',
+            timeZoneId: 'Asia/Shanghai',
+            autoTimeZoneActive: true,
+            sockets: AiHostSocketSummary(
+              dedicated: 5,
+              tunFakeIp: 0,
+              everyday: 0,
+              offGuard: 0,
+              total: 5,
+            ),
+            agents: [],
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('一键对齐出口时区'), findsOneWidget);
+        expect(find.textContaining('108.241.*.*'), findsWidgets);
+        expect(find.textContaining('108.241.85.47'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

@@ -340,20 +340,28 @@ void main() {
           }
         }
 
-        // Tab 1: Cockpit (Dial + 3D Topology + Oscilloscope + Split Meter)
-        expect(find.text('实时防护指数'), findsOneWidget);
+        // Tab 1: Cockpit v7 3-layer progressive overview (Hero Card + 3 Tonal Cards + Expandable Drawer)
+        expect(find.text('AI 软件实时连接去向'), findsOneWidget);
+        expect(find.text('环境与 IP 纯净度体检'), findsOneWidget);
+        expect(find.text('受护 AI 软件与终端'), findsOneWidget);
+        expect(find.text('AI 隐私遥测静默'), findsOneWidget);
+        expect(find.text('双通道响应与稳定性示波仪'), findsNothing);
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('ai-advanced-drawer')),
+        );
+        await tester.tap(find.byKey(const ValueKey('ai-advanced-drawer')));
+        await tester.pumpAndSettle();
         expect(find.text('双通道响应与稳定性示波仪'), findsOneWidget);
         expect(find.text('实时连接分流与防泄漏仪'), findsOneWidget);
         assertZeroSsafeBrand();
 
-        // Tab 2: Purity & IP Risk Audit (select Pillar ②, then enter deep sub-page and verify breadcrumb tabs)
-        await tester.ensureVisible(
-          find.byKey(const ValueKey('ai-pillar-audit')),
+        // Tab 2: Purity & IP Risk Audit (1-click direct drill-down from Audit card '详情 ›')
+        final auditDetailFinder = find.descendant(
+          of: find.byKey(const ValueKey('ai-pillar-audit')),
+          matching: find.text('详情 ›'),
         );
-        await tester.tap(find.byKey(const ValueKey('ai-pillar-audit')));
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('纯净度与 IP 体检专页 ›'));
-        await tester.tap(find.text('纯净度与 IP 体检专页 ›'));
+        await tester.ensureVisible(auditDetailFinder);
+        await tester.tap(auditDetailFinder);
         await tester.pumpAndSettle();
         expect(find.text('12 项全链路纯净度与 IP 风控体检中心'), findsOneWidget);
         expect(find.text('出口 IP 纯净度与匿名属性透视'), findsOneWidget);
@@ -392,7 +400,7 @@ void main() {
         expect(find.text('实时观测日志、状态机事件与无损备份中心'), findsOneWidget);
         assertZeroSsafeBrand();
 
-        await tester.tap(find.text('30 秒图解'));
+        await tester.tap(find.text('30 秒看懂'));
         await tester.pumpAndSettle();
         expect(find.text('30 秒图解指南与术语对照'), findsOneWidget);
         assertZeroSsafeBrand();

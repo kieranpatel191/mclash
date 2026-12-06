@@ -298,7 +298,7 @@ class AiShieldAuditService {
         lineTypeLabel: '出口无响应',
         regionLabel: _regionLabel(fallbackCountry),
         countryCode: fallbackCountry,
-        supportedRegion: fallbackSupported ?? false,
+        supportedRegion: fallbackSupported,
         warpClean: warpClean,
         sourceNote: '6 域探测全部超时，节点可能已不可达',
       );

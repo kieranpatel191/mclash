@@ -189,9 +189,32 @@ bool _hasReliableDomesticResolver(Iterable<String> resolvers) {
 }
 
 const List<String> _kDomesticDirectPolicyResolvers = <String>[
+  '223.5.5.5',
+  '119.29.29.29',
+  'https://223.5.5.5/dns-query#h3=false',
+  'https://1.12.12.12/dns-query#h3=false',
   'https://doh.pub/dns-query',
   'https://dns.alidns.com/dns-query',
 ];
+
+const List<String> _kResilientEncryptedProxyServerResolvers = <String>[
+  'https://223.5.5.5/dns-query#h3=false',
+  'https://1.12.12.12/dns-query#h3=false',
+  'tls://223.5.5.5:853',
+  'tls://1.12.12.12:853',
+  'https://doh.pub/dns-query',
+  'https://dns.alidns.com/dns-query',
+];
+
+String upgradeInsecureHealthCheckUrl(String rawUrl) {
+  final trimmed = rawUrl.trim();
+  final lower = trimmed.toLowerCase();
+  if (lower == 'http://cp.cloudflare.com/generate_204' ||
+      lower == 'http://cp.cloudflare.com/') {
+    return 'https://cp.cloudflare.com/generate_204';
+  }
+  return trimmed;
+}
 
 const List<String> _kDomesticPolicyWildcardDomains = <String>[
   '+.cn',
@@ -459,6 +482,7 @@ Map<String, dynamic> healDomesticDnsResolvers(
     finalNameservers = filteredNameservers;
   }
 
+  dnsMap.putIfAbsent('prefer-h3', () => false);
   dnsMap['default-nameserver'] = sanitizeBootstrapOrProxyServerList(
     dnsMap['default-nameserver'],
     fallback: _kReliableDomesticBootstrapIps,
@@ -470,10 +494,17 @@ Map<String, dynamic> healDomesticDnsResolvers(
       respectRules || finalNameservers.any((r) => r.contains('#'));
   if ((rawProxyServerNs is List && rawProxyServerNs.isNotEmpty) ||
       needsProxyServerNs) {
-    dnsMap['proxy-server-nameserver'] = sanitizeBootstrapOrProxyServerList(
+    final sanitizedProxyNs = sanitizeBootstrapOrProxyServerList(
       rawProxyServerNs,
-      fallback: _kDomesticDirectPolicyResolvers,
+      fallback: _kResilientEncryptedProxyServerResolvers,
     );
+    // 始终并入纯 IP 加密 DoH (#h3=false) 与独立 TCP:853 DoT 双通道冗余：
+    // 1) 全程加密防运营商 53 端口对机场节点域名的 UDP 抢答污染；
+    // 2) 纯 IP 字面量零域名引导依赖，彻底消除网卡重绑或拥塞时的 DNS 鸡生蛋死锁。
+    dnsMap['proxy-server-nameserver'] = <String>{
+      ...sanitizedProxyNs,
+      ..._kResilientEncryptedProxyServerResolvers,
+    }.toList();
   }
 
   if (dnsMap['nameserver-policy'] is Map) {
@@ -686,6 +717,15 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
       if (type == 'http' && url != null && url.isNotEmpty) {
         proxyProvider['path'] = getProvidersFilePathInner('proxies', url);
       }
+      if (proxyProvider['health-check'] is Map) {
+        final hc = Map<String, dynamic>.from(
+          proxyProvider['health-check'] as Map,
+        );
+        if (hc['url'] is String) {
+          hc['url'] = upgradeInsecureHealthCheckUrl(hc['url'] as String);
+        }
+        proxyProvider['health-check'] = hc;
+      }
       proxyProviders[key.toString()] = proxyProvider;
     }
     rawConfig['proxy-providers'] = proxyProviders;
@@ -872,6 +912,18 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   }
   if (data.proxyGroups.isNotEmpty) {
     rawConfig['proxy-groups'] = data.proxyGroups;
+  }
+  if (rawConfig['proxy-groups'] is List) {
+    rawConfig['proxy-groups'] = (rawConfig['proxy-groups'] as List).map((item) {
+      if (item is! Map) return item;
+      final groupMap = Map<String, dynamic>.from(item);
+      if (groupMap['url'] is String) {
+        groupMap['url'] = upgradeInsecureHealthCheckUrl(
+          groupMap['url'] as String,
+        );
+      }
+      return groupMap;
+    }).toList();
   }
   // === 场景专线注入（AI 专线等）===
   // 注意必须在 proxy-groups 定稿后“追加”，绝不能覆盖（standard 模式下订阅自带组不在 data.proxyGroups 里）。

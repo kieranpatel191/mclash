@@ -4,11 +4,14 @@ import 'dart:io';
 
 import 'package:fl_clash/common/macos_core_helper.dart';
 import 'package:fl_clash/common/service_log_buffer.dart';
+import 'package:fl_clash/common/task.dart'
+    show healDomesticDnsResolvers, upgradeInsecureHealthCheckUrl;
 import 'package:fl_clash/common/window.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/core/service.dart';
 import 'package:fl_clash/core/transport.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_audit.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/custom/morewater_theme.dart';
@@ -465,6 +468,105 @@ void main() {
       await tester.pump();
       expect(ambientMotionActiveNotifier.value, isTrue);
       expect(tester.hasRunningAnimations, isTrue);
+    },
+  );
+
+  test(
+    'v0.9.24 stability guards: 6-domain probe timeout never false-trips restricted-region kill-switch, while real CN/HK leak still trips',
+    () async {
+      final timeoutAudit = AiShieldAuditService(
+        portProbe: (_, _) async => true,
+        httpGet: (_, {required proxyPort, required timeout}) async => null,
+      );
+      final timeoutReport = await timeoutAudit.runAudit(
+        port: 27890,
+        currentGroupExit: 'US-Residential-01',
+        dedicatedIngressEnabled: true,
+        allowAnonymousPurityCheck: true,
+        isNonRuleMode: false,
+      );
+      expect(timeoutReport.purity.supportedRegion, isNull);
+      expect(
+        detectAutoLeakCutoffReason(report: timeoutReport),
+        isNull,
+        reason:
+            'Pure network/uplink timeout must NEVER permanently lock emergencyKillSwitch',
+      );
+
+      final hkLeakAudit = AiShieldAuditService(
+        portProbe: (_, _) async => true,
+        httpGet: (uri, {required proxyPort, required timeout}) async {
+          if (uri.path.contains('/cdn-cgi/trace')) {
+            return (
+              statusCode: 200,
+              body: 'ip=203.0.113.8\nloc=HK\ncolo=HKG\nwarp=off\n',
+              latencyMs: 32,
+            );
+          }
+          return null;
+        },
+      );
+      final hkReport = await hkLeakAudit.runAudit(
+        port: 27890,
+        currentGroupExit: 'US-Residential-01',
+        dedicatedIngressEnabled: true,
+        allowAnonymousPurityCheck: false,
+        isNonRuleMode: false,
+      );
+      expect(
+        detectAutoLeakCutoffReason(report: hkReport),
+        contains('HK'),
+      );
+    },
+  );
+
+  test(
+    'v0.9.24 DNS & health-check guards: proxy-server-nameserver adds encrypted IP DoH+DoT diversity without plain UDP, domestic policy adds fast UDP+IP-DoH, and http cp.cloudflare upgrades to https',
+    () {
+      final healed = healDomesticDnsResolvers(
+        <String, dynamic>{
+          'enable': true,
+          'nameserver': [
+            'https://dns.google/dns-query#🚀 节点选择',
+            'https://1.1.1.1/dns-query#🚀 节点选择',
+          ],
+          'proxy-server-nameserver': [
+            'https://223.5.5.5/dns-query',
+            'https://1.12.12.12/dns-query',
+          ],
+        },
+        outboundMode: Mode.rule,
+        primaryProxyGroup: '🚀 节点选择',
+        ruleProviders: <String, dynamic>{
+          'cn-domain': {'type': 'http', 'behavior': 'domain'},
+        },
+      );
+
+      expect(healed['prefer-h3'], isFalse);
+      final proxyServerNs = List<String>.from(
+        healed['proxy-server-nameserver'] as List,
+      );
+      expect(proxyServerNs, contains('https://223.5.5.5/dns-query#h3=false'));
+      expect(proxyServerNs, contains('tls://223.5.5.5:853'));
+      expect(proxyServerNs, contains('tls://1.12.12.12:853'));
+      expect(proxyServerNs, isNot(contains('223.5.5.5')));
+
+      final policy = healed['nameserver-policy'] as Map<String, dynamic>;
+      final cnResolvers = List<String>.from(
+        policy['rule-set:cn-domain'] as List,
+      );
+      expect(cnResolvers, contains('223.5.5.5'));
+      expect(cnResolvers, contains('119.29.29.29'));
+      expect(cnResolvers, contains('https://223.5.5.5/dns-query#h3=false'));
+
+      expect(
+        upgradeInsecureHealthCheckUrl('http://cp.cloudflare.com/generate_204'),
+        equals('https://cp.cloudflare.com/generate_204'),
+      );
+      expect(
+        upgradeInsecureHealthCheckUrl('https://www.gstatic.com/generate_204'),
+        equals('https://www.gstatic.com/generate_204'),
+      );
     },
   );
 }
