@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fl_clash/common/common.dart';
@@ -32,6 +33,8 @@ class IPCCoreTransport {
 
   Future<void> init() async {
     try {
+      await _subscription?.cancel();
+      _subscription = null;
       final stream = restartIpcServer(name: address);
       _subscription = stream.listen(
       (data) {
@@ -104,6 +107,33 @@ class IPCCoreTransport {
     _readyCompleter = Completer<void>();
     _completer = Completer<void>();
     await init();
+  }
+
+  /// Verifies the Rust IPC server thread is alive AND (on Unix) the domain socket
+  /// inode still exists on disk; transparently rebuilds the listener if missing.
+  Future<void> ensureListenerReady() async {
+    try {
+      final serverRunning = await ipcServerStatus();
+      var socketPresent = true;
+      if (!Platform.isWindows) {
+        socketPresent =
+            FileSystemEntity.typeSync(address, followLinks: false) !=
+            FileSystemEntityType.notFound;
+      }
+      if (!serverRunning || !socketPresent || !_readyCompleter.isCompleted) {
+        commonPrint.log(
+          '[IPC] 检测到本地 IPC 监听需要重建 (running=$serverRunning, socketPresent=$socketPresent)',
+          logLevel: LogLevel.warning,
+        );
+        await resetListener();
+      }
+    } catch (e) {
+      commonPrint.log(
+        '[IPC] IPC 监听健康检查触发重建: $e',
+        logLevel: LogLevel.warning,
+      );
+      await resetListener();
+    }
   }
 
   Future<void> close() async {

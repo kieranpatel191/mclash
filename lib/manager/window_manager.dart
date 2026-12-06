@@ -53,7 +53,19 @@ class _WindowContainerState extends ConsumerState<WindowManager>
   void onWindowFocus() {
     super.onWindowFocus();
     commonPrint.log('focus');
-    render?.resume();
+    window?.onFocused();
+    ref.read(commonActionProvider.notifier).updateRunTime();
+    unawaited(
+      ref
+          .read(coreActionProvider.notifier)
+          .ensureRuntimeHealthy(reason: 'window-focus'),
+    );
+  }
+
+  @override
+  void onWindowBlur() {
+    super.onWindowBlur();
+    window?.onBlurred();
   }
 
   @override
@@ -93,14 +105,20 @@ class _WindowContainerState extends ConsumerState<WindowManager>
   void onWindowMinimize() async {
     ref.read(storeActionProvider.notifier).savePreferencesDebounce();
     commonPrint.log('minimize');
-    render?.pause();
+    window?.onMinimized();
     super.onWindowMinimize();
   }
 
   @override
   void onWindowRestore() {
     commonPrint.log('restore');
-    render?.resume();
+    window?.onRestored();
+    ref.read(commonActionProvider.notifier).updateRunTime();
+    unawaited(
+      ref
+          .read(coreActionProvider.notifier)
+          .ensureRuntimeHealthy(reason: 'window-restore'),
+    );
     super.onWindowRestore();
   }
 

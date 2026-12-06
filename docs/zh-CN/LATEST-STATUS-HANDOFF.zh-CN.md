@@ -1,16 +1,15 @@
 # Mclash 当前状态与交接卡 · 2026-12-06
 
-当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.22+2026120601`**（线上发行号与 Release 标签 `v0.9.22-2026120601`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
+当前工作区已推进至 **`0.9.23+2026120602`**（本机 `/Applications/Mclash.app` 已原子升级并公证校验生效，待确认后推送 GitHub Release `v0.9.23-2026120602` 与官网；当前线上已发版锚点为 `v0.9.22-2026120601`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
 
 ## 1. 版本与内核权威核对表
 
-| 项目 | 当前权威值（`0.9.22+2026120601` 正式版） |
+| 项目 | 当前权威值（`0.9.23+2026120602`） |
 | :--- | :--- |
-| **客户端版本** | `pubspec.yaml`：`0.9.22+2026120601` · `website/VERSION`：`0.9.22-2026120601` |
+| **客户端版本** | `pubspec.yaml`：`0.9.23+2026120602` · `website/VERSION`：`0.9.23-2026120602` |
 | **代理内核基线** | `mihomo v1.19.34-mclash.1`（提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`，`sing-tun v0.4.29`） |
-| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.22-2026120601` |
-| **公证与校验制品摘要** | `macos-arm64.dmg`：`3117e62a9432fcb3ac4ecc6241b0c02123e361ea6dd99dea499443277a5f630a`<br/>`macos-x64.dmg`：`a38eb14e4ba5b368a1be7bcdb4db4acb5863eb419056ee5f9a373d3f26515c57`<br/>`windows-x64-setup.exe`：`23cb63e826a844fa78cca86283983eb436974453bdcae12436185b648f690160`<br/>`windows-x64-portable.zip`：`eea6869aba351ad89bf1ce9614ce3d29379aab9a818ac588fcfac6a7b21afba3` |
-| **自动化验证矩阵** | Flutter 根工程 **`578 / 578`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿（共 **`588 / 588`**）；`ai-exit-guard` `78 / 78` 全绿；Go `darwin/arm64`、`darwin/amd64`、`windows/amd64` 与 `linux/amd64` 编译单测全绿；Rust `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI（含 `doctor / fix-env`）与 `mclash_agent_config.dart` Schema 校验通过 |
+| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · 本机已公证 `Mclash-0.9.23-2026120602-macos-arm64.dmg`（`acd722d5d4cb1c12441a5bac38e0240ba7b429891c3657d165c81a67c6ac0460`） |
+| **自动化验证矩阵** | Flutter 根工程 **`590 / 590`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿 + `build_tool` `12 / 12` 全绿（共 **`612 / 612`**）；Go `core` 控制面隔离与背压容灾单测全绿；Rust `rust_api` 单测全绿；`mclash-agent` 零依赖 CLI 与 `mclash_agent_config.dart` Schema 校验通过 |
 
 ## 2. `0.9.7 → 0.9.20` 已闭环关键能力里程碑
 
@@ -47,3 +46,8 @@
    - 终结 `MclashHelperService` 单点故障：安装包与 PowerShell 提权脚本同步配置 `sc failure` 秒级自动拉起 + `failureflag 1`（覆盖 `TerminateProcess` 退出码 `1067`）+ 最小权限服务唤醒 SDDL，配合 `CoreManager.onCrash` 静默等待与特权通道复位，实现免 UAC 秒级无感重连；
    - 新增 Windows 内核级 WFP 防直连守卫（`Mclash AI Fail-Closed Guard`）：开启深度代理与自动断网保护后，在物理网卡出站层对已安装及运行中的全系 AI 客户端进程挂载公网兜底拦截（精确豁免 `Mclash` 虚拟网卡、`127.0.0.1` 专口、局域网与 Fake-IP），即使特权服务与内核同时崩溃，AI 流量也绝不回落家宽裸奔；
    - 修复 Issue `#2`（Windows Debug 构建仅按仓库路径回收调试进程，绝不误杀已安装系统服务）、Issue `#3`（`mclash-agent` 在 `--home` 下严格隔离 Windows `APPDATA` 并内置宿主机防写哨兵）及 Issue `#4`（规则模式下显式挂代理的海外 DoH 不再混入国内 DNS，改为通过 `nameserver-policy` 定向解析国内直连域名，彻底阻断通用海外 DNS/EDNS 地域暴露）。
+11. **长时运行与睡眠唤醒四连环断连根治、四维热自愈看门狗与后台 60 倍降耗（`0.9.23`）**：
+   - **Go + Rust IPC 控制面/遥测面彻底解耦**：`core/server.go` 引入 `asyncEventCh`（`cap=256` 满载丢弃旧遥测，绝不反压阻塞控制流）、唤醒洪峰 `RequestMessage` 限流（`<=80/s`）、`512 KB` `AF_UNIX` 读写缓冲与 `0` 字节写超时免断连重试，杜绝 UI/GPU 瞬时繁忙撑爆 `8 KB` 套接字导致 `utun` 隧道自毁；
+   - **防系统清扫 IPC 路径与特权二次握手**：Unix 套接字从 `/var/folders/.../T/`（macOS `dirhelper` 定时清理区）迁至 `0700` `~/Library/Caches/mclash/`，启动前核验磁盘节点，非 `exit(78)` 瞬态异常自动重建监听重试特权 Helper；
+   - **不可磨灭运行意图与全链路自愈看门狗**：`SetupAction.runPreservingIntent` 保护 `_desiredStart` 在重连抖动下绝不被清空，`CoreManager.onCrash` 升级为 6 级退避（覆盖 ~74s 唤醒窗口），新增 `CoreAction.ensureRuntimeHealthy` 在系统唤醒、网络切换、窗口激活与 45s 后台心跳中探活并无感恢复 IPC、`utun` 网卡与 `:27890` AI 专口；
+   - **后台静默降耗与黑匣子持久化**：新增 `ambientMotionActiveNotifier` + 后台页签 `TickerMode` 冻结与托盘更新去重，托盘隐藏态 CPU 从 `~60.3%` 骤降至 `0.2%–1.1%`；新增 `512 KB` 自动轮转脱敏黑匣子 `logs/mclash-runtime.jsonl`。

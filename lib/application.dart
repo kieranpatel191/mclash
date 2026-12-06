@@ -134,6 +134,19 @@ class ApplicationState extends ConsumerState<Application> {
               ref.read(checkIpNumProvider.notifier).add();
             }
             _preHasVpn = hasVpn;
+            final hasNetwork = results.any(
+              (r) => r != ConnectivityResult.none,
+            );
+            if (hasNetwork && !Platform.environment.containsKey('FLUTTER_TEST')) {
+              Future<void>.delayed(const Duration(milliseconds: 1200), () {
+                if (!mounted) return;
+                unawaited(
+                  ref
+                      .read(coreActionProvider.notifier)
+                      .ensureRuntimeHealthy(reason: 'connectivity-changed'),
+                );
+              });
+            }
             unawaited(
               ref
                   .read(smartProxyProbeControllerProvider)

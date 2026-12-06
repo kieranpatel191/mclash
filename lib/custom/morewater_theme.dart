@@ -388,6 +388,7 @@ class _MorewaterPulseDotState extends State<MorewaterPulseDot>
       vsync: this,
       duration: Duration(milliseconds: widget.sweeping ? 1100 : 2600),
     );
+    ambientMotionActiveNotifier.addListener(_syncTicker);
   }
 
   @override
@@ -408,9 +409,13 @@ class _MorewaterPulseDotState extends State<MorewaterPulseDot>
   }
 
   void _syncTicker() {
+    if (!mounted) return;
     final disableAnimations =
-        mounted && (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-    if (!disableAnimations && (widget.pulsing || widget.sweeping)) {
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final ambientActive = ambientMotionActiveNotifier.value;
+    if (!disableAnimations &&
+        ambientActive &&
+        (widget.pulsing || widget.sweeping)) {
       if (!_controller.isAnimating) {
         _controller.repeat();
       }
@@ -422,6 +427,7 @@ class _MorewaterPulseDotState extends State<MorewaterPulseDot>
 
   @override
   void dispose() {
+    ambientMotionActiveNotifier.removeListener(_syncTicker);
     _controller.dispose();
     super.dispose();
   }
@@ -434,7 +440,8 @@ class _MorewaterPulseDotState extends State<MorewaterPulseDot>
       child: AnimatedBuilder(
         animation: _controller,
         builder: (_, _) {
-          final t = disableAnimations ? 0.5 : _controller.value;
+          final rawT = disableAnimations ? 0.5 : _controller.value;
+          final t = (rawT * 40).round() / 40.0;
           final breath = 0.5 + 0.5 * math.sin(t * math.pi * 2);
           final haloRadius = widget.size * (0.72 + 0.45 * breath);
           return SizedBox.square(

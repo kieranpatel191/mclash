@@ -1835,10 +1835,20 @@ class AiShieldController {
     });
   }
 
-  void _onBackgroundLeakWatchdogTick() {
+  Future<void> _onBackgroundLeakWatchdogTick() async {
     if (_disposed || !ref.mounted) return;
-    final summary = ref.read(aiShieldLiveSummaryProvider);
+    var summary = ref.read(aiShieldLiveSummaryProvider);
     final cfg = ref.read(aiShieldConfigProvider);
+    if (summary.enabled &&
+        !summary.isRunning &&
+        !summary.isBusy &&
+        ref.read(setupActionProvider.notifier).hasRunIntent) {
+      await ref
+          .read(coreActionProvider.notifier)
+          .ensureRuntimeHealthy(reason: 'ai-shield-watchdog');
+      if (_disposed || !ref.mounted) return;
+      summary = ref.read(aiShieldLiveSummaryProvider);
+    }
     if (summary.enabled &&
         summary.isRunning &&
         !summary.isBusy &&

@@ -117,19 +117,25 @@ class HomePage extends StatelessWidget {
                     .watch(currentNavigationItemsStateProvider)
                     .value;
                 final isMobile = ref.watch(isMobileViewProvider);
+                final activePageLabel = ref.watch(currentPageLabelProvider);
                 return _HomePageView(
                   navigationItems: navigationItems,
                   pageBuilder: (_, index) {
                     final navigationItem = navigationItems[index];
                     final navigationView = navigationItem.builder(context);
+                    final isCurrentTab =
+                        navigationItem.label == activePageLabel;
                     final view = KeepScope(
                       keep: navigationItem.keep,
-                      child: isMobile
-                          ? navigationView
-                          : Navigator(
-                              pages: [MaterialPage(child: navigationView)],
-                              onDidRemovePage: (_) {},
-                            ),
+                      child: TickerMode(
+                        enabled: isCurrentTab,
+                        child: isMobile
+                            ? navigationView
+                            : Navigator(
+                                pages: [MaterialPage(child: navigationView)],
+                                onDidRemovePage: (_) {},
+                              ),
+                      ),
                     );
                     return view;
                   },

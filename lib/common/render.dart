@@ -29,6 +29,15 @@ class Render {
     );
   }
 
+  void pauseImmediate() {
+    throttler.cancel(FunctionTag.renderPause);
+    throttler.call(
+      FunctionTag.renderPause,
+      _pause,
+      duration: const Duration(milliseconds: 180),
+    );
+  }
+
   void resume() {
     throttler.cancel(FunctionTag.renderPause);
     _resume();

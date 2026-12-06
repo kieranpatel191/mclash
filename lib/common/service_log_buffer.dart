@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:fl_clash/enum/enum.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 enum ServiceLogSource {
   app('客户端'),
@@ -99,8 +103,128 @@ class ServiceLogBuffer extends ChangeNotifier {
   final int maxEntries;
   final ListQueue<ServiceLogEntry> _queue = ListQueue<ServiceLogEntry>();
   bool _notifyScheduled = false;
+  File? _persistentLogFile;
+  Future<void> _diskWriteChain = Future<void>.value();
+  static const int _maxDiskLogBytes = 512 * 1024;
 
   ServiceLogBuffer({this.maxEntries = 800});
+
+  /// Attaches a rotating redacted JSONL black-box file (`logs/mclash-runtime.jsonl`)
+  /// so pre-restart crashes, TUN drops, and auto-heal steps survive app restarts.
+  Future<void> attachDiskPersistence(
+    String homeDirPath, {
+    int hydrateLimit = 150,
+  }) async {
+    final trimmedHome = homeDirPath.trim();
+    if (trimmedHome.isEmpty) return;
+    try {
+      final logsDir = Directory(p.join(trimmedHome, 'logs'));
+      if (!await logsDir.exists()) {
+        await logsDir.create(recursive: true);
+      }
+      final file = File(p.join(logsDir.path, 'mclash-runtime.jsonl'));
+      if (hydrateLimit > 0 && await file.exists()) {
+        final rawLines = await file.readAsLines();
+        final hydrated = <ServiceLogEntry>[];
+        for (final line in rawLines.reversed) {
+          if (hydrated.length >= hydrateLimit) break;
+          final t = line.trim();
+          if (t.isEmpty) continue;
+          try {
+            final map = jsonDecode(t);
+            if (map is! Map) continue;
+            final ts = DateTime.tryParse('${map['ts'] ?? ''}');
+            final lvlName = '${map['level'] ?? 'info'}';
+            final srcName = '${map['source'] ?? 'app'}';
+            final msg = '${map['msg'] ?? ''}'.trim();
+            if (ts == null || msg.isEmpty) continue;
+            final lvl = LogLevel.values.firstWhere(
+              (e) => e.name == lvlName,
+              orElse: () => LogLevel.info,
+            );
+            final src = ServiceLogSource.values.firstWhere(
+              (e) => e.name == srcName,
+              orElse: () => classifySource(msg),
+            );
+            hydrated.add(
+              ServiceLogEntry(
+                timestamp: ts,
+                level: lvl,
+                source: src,
+                message: msg,
+              ),
+            );
+          } catch (_) {}
+        }
+        if (hydrated.isNotEmpty) {
+          final current = _queue.toList();
+          _queue.clear();
+          for (final item in hydrated.reversed) {
+            _queue.addLast(item);
+          }
+          for (final item in current) {
+            _queue.addLast(item);
+          }
+          while (_queue.length > maxEntries) {
+            _queue.removeFirst();
+          }
+          _scheduleNotify();
+        }
+      }
+      _persistentLogFile = file;
+    } catch (_) {}
+  }
+
+  bool _shouldPersistEntry(ServiceLogEntry entry) {
+    if (entry.level == LogLevel.debug) return false;
+    if (entry.isProblem) return true;
+    final m = entry.message;
+    return m.contains('[CORE-CRASH]') ||
+        m.contains('[SELF-HEAL]') ||
+        m.contains('[WATCHDOG]') ||
+        m.contains('[PRIV-') ||
+        m.contains('[TUN]') ||
+        m.contains('[SETUP]') ||
+        m.contains('[IPC]') ||
+        m.contains('Core IPC connected') ||
+        m.contains('Starting core process') ||
+        m.contains('init status') ||
+        m.contains('connectivityChanged') ||
+        m == '[APP] exit';
+  }
+
+  void _enqueueDiskWrite(ServiceLogEntry entry) {
+    final targetFile = _persistentLogFile;
+    if (targetFile == null || !_shouldPersistEntry(entry)) return;
+    final line = jsonEncode(<String, String>{
+      'ts': entry.timestamp.toIso8601String(),
+      'level': entry.level.name,
+      'source': entry.source.name,
+      'msg': redactSensitiveText(entry.message),
+    });
+    _diskWriteChain = _diskWriteChain.then((_) async {
+      try {
+        if (await targetFile.exists()) {
+          final len = await targetFile.length();
+          if (len >= _maxDiskLogBytes) {
+            final rotated = File('${targetFile.path}.1');
+            if (await rotated.exists()) {
+              await rotated.delete();
+            }
+            await targetFile.rename(rotated.path);
+          }
+        }
+        await targetFile.writeAsString(
+          '$line\n',
+          mode: FileMode.append,
+          flush: entry.isProblem,
+        );
+      } catch (_) {}
+    });
+  }
+
+  @visibleForTesting
+  Future<void> flushDiskWritesForTest() => _diskWriteChain;
 
   List<ServiceLogEntry> get entries => List<ServiceLogEntry>.unmodifiable(_queue);
 
@@ -123,6 +247,10 @@ class ServiceLogBuffer extends ChangeNotifier {
   }) {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return;
+    if (level == LogLevel.debug &&
+        trimmed.startsWith('[TUN] Auto detect interface for ')) {
+      return;
+    }
     final resolvedSource = source ?? classifySource(trimmed);
     final entry = ServiceLogEntry(
       timestamp: timestamp ?? DateTime.now(),
@@ -134,6 +262,7 @@ class ServiceLogBuffer extends ChangeNotifier {
     while (_queue.length > maxEntries) {
       _queue.removeFirst();
     }
+    _enqueueDiskWrite(entry);
     _scheduleNotify();
   }
 
@@ -174,6 +303,9 @@ class ServiceLogBuffer extends ChangeNotifier {
         lower.contains('before ipc connection') ||
         lower.contains('flclashsocket')) {
       return ServiceLogSource.ipc;
+    }
+    if (text.contains('[WATCHDOG]') || text.contains('[SELF-HEAL]')) {
+      return ServiceLogSource.core;
     }
     if (text.contains('[ai-shield]') ||
         text.contains('AI 护航') ||

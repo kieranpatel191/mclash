@@ -416,8 +416,31 @@ class _MclashMasterConnectionHeroState
         ? BeginnerHomeMode.deep
         : BeginnerHomeMode.daily;
     _controller = AnimationController(vsync: this, duration: _idlePeriod)
-      ..addListener(_tickPresence)
-      ..repeat();
+      ..addListener(_tickPresence);
+    ambientMotionActiveNotifier.addListener(_onAmbientMotionChanged);
+    _onAmbientMotionChanged();
+  }
+
+  bool get _hasUnsettledPresence {
+    for (final scene in _lanePresence.keys) {
+      final target = (_laneTarget[scene] ?? false) ? 1.0 : 0.0;
+      if ((_lanePresence[scene]! - target).abs() >= 0.004) {
+        return true;
+      }
+    }
+    final wTarget = _waterlineTarget ? 1.0 : 0.0;
+    return (_waterlinePresence - wTarget).abs() >= 0.004;
+  }
+
+  void _onAmbientMotionChanged() {
+    if (!mounted) return;
+    if (ambientMotionActiveNotifier.value || _hasUnsettledPresence) {
+      if (!_controller.isAnimating) {
+        _controller.repeat();
+      }
+    } else if (_controller.isAnimating) {
+      _controller.stop();
+    }
   }
 
   void _tickPresence() {
@@ -450,12 +473,23 @@ class _MclashMasterConnectionHeroState
     if (changed && mounted) {
       setState(() {});
     }
+    if (!ambientMotionActiveNotifier.value && !_hasUnsettledPresence) {
+      _controller.stop();
+    }
   }
 
   void _syncLaneTargets({required bool ai, required bool streaming}) {
-    if (_laneTarget[LaneScene.ai] != ai) _laneTarget[LaneScene.ai] = ai;
+    var updated = false;
+    if (_laneTarget[LaneScene.ai] != ai) {
+      _laneTarget[LaneScene.ai] = ai;
+      updated = true;
+    }
     if (_laneTarget[LaneScene.streaming] != streaming) {
       _laneTarget[LaneScene.streaming] = streaming;
+      updated = true;
+    }
+    if (updated && !_controller.isAnimating) {
+      _controller.repeat();
     }
   }
 
@@ -479,6 +513,7 @@ class _MclashMasterConnectionHeroState
 
   @override
   void dispose() {
+    ambientMotionActiveNotifier.removeListener(_onAmbientMotionChanged);
     _controller.removeListener(_tickPresence);
     _controller.dispose();
     super.dispose();

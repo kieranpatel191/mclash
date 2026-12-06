@@ -113,6 +113,9 @@ class GlobalState {
       );
       final lastHealedBuild = await preferences.getSelfHealedBuild();
       final homeDir = await appPath.homeDirPath;
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        await serviceLogBuffer.attachDiskPersistence(homeDir);
+      }
       final selfHeal = await UpgradeSelfHeal.runIfNeeded(
         currentBuildNumber: currentBuild,
         lastSelfHealedBuild: lastHealedBuild,

@@ -15,6 +15,8 @@ import 'window.dart';
 
 class Tray {
   static Tray? _instance;
+  String? _lastTrayTitle;
+  DateTime? _lastTrayTitleAt;
 
   Tray._internal();
 
@@ -210,11 +212,22 @@ class Tray {
     if (!system.isMacOS) {
       return;
     }
-    if (!showTrayTitle) {
-      await trayManager.setTitle('');
-    } else {
-      await trayManager.setTitle(traffic.trayTitle);
+    final nextTitle = showTrayTitle ? traffic.trayTitle : '';
+    if (nextTitle == _lastTrayTitle) {
+      return;
     }
+    final now = DateTime.now();
+    if (nextTitle.isNotEmpty &&
+        _lastTrayTitle != null &&
+        _lastTrayTitle!.isNotEmpty &&
+        _lastTrayTitleAt != null &&
+        now.difference(_lastTrayTitleAt!) <
+            const Duration(milliseconds: 1850)) {
+      return;
+    }
+    _lastTrayTitle = nextTitle;
+    _lastTrayTitleAt = now;
+    await trayManager.setTitle(nextTitle);
   }
 
   Future<void> _copyEnv(int port) async {

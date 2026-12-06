@@ -26,6 +26,38 @@ String _secureRandomHex(int byteLength) {
 
 String _buildPrivateUnixSocketPath() {
   final token = _secureRandomHex(12);
+  if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+    try {
+      String? baseDir;
+      final home = Platform.environment['HOME']?.trim() ?? '';
+      final xdgRuntime = Platform.environment['XDG_RUNTIME_DIR']?.trim() ?? '';
+      if (Platform.isMacOS && home.isNotEmpty) {
+        // Store IPC socket under ~/Library/Caches/mclash (mode 0700) rather than
+        // DARWIN_USER_TEMP_DIR (/var/folders/.../T), which macOS dirhelper sweeps
+        // after multi-hour idle mtime across overnight sleep/wake cycles.
+        baseDir = '$home/Library/Caches/mclash';
+      } else if (Platform.isLinux) {
+        if (xdgRuntime.isNotEmpty) {
+          baseDir = '$xdgRuntime/mclash';
+        } else if (home.isNotEmpty) {
+          baseDir = '$home/.cache/mclash';
+        }
+      }
+      if (baseDir != null) {
+        final candidate = '$baseDir/mc_$token.sock';
+        // POSIX / XNU sun_path cap is 104 bytes; keep comfortable headroom.
+        if (candidate.codeUnits.length <= 96) {
+          final dir = Directory(baseDir);
+          if (!dir.existsSync()) {
+            dir.createSync(recursive: true);
+          }
+          Process.runSync('/bin/chmod', ['700', baseDir]);
+          _sweepStalePrivateSockets(dir, keepName: 'mc_$token.sock');
+          return candidate;
+        }
+      }
+    } catch (_) {}
+  }
   try {
     final sysTmp = Directory.systemTemp.path;
     final candidate = '$sysTmp/mc_$token.sock';
@@ -35,6 +67,27 @@ String _buildPrivateUnixSocketPath() {
     }
   } catch (_) {}
   return '/tmp/mc_$token.sock';
+}
+
+void _sweepStalePrivateSockets(Directory dir, {required String keepName}) {
+  try {
+    final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+    for (final entity in dir.listSync(followLinks: false)) {
+      final base = entity.uri.pathSegments.lastWhere(
+        (s) => s.isNotEmpty,
+        orElse: () => '',
+      );
+      if (base == keepName || !base.startsWith('mc_') || !base.endsWith('.sock')) {
+        continue;
+      }
+      final stat = entity.statSync();
+      if (stat.modified.isBefore(cutoff)) {
+        try {
+          entity.deleteSync();
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
 }
 
 const packageName = 'com.follow.clash';

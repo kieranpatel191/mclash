@@ -91,6 +91,7 @@ class Requests extends _$Requests with AutoDisposeNotifierMixin {
   }
 
   void addRequest(TrackerInfo value) {
+    if (state.maxLength <= 0) return;
     this.value = state.copyWith()..add(value);
   }
 }

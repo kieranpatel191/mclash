@@ -1,5 +1,5 @@
-0.9.22：根治 Windows 特权服务单点故障（SCM 秒级自动拉起 + 免 UAC 静默自愈重连 + 内核级 WFP 防直连守卫，即使服务或内核被强制终止亦零字节外泄），并彻底修复 GitHub Issues #2 / #3 / #4（Debug 构建误杀系统服务、Windows CLI `--home` 沙盒污染真实 `%APPDATA%`、规则模式向代理海外 DNS 混入国内解析器导致地域暴露）。
-1. 终结 Windows `MclashHelperService` 单点故障：安装包与提权脚本同步配置 `sc failure` 秒级重启 + `failureflag 1`（覆盖 `TerminateProcess` 异常退出）+ 最小权限服务唤醒 SDDL，配合 `CoreManager` 静默等待重连，彻底消除崩溃后 20 分钟断网裸奔与 UAC 弹窗打断。
-2. 新增 Windows 内核态 WFP 防直连守卫（`Mclash AI Fail-Closed Guard`）：开启深度代理与自动断网保护后，在物理网卡层面对 Antigravity / `language_server` / Claude / Codex / Cursor / Windsurf 出站公网流量挂载内核级兜底阻断（放行虚拟网卡、环回专口与局域网），即便内核与守护进程同时被强杀，AI 客户端亦绝不回落家宽直连；主动关闭代理或退出应用时毫秒级自动卸载。
-3. 修复 GitHub Issue #2 与 #3：Windows Debug 构建按仓库路径精准回收工作区内调试进程，绝不误杀已安装的系统服务；`mclash-agent` 在 `--home` 沙盒模式下严格隔离 Windows `APPDATA` 并内置宿主机防写哨兵，绝不污染真实订阅与缓存。
-4. 修复 GitHub Issue #4：规则模式下若订阅已配置显式走代理的海外 DoH（`#节点组`）或 `respect-rules: true`，不再向通用 `dns.nameserver` 混入国内 DNS，改为通过 `nameserver-policy` 定向解析国内直连域名，彻底杜绝通用海外域名 DNS/EDNS 地域暴露。
+0.9.23：根治长时睡眠/合盖唤醒后代理与 AI 护航意外断连的「四连环多米诺故障」，隔离内核控制面与高频遥测流、迁移防清理 IPC 套接字、锁死自愈运行意图并新增全链路守护探针，同时将后台空闲 CPU 占用从 ~60% 降至 <1.5%。
+1. 内核控制面与高频遥测彻底解耦（Go + Rust 双端）：为 `core/server.go` 建立独立非阻塞异步遥测队列（`cap=256` 满载丢弃旧遥测而不阻塞控制流）、唤醒洪峰连接通知限流（`<=80/s`）、`512 KB` Unix 套接字缓冲与 `0` 字节写超时不断连保护，彻底杜绝 UI 渲染繁忙反压撑爆 `8 KB` 缓冲导致 `utun` 隧道自杀。
+2. 防系统清理 IPC 通道与特权内核二次握手重试：将 macOS/Linux IPC 套接字从易被系统 `dirhelper` 定时清扫的 `/var/folders/.../T/` 迁移至 `0700` 权限的 `~/Library/Caches/mclash/`，每次拉起前自动校验磁盘节点，并对非签名类瞬态握手异常先重建监听重试特权内核，避免误降级丢失虚拟网卡权限。
+3. 不可磨灭的运行意图锁与四维自愈守护（`ensureRuntimeHealthy`）：新增 `runPreservingIntent` 杜绝首次重连抖动抹除 `_desiredStart`，将崩溃重连扩展至 6 级退避（覆盖 ~74 秒唤醒窗口），并在系统唤醒、网络切换、窗口恢复及 45 秒后台心跳中自动巡检并无感修复内核连接、IPC 心跳、`utun` 虚拟网卡与 `:27890` AI 专口。
+4. 后台静默降耗与脱敏黑匣子日志：失焦/最小化至托盘时自动冻结全屏焦散光影与后台页签 Ticker、去重托盘栏每秒刷新（托盘空闲 CPU 由 `~60%` 降至 `0.2%–1.1%`），并新增 `512 KB` 自动轮转的脱敏运行黑匣子日志（`logs/mclash-runtime.jsonl`）。

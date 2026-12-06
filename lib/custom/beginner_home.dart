@@ -2752,11 +2752,25 @@ class _MclashCausticsState extends State<_MclashCaustics>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 11),
-    )..repeat();
+    );
+    ambientMotionActiveNotifier.addListener(_syncAmbientState);
+    _syncAmbientState();
+  }
+
+  void _syncAmbientState() {
+    if (!mounted) return;
+    if (ambientMotionActiveNotifier.value) {
+      if (!_controller.isAnimating) {
+        _controller.repeat();
+      }
+    } else if (_controller.isAnimating) {
+      _controller.stop();
+    }
   }
 
   @override
   void dispose() {
+    ambientMotionActiveNotifier.removeListener(_syncAmbientState);
     _controller.dispose();
     super.dispose();
   }
@@ -2770,9 +2784,10 @@ class _MclashCausticsState extends State<_MclashCaustics>
     return AnimatedBuilder(
       animation: listenable,
       builder: (_, _) {
+        final quantized = (listenable.value * 120).round() / 120.0;
         return CustomPaint(
           painter: _MclashCausticsPainter(
-            progress: listenable.value,
+            progress: quantized,
             glow: widget.theme.glow,
             aqua: widget.theme.aqua,
           ),

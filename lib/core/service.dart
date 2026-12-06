@@ -22,10 +22,12 @@ class CoreService extends CoreHandlerInterface {
   late final CoreProcessStarter _startProcess;
   late final Future<String> Function({bool preferPrivileged}) _resolveExecutable;
   late final String Function() _resolveBundledPath;
+  late final Future<void> Function()? _ensureTransportReady;
 
   Future<bool>? _pendingShutdown;
   Future<void>? _pendingStart;
   bool _suppressDisconnectCrash = false;
+  bool _listenerResetDuringShutdown = false;
 
   final Map<String, Completer> _callbackCompleterMap = {};
 
@@ -87,6 +89,7 @@ class CoreService extends CoreHandlerInterface {
     _transport = IPCCoreTransport(
       address: system.isWindows ? windowsPipeName : unixSocketPath,
     );
+    _ensureTransportReady = () => _transport.ensureListenerReady();
     _initServer();
   }
 
@@ -97,11 +100,13 @@ class CoreService extends CoreHandlerInterface {
     CoreProcessStarter? processStarter,
     Future<String> Function({bool preferPrivileged})? resolveExecutable,
     String Function()? resolveBundledPath,
+    Future<void> Function()? ensureTransportReady,
     bool verifyPrivilegedHandshake = false,
   }) : _startProcess = processStarter ?? Process.start,
        _resolveExecutable =
            resolveExecutable ?? system.getCoreExecutablePath,
        _resolveBundledPath = resolveBundledPath ?? (() => appPath.corePath),
+       _ensureTransportReady = ensureTransportReady,
        _verifyPrivilegedHandshake = verifyPrivilegedHandshake {
     _transport = transport;
     _process = process;
@@ -235,26 +240,57 @@ class CoreService extends CoreHandlerInterface {
       final preferredExecutable = await _resolveExecutable(
         preferPrivileged: !_skipPrivilegedHelper,
       );
+      await _ensureTransportReady?.call();
       try {
         await _spawnAndAwaitIpc(preferredExecutable);
         if (preferredExecutable == MacosCoreHelper.installedPath) {
           _lastPrivilegedStartError = null;
         }
       } catch (e) {
+        var effectiveError = e;
         final triedPrivileged =
             system.isMacOS &&
             preferredExecutable == MacosCoreHelper.installedPath &&
             preferredExecutable != bundledPath;
         if (triedPrivileged) {
-          _lastPrivilegedStartError = e.toString();
+          final errText = e.toString();
+          final isHardAuthRejection =
+              errText.contains(': 78') || errText.contains('[PRIV-AUTH]');
+          // If the privileged helper failed due to a transient IPC/socket hiccup
+          // (not an explicit exit(78) code-signing rejection), rebuild the IPC
+          // listener first and retry the privileged helper once before downgrading!
+          var listenerAlreadyReset = false;
+          if (!isHardAuthRejection) {
+            commonPrint.log(
+              '[PRIV-RETRY] 特权内核首次握手未就绪 ($e)，正在重建 IPC 通道并重试特权启动…',
+              logLevel: LogLevel.warning,
+            );
+            await shutdown(false);
+            try {
+              if (!_listenerResetDuringShutdown) {
+                await _transport.resetListener();
+              }
+              await _ensureTransportReady?.call();
+              listenerAlreadyReset = true;
+              await _spawnAndAwaitIpc(preferredExecutable);
+              _lastPrivilegedStartError = null;
+              return;
+            } catch (retryErr) {
+              effectiveError = retryErr;
+              listenerAlreadyReset = false;
+            }
+          }
+          _lastPrivilegedStartError = effectiveError.toString();
           _skipPrivilegedHelper = true;
           commonPrint.log(
-            '[PRIV-FALLBACK] 特权内核启动失败 ($preferredExecutable)，自动切换包内标准内核保活日常连接: $e',
+            '[PRIV-FALLBACK] 特权内核启动失败 ($preferredExecutable)，自动切换包内标准内核保活日常连接: $effectiveError',
             logLevel: LogLevel.error,
           );
           await shutdown(false);
           try {
-            await _transport.resetListener();
+            if (!listenerAlreadyReset && !_listenerResetDuringShutdown) {
+              await _transport.resetListener();
+            }
             await _spawnAndAwaitIpc(bundledPath);
             return;
           } catch (fallbackErr) {
@@ -268,7 +304,7 @@ class CoreService extends CoreHandlerInterface {
           }
         }
         commonPrint.log(
-          'Failed to start core process ($preferredExecutable): $e',
+          'Failed to start core process ($preferredExecutable): $effectiveError',
           logLevel: LogLevel.error,
         );
         await shutdown(false);
@@ -387,6 +423,7 @@ class CoreService extends CoreHandlerInterface {
   Future<bool> _shutdown() async {
     final prevSuppress = _suppressDisconnectCrash;
     _suppressDisconnectCrash = true;
+    _listenerResetDuringShutdown = false;
     try {
       final process = _process;
       final activeExec = _activeExecutablePath;
@@ -446,10 +483,15 @@ class CoreService extends CoreHandlerInterface {
           _clearCompleter();
           try {
             await _transport.resetListener();
+            _listenerResetDuringShutdown = true;
           } catch (_) {}
         } else {
           _transport.disconnected();
           _clearCompleter();
+          try {
+            await _transport.resetListener();
+            _listenerResetDuringShutdown = true;
+          } catch (_) {}
         }
       } else {
         _transport.disconnected();

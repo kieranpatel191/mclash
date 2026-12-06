@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/custom/custom.dart';
@@ -83,12 +84,29 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
     commonPrint.log('$state');
     if (state == AppLifecycleState.resumed) {
       permissions.check();
-      render?.resume();
+      if (!system.isDesktop || (window?.isCurrentlyVisible ?? true)) {
+        render?.resume();
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final ref = globalState.container;
         ref.read(setupActionProvider.notifier).tryCheckIp();
         if (system.isAndroid) {
           ref.read(coreActionProvider.notifier).tryStartCore();
+        } else if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+          Future<void>.delayed(const Duration(milliseconds: 600), () {
+            unawaited(
+              ref
+                  .read(coreActionProvider.notifier)
+                  .ensureRuntimeHealthy(reason: 'lifecycle-resumed'),
+            );
+          });
+          Future<void>.delayed(const Duration(milliseconds: 6500), () {
+            unawaited(
+              ref
+                  .read(coreActionProvider.notifier)
+                  .ensureRuntimeHealthy(reason: 'lifecycle-resumed-settle'),
+            );
+          });
         }
       });
     }
@@ -103,7 +121,9 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
   Widget build(BuildContext context) {
     return Listener(
       onPointerHover: (_) {
-        render?.resume();
+        if (!system.isDesktop || (window?.isCurrentlyVisible ?? true)) {
+          render?.resume();
+        }
       },
       child: widget.child,
     );

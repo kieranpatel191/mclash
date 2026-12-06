@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fl_clash/common/window.dart' show ambientMotionActiveNotifier;
 import 'package:fl_clash/custom/ai_shield/ai_shield_models.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_sidecar_stub.dart';
@@ -1108,12 +1109,24 @@ class _LiveWaterConduitState extends State<_LiveWaterConduit>
   void initState() {
     super.initState();
     _controller = AnimationController(vsync: this, duration: _period);
+    ambientMotionActiveNotifier.addListener(_syncConduitTicker);
+    _syncConduitTicker();
+  }
+
+  void _syncConduitTicker() {
+    if (!mounted) return;
     if (!Platform.environment.containsKey('FLUTTER_TEST') &&
+        ambientMotionActiveNotifier.value &&
         widget.active &&
         !widget.circuitBroken) {
-      _controller.repeat();
+      if (!_controller.isAnimating) {
+        _controller.repeat();
+      }
     } else {
-      _controller.value = 0.25;
+      _controller.stop();
+      if (!widget.active || widget.circuitBroken) {
+        _controller.value = 0.25;
+      }
     }
   }
 
@@ -1123,18 +1136,13 @@ class _LiveWaterConduitState extends State<_LiveWaterConduit>
     if (oldWidget.active != widget.active ||
         oldWidget.circuitBroken != widget.circuitBroken) {
       _controller.duration = _period;
-      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
-        if (!widget.active || widget.circuitBroken) {
-          _controller.stop();
-        } else if (!_controller.isAnimating) {
-          _controller.repeat();
-        }
-      }
+      _syncConduitTicker();
     }
   }
 
   @override
   void dispose() {
+    ambientMotionActiveNotifier.removeListener(_syncConduitTicker);
     _controller.dispose();
     super.dispose();
   }
@@ -1152,9 +1160,10 @@ class _LiveWaterConduitState extends State<_LiveWaterConduit>
         child: AnimatedBuilder(
           animation: listenable,
           builder: (context, _) {
+            final q = (listenable.value * 140).round() / 140.0;
             return CustomPaint(
               painter: _WaterConduitPainter(
-                progress: (listenable.value + widget.phaseOffset) % 1.0,
+                progress: (q + widget.phaseOffset) % 1.0,
                 active: widget.active,
                 circuitBroken: widget.circuitBroken,
                 theme: widget.theme,

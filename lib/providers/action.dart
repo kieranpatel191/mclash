@@ -31,6 +31,8 @@ part 'generated/action.g.dart';
 
 @Riverpod(keepAlive: true)
 class CommonAction extends _$CommonAction {
+  int _backgroundTrafficTick = 0;
+
   @override
   void build() {}
 
@@ -59,6 +61,12 @@ class CommonAction extends _$CommonAction {
   void updateRunTime() {
     final startTime = ref.read(setupActionProvider.notifier).startTime;
     if (startTime != null) {
+      if (!Platform.environment.containsKey('FLUTTER_TEST') &&
+          system.isDesktop &&
+          !(window?.isCurrentlyVisible ?? true) &&
+          ref.read(runTimeProvider) != null) {
+        return;
+      }
       final startTimeStamp = startTime.millisecondsSinceEpoch;
       final nowTimeStamp = DateTime.now().millisecondsSinceEpoch;
       ref.read(runTimeProvider.notifier).value = nowTimeStamp - startTimeStamp;
@@ -68,13 +76,28 @@ class CommonAction extends _$CommonAction {
   }
 
   Future<void> updateTraffic() async {
+    final isHiddenDesktop =
+        !Platform.environment.containsKey('FLUTTER_TEST') &&
+        system.isDesktop &&
+        !(window?.isCurrentlyVisible ?? true);
+    if (isHiddenDesktop) {
+      if (!ref.read(appSettingProvider).showTrayTitle) {
+        return;
+      }
+      _backgroundTrafficTick++;
+      if (_backgroundTrafficTick.isOdd) {
+        return;
+      }
+    }
     final onlyStatisticsProxy = ref.read(
       appSettingProvider.select((state) => state.onlyStatisticsProxy),
     );
     final traffic = await coreController.getTraffic(onlyStatisticsProxy);
     ref.read(trafficsProvider.notifier).addTraffic(traffic);
-    ref.read(totalTrafficProvider.notifier).value = await coreController
-        .getTotalTraffic(onlyStatisticsProxy);
+    if (!isHiddenDesktop) {
+      ref.read(totalTrafficProvider.notifier).value = await coreController
+          .getTotalTraffic(onlyStatisticsProxy);
+    }
   }
 
   Future<void> autoCheckUpdate() async {
@@ -172,9 +195,22 @@ class SetupAction extends _$SetupAction {
   String? _lastSetupError;
   int _runGeneration = 0;
   int _modeGeneration = 0;
+  int _preserveRunIntentDepth = 0;
   Future<void> _listenerTail = Future.value();
 
   String? get lastSetupError => _lastSetupError;
+  bool get isPreservingRunIntent => _preserveRunIntentDepth > 0;
+  bool get hasActiveStatusTransaction =>
+      _activeStatusUpdates > 0 || _pendingSetup != null;
+
+  Future<T> runPreservingIntent<T>(Future<T> Function() action) async {
+    _preserveRunIntentDepth++;
+    try {
+      return await action();
+    } finally {
+      _preserveRunIntentDepth--;
+    }
+  }
 
   void setRunIntent(bool start) {
     _desiredStart = start;
@@ -257,7 +293,15 @@ class SetupAction extends _$SetupAction {
     ref.read(commonActionProvider.notifier).updateRunTime();
     ref.read(commonActionProvider.notifier).updateTraffic();
     _updateTimer?.cancel();
-    _updateTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    ref.onDispose(() {
+      _updateTimer?.cancel();
+      _updateTimer = null;
+    });
+    _updateTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!ref.mounted) {
+        timer.cancel();
+        return;
+      }
       ref.read(commonActionProvider.notifier).updateRunTime();
       ref.read(commonActionProvider.notifier).updateTraffic();
     });
@@ -497,6 +541,7 @@ class SetupAction extends _$SetupAction {
 
   Future<bool> _performUpdateStatus(bool isStart, {bool isInit = false}) async {
     final wasStarted = this.isStart;
+    final keepIntentOnFailure = wasStarted || isPreservingRunIntent;
     setRunIntent(isStart);
     if (isStart) {
       if (!isInit) {
@@ -504,11 +549,11 @@ class SetupAction extends _$SetupAction {
             .read(coreActionProvider.notifier)
             .tryStartCore(true);
         if (res != null) {
-          if (!res && !wasStarted) _desiredStart = false;
+          if (!res && !keepIntentOnFailure) _desiredStart = false;
           return res;
         }
         if (!ref.read(initProvider)) {
-          if (!wasStarted) _desiredStart = false;
+          if (!keepIntentOnFailure) _desiredStart = false;
           return false;
         }
       } else {
@@ -537,12 +582,14 @@ class SetupAction extends _$SetupAction {
       // 启动前自动检测主混合端口（:7890）、AI 专口（:27890）以及外部虚拟网卡（198.18.0.x）：
       // 若本机已运行 Clash Verge 等其他代理客户端，自动避让冲突端口并优雅降级至无冲突并存模式，
       // 杜绝双虚拟网卡抢路由断网或监听器 bind 冲突导致启动失败。
-      if (!wasStarted && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      if (!wasStarted &&
+          !isPreservingRunIntent &&
+          !Platform.environment.containsKey('FLUTTER_TEST')) {
         await reconcileStartupHostConflicts();
       }
       final applied = await applyProfileChecked(force: true, silence: !isInit);
       if (!applied || !_desiredStart) {
-        if (!applied && !wasStarted) _desiredStart = false;
+        if (!applied && !keepIntentOnFailure) _desiredStart = false;
         return false;
       }
       // If an inner privilege-escalation restart inside applyProfileChecked already
@@ -552,7 +599,7 @@ class SetupAction extends _$SetupAction {
         return true;
       }
       final started = await _handleStart();
-      if (!started && !wasStarted) _desiredStart = false;
+      if (!started && !keepIntentOnFailure) _desiredStart = false;
       return started;
     } else {
       await handleStop();
@@ -1573,6 +1620,7 @@ class CoreAction extends _$CoreAction {
   CoreController get _core => _injectedCore ?? coreController;
   Future<bool>? _pendingRestart;
   Future<bool>? _pendingConnection;
+  Future<bool>? _pendingHealthCheck;
 
   CoreAction({CoreController? core}) : _injectedCore = core;
 
@@ -1694,6 +1742,184 @@ class CoreAction extends _$CoreAction {
 
   void handleCoreDisconnected() {
     ref.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
+  }
+
+  static Future<bool> _defaultTunInterfaceAlive() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        includeLoopback: false,
+        includeLinkLocal: false,
+      );
+      for (final nic in interfaces) {
+        final lower = nic.name.toLowerCase();
+        if (lower == 'mclash' || lower.contains('mclash')) {
+          return true;
+        }
+        final hasFakeIp = nic.addresses.any(
+          (a) =>
+              a.type == InternetAddressType.IPv4 &&
+              a.address.startsWith('198.18.'),
+        );
+        if (hasFakeIp) return true;
+      }
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<bool> _defaultLocalTcpPortAlive(int port) async {
+    Socket? sock;
+    try {
+      sock = await Socket.connect(
+        '127.0.0.1',
+        port,
+        timeout: const Duration(milliseconds: 900),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      sock?.destroy();
+    }
+  }
+
+  /// End-to-end runtime liveness & self-heal reconciler across macOS/Windows
+  /// sleep/wake, network transitions, background timers, and silent TUN/IPC drops.
+  Future<bool> ensureRuntimeHealthy({
+    required String reason,
+    bool allowInTest = false,
+    Future<bool> Function()? tunInterfaceAliveChecker,
+    Future<bool> Function(int port)? localPortAliveChecker,
+  }) {
+    if (!allowInTest && Platform.environment.containsKey('FLUTTER_TEST')) {
+      return Future<bool>.value(true);
+    }
+    return _pendingHealthCheck ??= _performRuntimeHealthCheck(
+      reason: reason,
+      tunInterfaceAliveChecker: tunInterfaceAliveChecker,
+      localPortAliveChecker: localPortAliveChecker,
+    ).whenComplete(() => _pendingHealthCheck = null);
+  }
+
+  Future<bool> _performRuntimeHealthCheck({
+    required String reason,
+    Future<bool> Function()? tunInterfaceAliveChecker,
+    Future<bool> Function(int port)? localPortAliveChecker,
+  }) async {
+    final setup = ref.read(setupActionProvider.notifier);
+    if (!setup.hasRunIntent) return true;
+    if (ref.read(inPrivilegeEscalationProvider) ||
+        ref.read(suspendProvider) ||
+        setup.hasActiveStatusTransaction ||
+        _pendingRestart != null) {
+      return true;
+    }
+
+    // 1. Disconnected core or dropped start state despite active run intent
+    if (ref.read(coreStatusProvider) != CoreStatus.connected ||
+        !ref.read(isStartProvider)) {
+      commonPrint.log(
+        '[WATCHDOG] 检测到运行意图在线但代理未就绪 ($reason)，正在自动重连恢复…',
+        logLevel: LogLevel.warning,
+      );
+      _core.preparePrivilegedAttempt();
+      final ok = await setup.runPreservingIntent(() => restartCore(true));
+      if (ok && ref.read(isStartProvider)) {
+        _reactivateSmartProxyAfterHeal();
+      }
+      return ok;
+    }
+
+    // 2. Desktop IPC control-plane heartbeat check
+    if (system.isDesktop) {
+      final ipcAlive = await _core.isInit;
+      if (!setup.hasRunIntent) return true;
+      if (!ipcAlive) {
+        commonPrint.log(
+          '[WATCHDOG] 内核 IPC 心跳探活未响应 ($reason)，正在执行热自愈重启…',
+          logLevel: LogLevel.warning,
+        );
+        _core.preparePrivilegedAttempt();
+        final ok = await setup.runPreservingIntent(() => restartCore(true));
+        if (ok && ref.read(isStartProvider)) {
+          _reactivateSmartProxyAfterHeal();
+        }
+        return ok;
+      }
+    }
+
+    // 3. Desktop TUN virtual interface attachment check (e.g. utun dropped on sleep/wake)
+    if (system.isDesktop &&
+        ref.read(realTunEnableProvider) &&
+        ref.read(patchClashConfigProvider).tun.enable) {
+      final checkTun = tunInterfaceAliveChecker ?? _defaultTunInterfaceAlive;
+      if (!await checkTun()) {
+        commonPrint.log(
+          '[WATCHDOG] 检测到虚拟网卡隧道脱落 ($reason)，正在无感重建 TUN 隧道…',
+          logLevel: LogLevel.warning,
+        );
+        _core.preparePrivilegedAttempt();
+        final reapplied = await setup.runPreservingIntent(
+          () => setup.applyProfileChecked(force: true, silence: true),
+        );
+        final restartedListener = reapplied && await _core.startListener();
+        if (!restartedListener || !await checkTun()) {
+          final ok = await setup.runPreservingIntent(() => restartCore(true));
+          if (ok && ref.read(isStartProvider)) {
+            _reactivateSmartProxyAfterHeal();
+          }
+          return ok;
+        }
+      }
+    }
+
+    // 4. AI Shield dedicated local ingress port (:27890) liveness check
+    if (system.isDesktop) {
+      final aiSummary = ref.read(aiShieldLiveSummaryProvider);
+      if (aiSummary.enabled &&
+          aiSummary.dedicatedIngressEnabled &&
+          !aiSummary.isBusy) {
+        final checkPort = localPortAliveChecker ?? _defaultLocalTcpPortAlive;
+        if (!await checkPort(aiSummary.dedicatedPort)) {
+          commonPrint.log(
+            '[WATCHDOG] 检测到 AI 护航专口 :${aiSummary.dedicatedPort} 未就绪 ($reason)，正在自动恢复监听…',
+            logLevel: LogLevel.warning,
+          );
+          final reapplied = await setup.runPreservingIntent(
+            () => setup.applyProfileChecked(force: true, silence: true),
+          );
+          if (reapplied) {
+            await _core.startListener();
+          }
+          if (!await checkPort(aiSummary.dedicatedPort)) {
+            final ok = await setup.runPreservingIntent(() => restartCore(true));
+            if (ok && ref.read(isStartProvider)) {
+              _reactivateSmartProxyAfterHeal();
+            }
+            return ok;
+          }
+        }
+      }
+    }
+
+    return ref.read(isStartProvider) &&
+        ref.read(coreStatusProvider) == CoreStatus.connected;
+  }
+
+  void _reactivateSmartProxyAfterHeal() {
+    final pid = ref.read(currentProfileIdProvider);
+    if (pid == null) return;
+    final homeProps = ref.read(beginnerHomeProvider);
+    final preset = homeProps.profiles['$pid'];
+    final isDeep = ref.read(realTunEnableProvider);
+    final target = isDeep ? preset?.deep : preset?.daily;
+    if (target != null) {
+      ref.read(smartProxyProbeControllerProvider).activate(
+            isDeep ? SmartProxyPolicy.deep : SmartProxyPolicy.daily,
+            target,
+          );
+    }
   }
 }
 

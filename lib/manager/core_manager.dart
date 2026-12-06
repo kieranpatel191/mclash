@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
@@ -26,6 +29,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     with CoreEventListener {
   final List<DateTime> _recentAutoHealAttempts = <DateTime>[];
   bool _autoHealing = false;
+  Timer? _runtimeWatchdogTimer;
   @override
   Widget build(BuildContext context) {
     return widget.child;
@@ -35,6 +39,19 @@ class _CoreContainerState extends ConsumerState<CoreManager>
   void initState() {
     super.initState();
     coreEventManager.addListener(this);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      _runtimeWatchdogTimer = Timer.periodic(
+        const Duration(seconds: 45),
+        (_) {
+          if (!mounted || _autoHealing) return;
+          unawaited(
+            ref
+                .read(coreActionProvider.notifier)
+                .ensureRuntimeHealthy(reason: 'periodic-45s'),
+          );
+        },
+      );
+    }
     ref.listenManual(currentProfileIdProvider, (prev, next) {
       if (prev != next) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -143,6 +160,8 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   Future<void> dispose() async {
+    _runtimeWatchdogTimer?.cancel();
+    _runtimeWatchdogTimer = null;
     coreEventManager.removeListener(this);
     super.dispose();
   }
@@ -214,20 +233,22 @@ class _CoreContainerState extends ConsumerState<CoreManager>
           _recentAutoHealAttempts.removeWhere(
             (t) => now.difference(t) > const Duration(minutes: 5),
           );
-          if (_recentAutoHealAttempts.length >= 4) {
+          if (_recentAutoHealAttempts.length >= 6) {
             break;
           }
           _recentAutoHealAttempts.add(now);
           final attemptIndex = _recentAutoHealAttempts.length;
           commonPrint.log(
-            '[SELF-HEAL] 正在执行有界内核自动自愈恢复 (第 $attemptIndex/4 次)…',
+            '[SELF-HEAL] 正在执行有界内核自动自愈恢复 (第 $attemptIndex/6 次)…',
             logLevel: LogLevel.warning,
           );
           final backoffMs = switch (attemptIndex) {
             1 => 1200,
-            2 => 2200,
-            3 => 3500,
-            _ => 5000,
+            2 => 2500,
+            3 => 5000,
+            4 => 10000,
+            5 => 20000,
+            _ => 35000,
           };
           await Future<void>.delayed(Duration(milliseconds: backoffMs));
           // Abort auto-heal only if user explicitly cancelled run intent.
@@ -244,9 +265,9 @@ class _CoreContainerState extends ConsumerState<CoreManager>
           if (!mounted || !setupNotifier.hasRunIntent) {
             return;
           }
-          final recovered = await ref
-              .read(coreActionProvider.notifier)
-              .restartCore(true);
+          final recovered = await setupNotifier.runPreservingIntent(
+            () => ref.read(coreActionProvider.notifier).restartCore(true),
+          );
           if (recovered && ref.read(isStartProvider)) {
             _reconcileWindowsWfpGuard(force: true);
             commonPrint.log('[SELF-HEAL] 内核与代理服务已自动恢复在线');

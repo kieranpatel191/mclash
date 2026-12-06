@@ -40,6 +40,8 @@ var (
 	logMu             sync.Mutex
 	logSubscriber     observable.Subscription[log.Event]
 	userLogActive     atomic.Bool
+	reqWindowSec      atomic.Int64
+	reqWindowCount    atomic.Int64
 )
 
 func handleInitClash(paramsString string) bool {
@@ -687,6 +689,21 @@ func init() {
 		})
 	}
 	statistic.DefaultRequestNotify = func(c statistic.Tracker) {
+		if !isInit.Load() {
+			return
+		}
+		// Rate-limit per-connection UI telemetry frames during heavy TUN bursts
+		// (e.g. macOS wake-from-sleep) to <= 80 frames/sec so IPC stays featherlight.
+		nowSec := time.Now().Unix()
+		prevSec := reqWindowSec.Load()
+		if prevSec != nowSec {
+			if reqWindowSec.CompareAndSwap(prevSec, nowSec) {
+				reqWindowCount.Store(0)
+			}
+		}
+		if reqWindowCount.Add(1) > 80 {
+			return
+		}
 		sendMessage(Message{
 			Type: RequestMessage,
 			Data: c,

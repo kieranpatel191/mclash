@@ -6,8 +6,50 @@ import 'package:flutter/material.dart';
 import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
+final ValueNotifier<bool> ambientMotionActiveNotifier = ValueNotifier<bool>(
+  true,
+);
+
 class Window {
   static Window? _instance;
+  bool _currentlyVisible = true;
+  bool _currentlyFocused = true;
+
+  bool get isCurrentlyVisible => _currentlyVisible;
+  bool get isCurrentlyFocused => _currentlyFocused;
+
+  void _syncAmbientMotion() {
+    final next = _currentlyVisible && _currentlyFocused;
+    if (ambientMotionActiveNotifier.value != next) {
+      ambientMotionActiveNotifier.value = next;
+    }
+  }
+
+  void onFocused() {
+    _currentlyVisible = true;
+    _currentlyFocused = true;
+    _syncAmbientMotion();
+    render?.resume();
+  }
+
+  void onBlurred() {
+    _currentlyFocused = false;
+    _syncAmbientMotion();
+  }
+
+  void onMinimized() {
+    _currentlyVisible = false;
+    _currentlyFocused = false;
+    _syncAmbientMotion();
+    render?.pauseImmediate();
+  }
+
+  void onRestored() {
+    _currentlyVisible = true;
+    _currentlyFocused = true;
+    _syncAmbientMotion();
+    render?.resume();
+  }
 
   Window._internal();
 
@@ -79,6 +121,9 @@ class Window {
   }
 
   Future<void> show() async {
+    _currentlyVisible = true;
+    _currentlyFocused = true;
+    _syncAmbientMotion();
     render?.resume();
     await windowManager.show();
     await windowManager.focus();
@@ -100,7 +145,10 @@ class Window {
   }
 
   Future<void> hide() async {
-    render?.pause();
+    _currentlyVisible = false;
+    _currentlyFocused = false;
+    _syncAmbientMotion();
+    render?.pauseImmediate();
     await windowManager.hide();
     await windowManager.setSkipTaskbar(true);
   }

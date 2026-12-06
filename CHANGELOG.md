@@ -1,3 +1,15 @@
+## v0.9.23 (Mclash · 2026-12-06)
+
+- Isolate Go IPC control RPCs from async telemetry bursts (`core/server.go`, `core/hub.go`, `core/dial_socket.go`) via bounded non-blocking `asyncEventCh` (`cap=256`), `80/sec` wake-storm rate limiting, `512 KB` `AF_UNIX` socket buffers, and non-destructive `0`-byte write-deadline handling so UI/GPU stalls never close the `utun` tunnel
+
+- Move desktop Unix IPC sockets out of macOS `dirhelper`-swept `/var/folders/.../T/` into `0700` `~/Library/Caches/mclash/mc_<token>.sock`, verify socket inode readiness before every spawn, and retry macOS privileged helper once on fresh IPC listener for transient non-`exit(78)` startup hiccups
+
+- Preserve `SetupAction.hasRunIntent` indestructibly across crash/wake recovery (`runPreservingIntent`), expand `CoreManager.onCrash` to 6 graduated attempts (~74s window), and add end-to-end `CoreAction.ensureRuntimeHealthy` watchdog across `resumed`, window focus/restore, connectivity transitions, and 45s background heartbeat (`isInit`, `utun`, and AI Shield `:27890`)
+
+- Pause ambient continuous GPU shaders when unfocused/minimized (`ambientMotionActiveNotifier` + `TickerMode` on background tabs + deduplicated tray updates), cutting idle CPU from `~60%` down to `0.2%–1.1%` (tray) / `~14%` (unfocused window)
+
+- Add rotating redacted JSONL black-box runtime diagnostics (`<homeDir>/logs/mclash-runtime.jsonl`, `512 KB` cap + `.1` rotation, startup hydration of last 150 entries)
+
 ## v0.9.2 (Mclash · 2026-11-30)
 
 - Upgrade engine submodule to `mihomo v1.19.34-mclash.1` (`sing-tun v0.4.29`, Go 1.27 `tfo-go` fix, `CVE-2026-97031`, Snell v6, macOS `libproc` process lookup)
