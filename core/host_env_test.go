@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
 
 func TestValidateTimeZoneRequestAllowlist(t *testing.T) {
 	for _, valid := range []string{
@@ -42,6 +48,43 @@ func TestValidateTimeZoneRequestAllowlist(t *testing.T) {
 		}); err == nil {
 			t.Fatalf("expected malicious/empty timezone %q to be rejected", malicious)
 		}
+	}
+}
+
+func TestWindowsTimeZoneAutoLockFailureStopsBeforeSwitch(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		output string
+		want   string
+	}{
+		{"permission denied", "ERROR: Access is denied.", errNotPrivileged},
+		{"localized permission denied", "错误: 拒绝访问。", errNotPrivileged},
+		{"other failure", "unable to write", "disable Windows tzautoupdate failed: exit status 1 (unable to write)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls []string
+			got := setWindowsTimeZone("Windows", "Pacific Standard Time", true, func(_ time.Duration, name string, _ ...string) (string, error) {
+				calls = append(calls, filepath.Base(name))
+				return tt.output, errors.New("exit status 1")
+			})
+			if got != tt.want || !reflect.DeepEqual(calls, []string{"reg.exe"}) {
+				t.Fatalf("got result %q and calls %v; want %q and a single registry command", got, calls, tt.want)
+			}
+		})
+	}
+}
+
+func TestWindowsTimeZoneSwitchAfterAutoLock(t *testing.T) {
+	var calls []string
+	got := setWindowsTimeZone("Windows", "Pacific Standard Time", true, func(_ time.Duration, name string, args ...string) (string, error) {
+		calls = append(calls, filepath.Base(name))
+		if filepath.Base(name) == "tzutil.exe" && !reflect.DeepEqual(args, []string{"/s", "Pacific Standard Time"}) {
+			t.Fatalf("unexpected tzutil arguments: %v", args)
+		}
+		return "", nil
+	})
+	if got != "" || !reflect.DeepEqual(calls, []string{"reg.exe", "tzutil.exe"}) {
+		t.Fatalf("got result %q and calls %v; want success after locking and switching", got, calls)
 	}
 }
 
