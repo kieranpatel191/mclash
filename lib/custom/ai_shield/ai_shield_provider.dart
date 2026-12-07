@@ -3684,7 +3684,6 @@ class AiShieldController {
           disableAuto: disableAuto,
         ),
       );
-      await refreshHostStatus();
       final ok = err.isEmpty;
       final title = ok
           ? (trimmedTz.isEmpty
@@ -3700,6 +3699,7 @@ class AiShieldController {
         detail: detail,
       );
       globalState.showNotifier(ok ? title : '$title：$err');
+      await refreshHostStatus();
       return AiHostActionOutcome(ok: ok, title: title, detail: detail);
     } finally {
       if (!_disposed) runtimeNotifier.setHostBusy(false);

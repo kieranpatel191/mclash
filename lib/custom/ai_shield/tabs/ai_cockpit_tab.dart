@@ -57,6 +57,7 @@ class _AiCockpitTabState extends ConsumerState<AiCockpitTab> {
           summary: summary,
           cockpit: cockpit,
           host: host,
+          isHostBusy: runtime.isHostBusy,
           ctrl: ctrl,
           onPickRoute: () => showAiNodePickerSheet(context, ref),
         ),
@@ -99,6 +100,7 @@ class _AiVerdictHeroCard extends StatelessWidget {
   final AiShieldLiveSummary summary;
   final AiCockpitComputedState cockpit;
   final AiHostProtectionSnapshot? host;
+  final bool isHostBusy;
   final AiShieldController ctrl;
   final VoidCallback onPickRoute;
 
@@ -107,6 +109,7 @@ class _AiVerdictHeroCard extends StatelessWidget {
     required this.summary,
     required this.cockpit,
     required this.host,
+    required this.isHostBusy,
     required this.ctrl,
     required this.onPickRoute,
   });
@@ -296,11 +299,15 @@ class _AiVerdictHeroCard extends StatelessWidget {
         children: [
           if (tzNeedsAlign)
             _MorewaterLuxuryPillButton(
-              label: '一键对齐出口时区',
+              label: isHostBusy ? '正在对齐时区…' : '一键对齐出口时区',
               icon: Icons.schedule_rounded,
               tone: _LuxuryPillTone.primaryGold,
-              onTap: () =>
-                  ctrl.setHostTimeZone(recommendedTimeZoneForCountry(country)),
+              busy: isHostBusy,
+              onTap: isHostBusy
+                  ? null
+                  : () => ctrl.setHostTimeZone(
+                      recommendedTimeZoneForCountry(country),
+                    ),
             )
           else if (legacySockets > 0)
             _MorewaterLuxuryPillButton(

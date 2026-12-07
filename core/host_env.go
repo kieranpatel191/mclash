@@ -140,42 +140,41 @@ func handleSetSystemTimeZone(raw string, result ActionResult) {
 			if sysRoot == "" {
 				sysRoot = `C:\Windows`
 			}
-			if params.DisableAuto {
-				regExe := filepath.Join(sysRoot, "System32", "reg.exe")
-				out, regErr := runBoundedCleanCmd(
-					6*time.Second,
-					regExe,
-					"add",
-					`HKLM\SYSTEM\CurrentControlSet\Services\tzautoupdate`,
-					"/v", "Start",
-					"/t", "REG_DWORD",
-					"/d", "4",
-					"/f",
-				)
-				if regErr != nil && tz == "" {
-					if strings.Contains(strings.ToLower(out), "access is denied") ||
-						strings.Contains(out, "拒绝访问") {
-						result.success(errNotPrivileged)
-						return
-					}
-					result.success(fmt.Sprintf("disable Windows tzautoupdate failed: %v (%s)", regErr, out))
-					return
-				}
-			}
-			if winTz != "" {
-				tzutilExe := filepath.Join(sysRoot, "System32", "tzutil.exe")
-				if out, tzErr := runBoundedCleanCmd(6*time.Second, tzutilExe, "/s", winTz); tzErr != nil {
-					result.success(fmt.Sprintf("tzutil failed: %v (%s)", tzErr, out))
-					return
-				}
-			}
-			result.success("")
+			result.success(setWindowsTimeZone(sysRoot, winTz, params.DisableAuto, runBoundedCleanCmd))
 			return
 
 		default:
 			result.success("unsupported platform for system timezone")
 		}
 	}()
+}
+
+func setWindowsTimeZone(
+	sysRoot, winTz string,
+	disableAuto bool,
+	run func(time.Duration, string, ...string) (string, error),
+) string {
+	if disableAuto {
+		out, err := run(
+			6*time.Second,
+			filepath.Join(sysRoot, "System32", "reg.exe"),
+			"add", `HKLM\SYSTEM\CurrentControlSet\Services\tzautoupdate`,
+			"/v", "Start", "/t", "REG_DWORD", "/d", "4", "/f",
+		)
+		if err != nil {
+			if strings.Contains(strings.ToLower(out), "access is denied") ||
+				strings.Contains(out, "拒绝访问") {
+				return errNotPrivileged
+			}
+			return fmt.Sprintf("disable Windows tzautoupdate failed: %v (%s)", err, out)
+		}
+	}
+	if winTz != "" {
+		if out, err := run(6*time.Second, filepath.Join(sysRoot, "System32", "tzutil.exe"), "/s", winTz); err != nil {
+			return fmt.Sprintf("tzutil failed: %v (%s)", err, out)
+		}
+	}
+	return ""
 }
 
 func filterDarwinPhysicalServices(rawList string) []string {
