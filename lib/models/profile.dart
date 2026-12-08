@@ -219,14 +219,31 @@ extension ProfileExtension on Profile {
     ).saveFile(response.data ?? Uint8List.fromList([]));
   }
 
+  static String humanizeValidationMessage(
+    String rawMessage,
+    String profileLabel,
+  ) {
+    final trimmed = rawMessage.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.contains('cannot unmarshal !!str') ||
+        trimmed.contains('cannot unmarshal !!seq') ||
+        trimmed.contains('cannot unmarshal !!int')) {
+      return '订阅「$profileLabel」返回了非 Clash 配置文本（可能已过期或链接失效）';
+    }
+    return trimmed;
+  }
+
   Future<Profile> saveFile(Uint8List bytes) async {
+    if (bytes.every((b) => b <= 32)) {
+      throw '订阅「$realLabel」返回内容为空（可能已过期或网络受阻）';
+    }
     final path = await appPath.tempFilePath;
     final tempFile = File(path);
     try {
       await tempFile.safeWriteAsBytes(bytes);
       final message = await coreController.validateConfig(path);
       if (message.isNotEmpty) {
-        throw message;
+        throw humanizeValidationMessage(message, realLabel);
       }
       final mFile = await file;
       await tempFile.copy(mFile.path);
@@ -239,7 +256,7 @@ extension ProfileExtension on Profile {
   Future<Profile> saveFileWithPath(String path) async {
     final message = await coreController.validateConfig(path);
     if (message.isNotEmpty) {
-      throw message;
+      throw humanizeValidationMessage(message, realLabel);
     }
     final mFile = await file;
     await File(path).copy(mFile.path);

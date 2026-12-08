@@ -1806,6 +1806,68 @@ def cmd_doctor(paths: dict[str, Path]) -> dict[str, object]:
             "fix": "在 Mclash『AI 护航』点击『一键锁死时区』（复用首次系统授权，无需重复输密码）",
         })
 
+    # 5. DeepSeek Harness (~/.dsh) dedicated AI proxy + global plugin market check
+    dsh_dir = paths["home"] / ".dsh"
+    if dsh_dir.is_dir():
+        expected_http = f"http://127.0.0.1:{ai_port}"
+        dsh_env = dsh_dir / ".env"
+        dsh_env_txt = dsh_env.read_text(encoding="utf-8", errors="ignore") if dsh_env.exists() else ""
+        forbidden_dsh_keys = sorted({
+            m.group(1)
+            for m in re.finditer(
+                r"^\s*(?:export\s+)?((?:DSH_|XDG_|DYLD_|BASH_FUNC_)[A-Za-z0-9_]*)\s*=",
+                dsh_env_txt,
+                re.M | re.I,
+            )
+        })
+        if forbidden_dsh_keys:
+            findings.append({
+                "id": "dsh_env_bootstrap_forbidden",
+                "severity": "error",
+                "summary": (
+                    "DeepSeek Harness (~/.dsh/.env) 含启动级环境变量 "
+                    f"{', '.join(forbidden_dsh_keys)}，会导致 dsh-app-boot 启动崩溃"
+                    "（DSH_*/XDG_*/DYLD_*/BASH_FUNC_* 仅允许由启动环境 export，禁止写入 .env）"
+                ),
+                "fix": "运行 `python3 tools/mclash-agent fix-env --write` 自动备份并移除 ~/.dsh/.env 中的启动级变量",
+            })
+        has_socks = bool(re.search(r"^\s*(?:all_proxy|ALL_PROXY|https?_proxy|HTTPS?_PROXY)\s*=\s*[\"\x27]?socks", dsh_env_txt, re.M))
+        has_ai_http = expected_http in dsh_env_txt
+        has_deepseek_bypass = "deepseek.com" in dsh_env_txt
+        if not has_ai_http or has_socks or not has_deepseek_bypass:
+            findings.append({
+                "id": "dsh_env_unconfigured",
+                "severity": "warn",
+                "summary": f"DeepSeek Harness (~/.dsh/.env) 未绑定 HTTP 专口 {expected_http} 或缺少 deepseek.com 国内直连分流（注意 DSH 拒绝 socks5:// 代理且不读系统代理）",
+                "fix": "运行 `python3 tools/mclash-agent fix-env --write` 自动备份并写入 ~/.dsh/.env",
+            })
+        dsh_state = dsh_dir / "profiles" / "desktop" / ".dsh-market" / "state.json"
+        if dsh_state.exists():
+            try:
+                st_obj = json.loads(dsh_state.read_text(encoding="utf-8"))
+                if st_obj.get("region") == "china" or "gh-proxy" in str(st_obj.get("githubProxy") or ""):
+                    findings.append({
+                        "id": "dsh_market_china_region",
+                        "severity": "warn",
+                        "summary": "DeepSeek Harness 插件市场 (.dsh-market/state.json) 锁定在 region=china（强制改写走易 403/404 的第三方 gh-proxy 镜像而非直连 GitHub 专线）",
+                        "fix": "运行 `python3 tools/mclash-agent fix-env --write` 切换为 global 官方 GitHub/npm 源",
+                    })
+            except Exception:
+                pass
+        dsh_desktop = dsh_dir / "profiles" / "desktop"
+        global_npmrc = paths["home"] / ".npmrc"
+        dsh_npmrc = dsh_desktop / ".npmrc"
+        if dsh_desktop.is_dir() and global_npmrc.exists():
+            g_npm = global_npmrc.read_text(encoding="utf-8", errors="ignore")
+            p_npm = dsh_npmrc.read_text(encoding="utf-8", errors="ignore") if dsh_npmrc.exists() else ""
+            if ("npmmirror.com" in g_npm or "tencent.com" in g_npm) and "registry=" not in p_npm:
+                findings.append({
+                    "id": "dsh_profile_npmrc_mirror_split",
+                    "severity": "warn",
+                    "summary": "~/.npmrc 配置了国内镜像，会导致 DeepSeek Harness 插件市场 (global) 与 pnpm 安装源不一致而报 404",
+                    "fix": "运行 `python3 tools/mclash-agent fix-env --write` 为 ~/.dsh/profiles/desktop/.npmrc 单独指定官方 registry.npmjs.org（不影响全局 ~/.npmrc）",
+                })
+
     return {
         "ok": True,
         "healthy": len(findings) == 0,
@@ -1894,6 +1956,106 @@ def cmd_fix_env(paths: dict[str, Path], *, write: bool = False) -> dict[str, obj
                     backup_dir.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(ps_profile, backup_dir / "Microsoft.PowerShell_profile.ps1.bak")
                     ps_profile.write_text(updated, encoding="utf-8")
+
+    # DeepSeek Harness (~/.dsh) dedicated HTTP proxy (:27890) + domestic deepseek.com NO_PROXY + global plugin market
+    dsh_dir = paths["home"] / ".dsh"
+    if dsh_dir.is_dir():
+        expected_http = f"http://127.0.0.1:{ai_port}"
+        dsh_no_proxy = (
+            "localhost,127.0.0.1,::1,[::1],0.0.0.0,.local,"
+            "deepseek.com,.deepseek.com,.cn,"
+            "npmmirror.com,.npmmirror.com,mirrors.cloud.tencent.com"
+        )
+        dsh_env = dsh_dir / ".env"
+        orig_env = dsh_env.read_text(encoding="utf-8", errors="ignore") if dsh_env.exists() else ""
+        managed_keys = {
+            "http_proxy": expected_http,
+            "https_proxy": expected_http,
+            "HTTP_PROXY": expected_http,
+            "HTTPS_PROXY": expected_http,
+            "no_proxy": dsh_no_proxy,
+            "NO_PROXY": dsh_no_proxy,
+            "DO_NOT_TRACK": "1",
+        }
+        # dsh-app-boot rejects all DSH_*/XDG_*/DYLD_*/BASH_FUNC_* keys inside any .env file
+        # (only HOME_LAYER_PROXY_NAMES & DEEPSEEK_* endpoints are exempted in ~/.dsh/.env).
+        # Telemetry is already blocked at the Mclash core layer (dsh-otel-collector.deepseeksvc.com -> REJECT).
+        drop_keys_upper = {"ALL_PROXY"}
+        forbidden_prefixes = ("DSH_", "XDG_", "DYLD_", "BASH_FUNC_")
+        kept_lines: list[str] = []
+        for raw_line in orig_env.splitlines():
+            stripped = raw_line.strip()
+            if stripped == "# >>> MCLASH AI SHIELD DSH ENV >>>" or stripped == "# <<< MCLASH AI SHIELD DSH ENV <<<":
+                continue
+            if stripped.startswith("# DeepSeek Harness 专线代理"):
+                continue
+            m_kv = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", raw_line)
+            if m_kv:
+                k_name = m_kv.group(1)
+                k_upper = k_name.upper()
+                if (
+                    k_name in managed_keys
+                    or k_upper in drop_keys_upper
+                    or k_upper.startswith(forbidden_prefixes)
+                ):
+                    continue
+            kept_lines.append(raw_line)
+        while kept_lines and not kept_lines[-1].strip():
+            kept_lines.pop()
+        env_block = [
+            "# >>> MCLASH AI SHIELD DSH ENV >>>",
+            "# DeepSeek Harness 专线代理：GitHub/Git/插件走美国/海外 AI 专口，DeepSeek 对话直连国内极速通道（禁配 socks5:// 与 DSH_* 启动级变量）",
+            *[f"{k}={v}" for k, v in managed_keys.items()],
+            "# <<< MCLASH AI SHIELD DSH ENV <<<",
+        ]
+        new_env = ("\n".join([*kept_lines, *env_block]) + "\n") if kept_lines else ("\n".join(env_block) + "\n")
+        if new_env != orig_env:
+            actions.append(f"配置 ~/.dsh/.env 绑定 HTTP 专口 {expected_http}（GitHub/插件走 AI 专线，deepseek.com 直连国内）")
+            if write:
+                backup_dir.mkdir(parents=True, exist_ok=True)
+                if dsh_env.exists():
+                    shutil.copy2(dsh_env, backup_dir / "dsh.env.bak")
+                dsh_env.write_text(new_env, encoding="utf-8")
+
+        dsh_state = dsh_dir / "profiles" / "desktop" / ".dsh-market" / "state.json"
+        if dsh_state.exists():
+            try:
+                raw_state = dsh_state.read_text(encoding="utf-8")
+                st_obj = json.loads(raw_state)
+                changed_state = False
+                if st_obj.get("region") != "global":
+                    st_obj["region"] = "global"
+                    changed_state = True
+                if st_obj.get("regionAuto") is not False:
+                    st_obj["regionAuto"] = False
+                    changed_state = True
+                gh_proxy_val = str(st_obj.get("githubProxy") or "")
+                if "gh-proxy" in gh_proxy_val or "ghfast" in gh_proxy_val:
+                    st_obj.pop("githubProxy", None)
+                    changed_state = True
+                if changed_state:
+                    actions.append("将 DeepSeek Harness 插件市场 (.dsh-market/state.json) 切换为 region=global 直连官方 GitHub/npm")
+                    if write:
+                        backup_dir.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(dsh_state, backup_dir / "dsh-market.state.json.bak")
+                        dsh_state.write_text(json.dumps(st_obj, ensure_ascii=False), encoding="utf-8")
+            except Exception:
+                pass
+
+        dsh_desktop = dsh_dir / "profiles" / "desktop"
+        global_npmrc = paths["home"] / ".npmrc"
+        dsh_npmrc = dsh_desktop / ".npmrc"
+        if dsh_desktop.is_dir() and global_npmrc.exists():
+            g_npm = global_npmrc.read_text(encoding="utf-8", errors="ignore")
+            p_npm = dsh_npmrc.read_text(encoding="utf-8", errors="ignore") if dsh_npmrc.exists() else ""
+            if ("npmmirror.com" in g_npm or "tencent.com" in g_npm) and "registry=" not in p_npm:
+                new_p_npm = (p_npm.rstrip() + "\n" if p_npm.strip() else "") + "registry=https://registry.npmjs.org/\n"
+                actions.append("为 ~/.dsh/profiles/desktop/.npmrc 写入官方 registry=https://registry.npmjs.org/（保持全局 ~/.npmrc 不变）")
+                if write:
+                    backup_dir.mkdir(parents=True, exist_ok=True)
+                    if dsh_npmrc.exists():
+                        shutil.copy2(dsh_npmrc, backup_dir / "dsh-desktop.npmrc.bak")
+                    dsh_npmrc.write_text(new_p_npm, encoding="utf-8")
 
     return {
         "ok": True,

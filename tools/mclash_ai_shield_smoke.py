@@ -43,8 +43,8 @@ def start_fixture_server(marker: str):
         protocol_version = 'HTTP/1.1'
 
         def do_CONNECT(self):
-            # Reject raw.githubusercontent.com or gstatic healthchecks immediately with closed connection
-            if 'githubusercontent.com' in self.path or 'gstatic.com' in self.path:
+            # Reject HTTPS (:443) background rule-provider / gstatic healthchecks immediately without hanging TLS
+            if self.path.endswith(':443') and ('githubusercontent.com' in self.path or 'gstatic.com' in self.path):
                 self.send_response(404)
                 self.send_header('Content-Length', '0')
                 self.send_header('Connection', 'close')

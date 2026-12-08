@@ -88,6 +88,21 @@ const List<String> kAiShieldCoreAgentDomains = [
   'exafunction.com',
   'githubcopilot.com',
   'copilot-proxy.githubusercontent.com',
+  // GitHub / Git / Release Tarballs / Container Registry / AI Agent Plugin Catalogs
+  // (NOTE: deepseek.com intentionally excluded so DeepSeek domestic LLM API stays fast DIRECT,
+  //  while dsh-otel-collector.deepseeksvc.com stays REJECTed in kAiShieldTelemetryDomains.)
+  'github.com',
+  'githubusercontent.com',
+  'githubassets.com',
+  'github.io',
+  'github.dev',
+  'ghcr.io',
+  'git.io',
+  'githubstatus.com',
+  'github-cloud.s3.amazonaws.com',
+  'awesome-dsh-plugin.com',
+  'npmjs.org',
+  'npmjs.com',
   // Perplexity / xAI
   'perplexity.ai',
   'x.ai',
@@ -191,6 +206,18 @@ const List<String> kAiShieldBootstrapDomains = [
   '+.exafunction.com',
   '+.githubcopilot.com',
   '+.copilot-proxy.githubusercontent.com',
+  '+.github.com',
+  '+.githubusercontent.com',
+  '+.githubassets.com',
+  '+.github.io',
+  '+.github.dev',
+  '+.ghcr.io',
+  '+.git.io',
+  '+.githubstatus.com',
+  '+.github-cloud.s3.amazonaws.com',
+  '+.awesome-dsh-plugin.com',
+  '+.npmjs.org',
+  '+.npmjs.com',
   '+.anthropic.auth0.com',
   '+.openai.auth0.com',
   '+.auth0.openai.com',
@@ -927,9 +954,14 @@ AiShieldCompileResult injectAiShieldConfig({
     if (trimmed.isEmpty) continue;
     addRule('AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,$trimmed)),REJECT');
   }
-  // 若原订阅自身已定义 openai / claude / gemini 规则集（如 PeakPass 自带 classical 规则集），
+  // 若原订阅自身已定义 openai / claude / gemini / github 规则集（如 PeakPass / PPVPN 自带 classical 规则集），
   // 自动在顶层将其提权接管至 Mclash-AI-Ingress 并拦截其 UDP 443 QUIC，防止落回下方日常组发生劈叉。
-  const preExistingAiProviderKeys = <String>['openai', 'claude', 'gemini'];
+  const preExistingAiProviderKeys = <String>[
+    'openai',
+    'claude',
+    'gemini',
+    'github',
+  ];
   final elevatedExistingProviders = <String>[
     for (final key in preExistingAiProviderKeys)
       if (ruleProviders.containsKey(key)) key,

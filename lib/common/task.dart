@@ -380,6 +380,109 @@ List<String> enforceNoResolveOnDirectIpRules(
   }).toList();
 }
 
+const Set<String> _kAdRejectRuleProviders = <String>{
+  'ads',
+  'ad',
+  'adblock',
+  'advertising',
+  'hijacking',
+  'reject',
+};
+
+bool _isDedicatedAdPolicyGroupName(String target) {
+  final lower = target.trim().toLowerCase();
+  if (lower.isEmpty) return false;
+  const tokens = <String>[
+    '广告',
+    '净化',
+    '拦截',
+    '隐私',
+    'adblock',
+    'adguard',
+    'reject',
+    'block',
+  ];
+  if (tokens.any(lower.contains)) return true;
+  return RegExp(r'(?:^|[^a-z])ads?(?:$|[^a-z])').hasMatch(lower);
+}
+
+/// 纠偏部分机场订阅模板（如 PeakPass `RULE-SET,ads,🚀 节点选择`）误将纯广告/劫持规则集指向主代理组的缺陷：
+/// - 杜绝网页后台广告追踪流量挤占美国家宽 / AnyTLS 多路复用会话并在 Wi-Fi 抖动时刷连接超时告警；
+/// - 保留用户显式自定义规则（`userAddedRules`）以及订阅专门提供的「🛑 广告拦截 / 🍃 应用净化」可切换策略组。
+List<String> sanitizeSubscriptionAdRejectRules(
+  List<String> sourceRules, {
+  Iterable<Rule> userAddedRules = const [],
+}) {
+  final userRawSet = <String>{
+    for (final r in userAddedRules) r.rawValue.trim(),
+  };
+  return sourceRules.map((raw) {
+    final trimmed = raw.trim();
+    if (userRawSet.contains(trimmed)) return raw;
+    final parts = trimmed.split(',').map((e) => e.trim()).toList();
+    if (parts.length < 3) return raw;
+    final type = parts[0].toUpperCase();
+    final payloadLower = parts[1].toLowerCase();
+    final isCanonicalAdRule =
+        (type == 'RULE-SET' && _kAdRejectRuleProviders.contains(payloadLower)) ||
+        (type == 'GEOSITE' &&
+            (payloadLower == 'category-ads-all' ||
+                payloadLower == 'category-ads'));
+    if (!isCanonicalAdRule) return raw;
+
+    final target = parts[2];
+    final targetUpper = target.toUpperCase();
+    if (targetUpper == 'REJECT' ||
+        targetUpper == 'REJECT-DROP' ||
+        targetUpper == 'PASS' ||
+        targetUpper == 'DIRECT' ||
+        _isDedicatedAdPolicyGroupName(target)) {
+      return raw;
+    }
+    final rebuilt = <String>[
+      parts[0],
+      parts[1],
+      'REJECT',
+      ...parts.skip(3),
+    ];
+    return rebuilt.join(',');
+  }).toList();
+}
+
+/// 消除 AnyTLS 节点「僵尸长空闲会话（NAT 半死黑洞）」导致的间歇性假死断联：
+/// 部分订阅将 `min-idle-session` 设为 `>=1` 且 `idle-session-timeout` 设为 `300s`，
+/// 导致 `anytls/session/client.go` 永不回收最后一条空闲 TCP 连接；当家庭路由或运营商 CGNAT 在 90~180s 静默丢弃映射后，
+/// 下一次请求复用该半死会话会黑洞卡死 10~20 秒。收敛 `min-idle-session: 0` 且空闲超时 `<=60s`（巡检 `<=15s`），
+/// 兼顾活跃期 0-RTT 多路复用与静默后干净重建连接。
+List<dynamic> sanitizeAnyTlsIdleSessionParams(List<dynamic> rawProxies) {
+  int? asPositiveInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value.trim());
+    return null;
+  }
+
+  return rawProxies.map((item) {
+    if (item is! Map) return item;
+    final type = item['type']?.toString().trim().toLowerCase();
+    if (type != 'anytls') return item;
+    final copy = Map<String, dynamic>.from(item);
+    final minIdle = asPositiveInt(copy['min-idle-session']);
+    if (minIdle == null || minIdle > 0) {
+      copy['min-idle-session'] = 0;
+    }
+    final idleTimeout = asPositiveInt(copy['idle-session-timeout']);
+    if (idleTimeout == null || idleTimeout <= 5 || idleTimeout > 60) {
+      copy['idle-session-timeout'] = 60;
+    }
+    final checkInterval = asPositiveInt(copy['idle-session-check-interval']);
+    if (checkInterval == null || checkInterval <= 5 || checkInterval > 15) {
+      copy['idle-session-check-interval'] = 15;
+    }
+    return copy;
+  }).toList();
+}
+
 /// 修复机场订阅常见的「直连海外 DoH 死锁」与「通用海外 DNS/EDNS 国内递归泄露」双重缺陷：
 /// 1. 若订阅已显式配置代理链海外解析器（如 `https://dns.google/dns-query#🚀 节点选择`）或开启了 `respect-rules: true`，
 ///    **绝不**向通用 `dns.nameserver` 混入国内 DNS；
@@ -704,6 +807,11 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   if (rawConfig['profile'] == null) {
     rawConfig['profile'] = {};
   }
+  if (rawConfig['proxies'] is List) {
+    rawConfig['proxies'] = sanitizeAnyTlsIdleSessionParams(
+      List<dynamic>.from(rawConfig['proxies'] as List),
+    );
+  }
   if (rawConfig['proxy-providers'] is Map) {
     final proxyProviders = Map<String, dynamic>.from(
       rawConfig['proxy-providers'] as Map,
@@ -903,6 +1011,10 @@ Future<PreparedProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     rules = data.rules.map((item) => item.rawValue).toList();
   }
   if (realPatchConfig.mode == Mode.rule) {
+    rules = sanitizeSubscriptionAdRejectRules(
+      rules,
+      userAddedRules: data.rules.isEmpty ? addedRules : data.rules,
+    );
     rules = enforceNoResolveOnDirectIpRules(
       rules,
       ruleProviders: rawConfig['rule-providers'] is Map

@@ -2246,8 +2246,41 @@ class ProfilesAction extends _$ProfilesAction {
 
   Future<void> autoUpdateProfiles() async {
     final now = DateTime.now();
+    final currentId = ref.read(currentProfileIdProvider);
+    final eligibleProfileIds = <int>{
+      ?currentId,
+    };
+    if (currentId != null) {
+      final activePreset =
+          ref.read(beginnerHomeProvider).profiles['$currentId'];
+      void collectTarget(BeginnerProxyTarget? target) {
+        if (target == null) return;
+        if (target.profileId != null) {
+          eligibleProfileIds.add(target.profileId!);
+        }
+        for (final ft in target.failoverTargets) {
+          if (ft.profileId != null) {
+            eligibleProfileIds.add(ft.profileId!);
+          }
+        }
+      }
+
+      collectTarget(activePreset?.daily);
+      collectTarget(activePreset?.deep);
+      for (final lane in activePreset?.lanes ?? const <ProxyLane>[]) {
+        if (lane.enable) {
+          collectTarget(lane.target);
+        }
+      }
+    }
+
     for (final profile in ref.read(profilesProvider)) {
       if (!profile.autoUpdate) continue;
+      // 仅后台自动轮询当前激活订阅及跨订阅容灾候选订阅，避免闲置过期旧订阅周期性刷校验告警与无效外连
+      if (eligibleProfileIds.isNotEmpty &&
+          !eligibleProfileIds.contains(profile.id)) {
+        continue;
+      }
       final backoffUntil = _autoUpdateBackoffUntil[profile.id];
       if (backoffUntil != null && now.isBefore(backoffUntil)) {
         continue;

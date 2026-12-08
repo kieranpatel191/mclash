@@ -249,6 +249,12 @@ void main() {
         'challenges.cloudflare.com',
         'chatgpt.site',
         'api.githubcopilot.com',
+        'github.com',
+        'raw.githubusercontent.com',
+        'codeload.github.com',
+        'ghcr.io',
+        'awesome-dsh-plugin.com',
+        'registry.npmjs.org',
       ]) {
         final agentRes = await probe(mixedPort, agentHost);
         expect(agentRes['status'], 200, reason: '$agentHost failed');

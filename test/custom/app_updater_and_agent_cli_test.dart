@@ -759,6 +759,137 @@ rules:
           (b64Plan['selectedAiTarget'] as Map<String, dynamic>)['countryCode'],
           'US',
         );
+
+        // 6. Verify DeepSeek Harness (~/.dsh) doctor + fix-env configures HTTP :27890, domestic deepseek.com NO_PROXY,
+        //    switches .dsh-market/state.json to region=global, and writes profile-scoped .npmrc without touching ~/.npmrc!
+        await File('${fakeHome.path}/.npmrc').writeAsString(
+          'registry=https://registry.npmmirror.com\n',
+        );
+        final dshMarketDir = Directory(
+          '${fakeHome.path}/.dsh/profiles/desktop/.dsh-market',
+        )..createSync(recursive: true);
+        await File('${fakeHome.path}/.dsh/.env').writeAsString(
+          'CUSTOM_USER_FLAG=keep_me\n'
+          'all_proxy=socks5h://127.0.0.1:7890\n'
+          'DSH_TELEMETRY_MODE=DISABLED\n'
+          'DSH_TELEMETRY_DISABLED=1\n',
+        );
+        await File('${dshMarketDir.path}/state.json').writeAsString(
+          json.encode({
+            'disabled': ['dsh-cost-meter'],
+            'region': 'china',
+            'regionAuto': true,
+            'githubProxy': 'https://gh-proxy.com',
+          }),
+        );
+
+        final docBefore = await Process.run(
+          pyExe,
+          [
+            'tools/mclash-agent',
+            '--home',
+            fakeHome.path,
+            '--appdata',
+            fakeAppData.path,
+            'doctor',
+          ],
+          environment: isolatedEnv,
+        );
+        expect(docBefore.exitCode, 0);
+        final docBeforeJson =
+            json.decode(docBefore.stdout as String) as Map<String, dynamic>;
+        final findingIds = ((docBeforeJson['findings'] as List)
+            .map((e) => (e as Map)['id'] as String)
+            .toSet());
+        expect(
+          findingIds,
+          containsAll(<String>{
+            'dsh_env_bootstrap_forbidden',
+            'dsh_env_unconfigured',
+            'dsh_market_china_region',
+            'dsh_profile_npmrc_mirror_split',
+          }),
+        );
+
+        final fixRes = await Process.run(
+          pyExe,
+          [
+            'tools/mclash-agent',
+            '--home',
+            fakeHome.path,
+            '--appdata',
+            fakeAppData.path,
+            'fix-env',
+            '--write',
+          ],
+          environment: isolatedEnv,
+        );
+        expect(fixRes.exitCode, 0);
+        final writtenEnv =
+            await File('${fakeHome.path}/.dsh/.env').readAsString();
+        expect(writtenEnv, contains('CUSTOM_USER_FLAG=keep_me'));
+        expect(writtenEnv, isNot(contains('all_proxy=')));
+        expect(writtenEnv, isNot(contains('socks5h://')));
+        expect(writtenEnv, isNot(contains('DSH_TELEMETRY_DISABLED')));
+        expect(writtenEnv, isNot(contains('DSH_TELEMETRY_MODE')));
+        expect(
+          RegExp(r'^\s*(?:export\s+)?DSH_', multiLine: true)
+              .hasMatch(writtenEnv),
+          isFalse,
+        );
+        expect(writtenEnv, contains('http_proxy=http://127.0.0.1:27890'));
+        expect(writtenEnv, contains('https_proxy=http://127.0.0.1:27890'));
+        expect(writtenEnv, contains('DO_NOT_TRACK=1'));
+        expect(writtenEnv, contains('deepseek.com'));
+        expect(writtenEnv, isNot(contains('deepseeksvc.com')));
+
+        final docAfter = await Process.run(
+          pyExe,
+          [
+            'tools/mclash-agent',
+            '--home',
+            fakeHome.path,
+            '--appdata',
+            fakeAppData.path,
+            'doctor',
+          ],
+          environment: isolatedEnv,
+        );
+        expect(docAfter.exitCode, 0);
+        final docAfterJson =
+            json.decode(docAfter.stdout as String) as Map<String, dynamic>;
+        final afterFindingIds = ((docAfterJson['findings'] as List)
+            .map((e) => (e as Map)['id'] as String)
+            .toSet());
+        expect(
+          afterFindingIds,
+          isNot(contains('dsh_env_bootstrap_forbidden')),
+        );
+        expect(afterFindingIds, isNot(contains('dsh_env_unconfigured')));
+        expect(afterFindingIds, isNot(contains('dsh_market_china_region')));
+        expect(
+          afterFindingIds,
+          isNot(contains('dsh_profile_npmrc_mirror_split')),
+        );
+
+        final updatedState = json.decode(
+          await File('${dshMarketDir.path}/state.json').readAsString(),
+        ) as Map<String, dynamic>;
+        expect(updatedState['region'], 'global');
+        expect(updatedState['regionAuto'], isFalse);
+        expect(updatedState.containsKey('githubProxy'), isFalse);
+        expect(updatedState['disabled'], ['dsh-cost-meter']);
+
+        expect(
+          await File('${fakeHome.path}/.npmrc').readAsString(),
+          'registry=https://registry.npmmirror.com\n',
+        );
+        expect(
+          await File(
+            '${fakeHome.path}/.dsh/profiles/desktop/.npmrc',
+          ).readAsString(),
+          contains('registry=https://registry.npmjs.org/'),
+        );
       },
     );
   });

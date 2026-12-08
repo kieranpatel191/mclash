@@ -2539,6 +2539,12 @@ void main() {
                   'url': 'https://example.com/ruleset/gemini.yaml',
                   'path': './ruleset/gemini.yaml',
                 },
+                'github': {
+                  'type': 'http',
+                  'behavior': 'classical',
+                  'url': 'https://example.com/ruleset/github.yaml',
+                  'path': './ruleset/github.yaml',
+                },
               },
               'rules': ['RULE-SET,microsoft,DIRECT', 'MATCH,DIRECT'],
             },
@@ -2591,6 +2597,13 @@ void main() {
           'windsurf.com',
           'githubcopilot.com',
           'copilot-proxy.githubusercontent.com',
+          'github.com',
+          'githubusercontent.com',
+          'githubassets.com',
+          'ghcr.io',
+          'github-cloud.s3.amazonaws.com',
+          'awesome-dsh-plugin.com',
+          'npmjs.org',
           'api.statsig.com',
           'events.statsigapi.net',
           'featuregates.org',
@@ -2609,11 +2622,13 @@ void main() {
             reason: '$host must precede RULE-SET,microsoft,DIRECT',
           );
         }
-        // Subscription's existing gemini rule-provider is automatically elevated to Mclash-AI-Ingress
+        // Subscription's existing gemini & github rule-providers are automatically elevated to Mclash-AI-Ingress
         expect(rules, contains('RULE-SET,gemini,Mclash-AI-Ingress'));
-        // Broad non-AI Google domains must NOT be sucked into metered residential AI proxy
+        expect(rules, contains('RULE-SET,github,Mclash-AI-Ingress'));
+        // Broad non-AI Google & domestic DeepSeek LLM domains must NOT be sucked into metered residential AI proxy
         expect(rules, isNot(contains('DOMAIN-SUFFIX,youtube.com,Mclash-AI-Ingress')));
         expect(rules, isNot(contains('DOMAIN-SUFFIX,google.com,Mclash-AI-Ingress')));
+        expect(rules, isNot(contains('DOMAIN-SUFFIX,deepseek.com,Mclash-AI-Ingress')));
         // Windows .exe telemetry process blocks must exist
         expect(
           rules,
@@ -2807,7 +2822,215 @@ void main() {
         expect(selectiveCore.closedConnectionIds, isNot(contains('conn-ssh')));
       },
     );
+
+    test(
+      'v0.9.26 AnyTLS anti-zombie tuning, ad-reject rule sanitization, humanized profile error, and dormant profile silence',
+      () async {
+        // 1) AnyTLS zombie idle-session clamping + RULE-SET,ads,🚀 节点选择 -> REJECT in makeRealProfileTask
+        final prepared = await makeRealProfileTask(
+          MakeRealProfileState(
+            profilesPath: '/tmp/mclash-v0926-test',
+            profileId: 1,
+            rawConfig: {
+              'proxies': [
+                {
+                  'name': 'US-AnyTLS-Resi-01',
+                  'type': 'anytls',
+                  'server': '198.51.100.47',
+                  'port': 21005,
+                  'password': 'secret',
+                  'min-idle-session': 1,
+                  'idle-session-timeout': 300,
+                  'idle-session-check-interval': 30,
+                },
+                {
+                  'name': 'US-AnyTLS-Tight',
+                  'type': 'anytls',
+                  'server': '198.51.100.48',
+                  'port': 21004,
+                  'password': 'secret',
+                  'min-idle-session': 0,
+                  'idle-session-timeout': 45,
+                  'idle-session-check-interval': 12,
+                },
+                {
+                  'name': 'US-SS-Keep',
+                  'type': 'ss',
+                  'server': '198.51.100.49',
+                  'port': 443,
+                },
+              ],
+              'proxy-groups': [
+                {
+                  'name': '🚀 节点选择',
+                  'type': 'select',
+                  'proxies': ['US-AnyTLS-Resi-01', 'DIRECT'],
+                },
+                {
+                  'name': '🛑 广告拦截',
+                  'type': 'select',
+                  'proxies': ['REJECT', 'DIRECT'],
+                },
+                {
+                  'name': 'Download Group',
+                  'type': 'select',
+                  'proxies': ['US-AnyTLS-Resi-01'],
+                },
+              ],
+              'rules': [
+                'RULE-SET,ads,🚀 节点选择',
+                'RULE-SET,advertising,Download Group',
+                'RULE-SET,adblock,🛑 广告拦截',
+                'RULE-SET,hijacking,🚀 节点选择',
+                'GEOSITE,category-ads-all,🚀 节点选择',
+                'MATCH,🚀 节点选择',
+              ],
+            },
+            realPatchConfig: const PatchClashConfig(mode: Mode.rule),
+            overrideDns: false,
+            appendSystemDns: false,
+            proxyGroups: const [],
+            rules: const [],
+            addedRules: [Rule.parse('RULE-SET,hijacking,🚀 节点选择')],
+            defaultUA: 'FlClash',
+            lanes: const [],
+            aiShield: const AiShieldConfig(),
+          ),
+        );
+
+        final doc = loadYaml(prepared.yaml) as YamlMap;
+        final proxies = (doc['proxies'] as YamlList).cast<YamlMap>().toList();
+        final resi01 = proxies.singleWhere(
+          (p) => p['name'] == 'US-AnyTLS-Resi-01',
+        );
+        expect(resi01['min-idle-session'], 0);
+        expect(resi01['idle-session-timeout'], 60);
+        expect(resi01['idle-session-check-interval'], 15);
+
+        final tight = proxies.singleWhere(
+          (p) => p['name'] == 'US-AnyTLS-Tight',
+        );
+        expect(tight['min-idle-session'], 0);
+        expect(tight['idle-session-timeout'], 45);
+        expect(tight['idle-session-check-interval'], 12);
+
+        final rules = List<String>.from(doc['rules'] as List);
+        expect(rules, contains('RULE-SET,ads,REJECT'));
+        expect(
+          rules,
+          contains('RULE-SET,advertising,REJECT'),
+          reason: '"Download Group" contains substring "ad" in "download" and must NOT be mistaken for an ad group',
+        );
+        expect(
+          rules,
+          contains('RULE-SET,adblock,🛑 广告拦截'),
+          reason: 'Dedicated ad policy selector group must stay user-toggleable',
+        );
+        expect(
+          rules,
+          contains('RULE-SET,hijacking,🚀 节点选择'),
+          reason: 'Explicit user addedRules override must be respected',
+        );
+        expect(rules, contains('GEOSITE,category-ads-all,REJECT'));
+
+        // 2) Humanized validation error replaces raw Go !!str mojibake dump while keeping real syntax errors
+        expect(
+          ProfileExtension.humanizeValidationMessage(
+            'yaml: unmarshal errors:\n  line 1: cannot unmarshal !!str `檢測...` into config.RawConfig',
+            'SSRDOG',
+          ),
+          '订阅「SSRDOG」返回了非 Clash 配置文本（可能已过期或链接失效）',
+        );
+        expect(
+          ProfileExtension.humanizeValidationMessage(
+            'yaml: line 12: mapping values are not allowed in this context',
+            'Custom.yaml',
+          ),
+          'yaml: line 12: mapping values are not allowed in this context',
+        );
+
+        // 3) autoUpdateProfiles polls ONLY active profile (3) + failover backup profile (2), skipping dormant profile (1)
+        final updatedIds = <int>[];
+        final container = ProviderContainer(
+          overrides: [
+            currentProfileIdProvider.overrideWithBuild((_, _) => 3),
+            profilesProvider.overrideWith(_ThreeProfilesFixture.new),
+            profilesActionProvider.overrideWith(
+              () => _TrackingProfilesAction(updatedIds),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.read(beginnerHomeProvider.notifier).update(
+          (s) => s.copyWith(
+            profiles: const {
+              '3': BeginnerProfilePreset(
+                deep: BeginnerProxyTarget(
+                  groupName: 'PROXY',
+                  proxyName: 'US-01',
+                  countryCode: 'US',
+                  failoverTargets: [
+                    BeginnerProxyTarget(
+                      groupName: 'PROXY',
+                      proxyName: 'US-Backup',
+                      countryCode: 'US',
+                      profileId: 2,
+                    ),
+                  ],
+                ),
+              ),
+            },
+          ),
+        );
+        await container.read(profilesActionProvider.notifier).autoUpdateProfiles();
+        expect(updatedIds, unorderedEquals([2, 3]));
+        expect(updatedIds, isNot(contains(1)));
+      },
+    );
   });
+}
+
+class _ThreeProfilesFixture extends Profiles {
+  @override
+  List<Profile> build() {
+    final stale = DateTime.now().subtract(const Duration(days: 3));
+    return [
+      Profile(
+        id: 1,
+        label: 'Dormant Old SSRDOG',
+        url: 'https://example.com/dormant.yaml',
+        autoUpdate: true,
+        autoUpdateDuration: const Duration(hours: 24),
+        lastUpdateDate: stale,
+      ),
+      Profile(
+        id: 2,
+        label: 'Failover Backup Sub',
+        url: 'https://example.com/backup.yaml',
+        autoUpdate: true,
+        autoUpdateDuration: const Duration(hours: 24),
+        lastUpdateDate: stale,
+      ),
+      Profile(
+        id: 3,
+        label: 'Active PPVPN',
+        url: 'https://example.com/active.yaml',
+        autoUpdate: true,
+        autoUpdateDuration: const Duration(hours: 24),
+        lastUpdateDate: stale,
+      ),
+    ];
+  }
+}
+
+class _TrackingProfilesAction extends ProfilesAction {
+  final List<int> updatedIds;
+  _TrackingProfilesAction(this.updatedIds);
+
+  @override
+  Future<void> updateProfile(Profile profile, {bool showLoading = false}) async {
+    updatedIds.add(profile.id);
+  }
 }
 
 class _SelectiveKillCore extends CoreHandlerInterface {

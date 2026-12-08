@@ -1,5 +1,5 @@
-0.9.25：上线「右上角零打扰三态微胶囊更新中心 + 官网/GitHub 双源分级灰度推送 + macOS 免拖 DMG 三重签名原位热升级」，全面继承 AI 护航 v7 深空流光总控台与零死锁加密 DNS 底座。
-1. 全局右上角零打扰三态微胶囊（MorewaterAmbientUpdatePill）：彻底移除启动强弹窗打断与「取消即永久关闭更新」陷阱，改为首页、AI 护航顶栏、Windows 窗口栏与系统托盘统一的 24px 精致微胶囊；支持静默圆点、常规轻提醒、紧急琥珀提醒与就绪直装三态递进，悬停浮现一句话核心亮点，并支持按单版本静音（「暂不提醒此版本」）而不影响后续版本。
-2. 官网与 GitHub 双源互备 + ETag/灰度控场协议：清单与安装包自动在官方发布源与 GitHub Releases 镜像间无缝流式回退（全程强校验同一份 64 位 SHA-256 摘要并拦截路径穿越）；首查推迟至代理内核就绪 8 秒后，配合睡眠唤醒复检与 HTTP If-None-Match (<300B 304 缓存)，原生支持 urgency 三级推送力度与 rollout 百分比灰度放量。
-3. macOS 免拖 DMG 原位一键重启热升级：客户端下载公证 .app.zip 后依次执行双阶段 SHA-256 复核与 Apple Developer ID OID + Team ID 三重 codesign 密码学验签，由原子回滚脚本原位替换 Mclash.app 并拉起——配合 CDHash 特权内核 434ms 直连，全程免拖入 Applications、免二次输入开机密码，3 秒无感完成升级并恢复虚拟网卡护航。
-4. 持续搭载 v0.9.24 旗舰能力：AI 护航 v7 深空流光实时总控台（贝塞尔光子双轨导管 + 节点明文 IP 自动掩码）、纯 IP DoH/DoT (:853) 零死锁黄金分流 DNS 与零误杀超时识别。
+0.9.26：上线「AnyTLS 防半死僵尸会话自愈 + GitHub 全系与插件源并入 AI 纯净专线 + 订阅广告纠偏与后台告警净化」，全面搭载右上角微胶囊免拖 DMG 一键热升级与 AI 护航 v7 流光总控台。
+1. AnyTLS 防半死僵尸会话自愈引擎：自动收敛订阅节点 min-idle-session=0 与 <=60s 空闲连接回收周期（巡检 <=15s），兼顾活跃期 0-RTT 多路复用与静默期连接干净重建，彻底根除路由器/运营商 NAT 映射老化后复用半死 TCP 会话导致的 10~20 秒间歇性假死断联。
+2. GitHub 全系与 AI 插件生态并入纯净专线：开启 AI 护航后，github.com、githubusercontent.com、codeload.github.com、ghcr.io、npmjs.org 及 DeepSeek Harness 官方插件源自动锁定走 Mclash-AI-Ingress 纯净海外专线与代理链加密 DoH，同时保持 deepseek.com 国内对话极速直连；mclash-agent doctor / fix-env 支持一键备份配齐 DeepSeek Harness 专口与全球官方插件源。
+3. 订阅广告规则自动纠偏与闲置旧订阅静默：自动将订阅模板误绑至代理组的纯广告规则集（RULE-SET,ads 等）纠偏为本地 REJECT 拦截，避免网页后台广告挤占家宽并发会话；后台自动更新仅轮询当前激活及跨订阅容灾备份订阅，并将过期订阅非 YAML 文本响应转化为清晰单行中文提示。
+4. 全面继承 v0.9.24–v0.9.25 旗舰能力：右上角零打扰三态微胶囊更新中心、macOS 免拖 DMG 免输密码原位一键重启热升级、AI 护航 v7 深空流光实时总控台与纯 IP DoH/DoT (:853) 零死锁加密 DNS。
