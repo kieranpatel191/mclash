@@ -1500,7 +1500,17 @@ class _AiShieldBoosterCardState extends ConsumerState<_AiShieldBoosterCard>
   ) async {
     if (_busy) return;
     if (currentlyEnabled && isCircuitBroken) {
-      await showAiNodePickerSheet(context, ref);
+      setState(() => _busy = true);
+      try {
+        await ref
+            .read(aiShieldControllerProvider)
+            .tryRecoverPinnedNodeOrPick(
+              context: context,
+              onFallbackPick: () => showAiNodePickerSheet(context, ref),
+            );
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
       return;
     }
     setState(() => _busy = true);
@@ -1645,7 +1655,7 @@ class _AiShieldBoosterCardState extends ConsumerState<_AiShieldBoosterCard>
                                 ? '恢复联网'
                                 : (pausedByMainStop
                                       ? '恢复护航'
-                                      : (isBroken ? '换新恢复' : '开启护航')),
+                                      : (isBroken ? '重连恢复' : '开启护航')),
                             onTap: () async {
                               if (_busy) return;
                               if (isKillSwitch) {
@@ -1691,7 +1701,7 @@ class _AiShieldBoosterCardState extends ConsumerState<_AiShieldBoosterCard>
                             : (isKillSwitch
                                   ? '${stripLeadingFlagEmoji(pinnedNode)} · 已暂停防漏'
                                   : (isBroken
-                                        ? '${stripLeadingFlagEmoji(pinnedNode)} · 待换新'
+                                        ? '${stripLeadingFlagEmoji(pinnedNode)} · 等待重连'
                                         : stripLeadingFlagEmoji(pinnedNode))),
                         trailingMeta: (activelyProtecting && pinnedNode != null)
                             ? _compactDelayText(nodeDelay)

@@ -903,10 +903,15 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
       ? resolveLaneExit(routeGroup, groups)
       : null;
   int? readNodeDelay(String proxyName) {
-    return ref.watch(
-          delayProvider(proxyName: proxyName, testUrl: kAiShieldHealthUrl),
-        ) ??
-        ref.watch(delayProvider(proxyName: proxyName, testUrl: null));
+    final healthDelay = ref.watch(
+      delayProvider(proxyName: proxyName, testUrl: kAiShieldHealthUrl),
+    );
+    final generalDelay = ref.watch(
+      delayProvider(proxyName: proxyName, testUrl: null),
+    );
+    if (healthDelay != null && healthDelay > 0) return healthDelay;
+    if (generalDelay != null && generalDelay > 0) return generalDelay;
+    return healthDelay ?? generalDelay;
   }
 
   bool allRealCandidatesDead = false;
@@ -1809,6 +1814,8 @@ class AiShieldController {
   int? _inFlightAuditGeneration;
   Future<AiHostProtectionSnapshot?>? _inFlightHostRefresh;
   Timer? _backgroundLeakWatchdogTimer;
+  Timer? _transientRecoveryTimer;
+  bool _recoveringPinnedNode = false;
 
   CoreController get _core => ref.read(aiShieldCoreProvider);
 
@@ -1827,13 +1834,111 @@ class AiShieldController {
         const Duration(seconds: 180),
         (_) => _onBackgroundLeakWatchdogTick(),
       );
+      _transientRecoveryTimer = Timer.periodic(
+        const Duration(seconds: 8),
+        (_) => _onTransientRecoveryTick(),
+      );
     }
     ref.onDispose(() {
       _disposed = true;
       _backgroundLeakWatchdogTimer?.cancel();
       _backgroundLeakWatchdogTimer = null;
+      _transientRecoveryTimer?.cancel();
+      _transientRecoveryTimer = null;
       _invalidateInFlightAudit();
     });
+  }
+
+  Future<void> _onTransientRecoveryTick() async {
+    if (_disposed || !ref.mounted || _recoveringPinnedNode) return;
+    final summary = ref.read(aiShieldLiveSummaryProvider);
+    if (summary.enabled &&
+        summary.isRunning &&
+        !summary.isBusy &&
+        !summary.emergencyKillSwitch &&
+        summary.status == AiShieldChannelStatus.circuitBroken &&
+        (summary.pinnedNode?.trim().isNotEmpty ?? false)) {
+      await recoverPinnedNodeIfReachable(silent: true);
+    }
+  }
+
+  /// 当 Wi-Fi 闪断恢复或瞬时探测超时后，优先对用户原本锁定的同一家宽/海外节点重新探活并无感恢复，
+  /// 绝不强制用户更换 IP；仅当原节点多次实测仍不可达时才返回 false 供上层按需引导切换。
+  Future<bool> recoverPinnedNodeIfReachable({bool silent = true}) async {
+    if (_disposed || !ref.mounted) return false;
+    if (ref.read(aiShieldConfigProvider).emergencyKillSwitch) return false;
+    if (!ref.read(isStartProvider)) return false;
+    final lane = _currentAiLane();
+    final pinnedNode = lane?.target?.proxyName.trim() ?? '';
+    if (lane == null ||
+        !lane.enable ||
+        pinnedNode.isEmpty ||
+        pinnedNode == 'DIRECT' ||
+        pinnedNode == 'REJECT') {
+      return false;
+    }
+    if (_recoveringPinnedNode) return false;
+    _recoveringPinnedNode = true;
+    try {
+      Delay delay = await _core.getDelay(kAiShieldHealthUrl, pinnedNode);
+      if (_disposed || !ref.mounted) return false;
+      if ((delay.value ?? -1) <= 0 && !silent) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        if (_disposed || !ref.mounted) return false;
+        delay = await _core.getDelay(kAiShieldHealthUrl, pinnedNode);
+        if (_disposed || !ref.mounted) return false;
+      }
+      final ms = delay.value ?? -1;
+      if (ms > 0) {
+        final delayNotifier = ref.read(delayDataSourceProvider.notifier);
+        final defaultUrl = ref.read(appSettingProvider).testUrl;
+        final aiTestUrl = laneSceneInfoOf(LaneScene.ai).availabilityTestUrl;
+        delayNotifier.setDelay(
+          Delay(name: pinnedNode, url: kAiShieldHealthUrl, value: ms),
+        );
+        if (defaultUrl.isNotEmpty && defaultUrl != kAiShieldHealthUrl) {
+          delayNotifier.setDelay(
+            Delay(name: pinnedNode, url: defaultUrl, value: ms),
+          );
+        }
+        if (aiTestUrl.isNotEmpty &&
+            aiTestUrl != kAiShieldHealthUrl &&
+            aiTestUrl != defaultUrl) {
+          delayNotifier.setDelay(
+            Delay(name: pinnedNode, url: aiTestUrl, value: ms),
+          );
+        }
+        unawaited(ref.read(proxiesActionProvider.notifier).updateGroups());
+        commonPrint.log(
+          '[ai-shield] 网络恢复，已自动重连原锁定专线「$pinnedNode」($ms ms)',
+        );
+        if (!silent) {
+          globalState.showNotifier('网络已恢复，已重新连接当前锁定专线（$ms ms）');
+        }
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    } finally {
+      _recoveringPinnedNode = false;
+    }
+  }
+
+  /// 用户点击「重连恢复」时：先尝试原位重连当前锁定的美国家宽/海外节点；
+  /// 若原节点已恢复（如 Wi-Fi 重连成功），直接原地恢复护航、绝不弹窗逼用户换 IP；
+  /// 仅当原节点确实离线不通时，才打开节点选择面板供用户抉择。
+  Future<bool> tryRecoverPinnedNodeOrPick({
+    required BuildContext context,
+    FutureOr<void> Function()? onFallbackPick,
+  }) async {
+    final recovered = await recoverPinnedNodeIfReachable(silent: false);
+    if (recovered) return true;
+    if (!context.mounted) return false;
+    if (onFallbackPick != null) {
+      await onFallbackPick();
+    }
+    return false;
   }
 
   Future<void> _onBackgroundLeakWatchdogTick() async {

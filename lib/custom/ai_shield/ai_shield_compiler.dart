@@ -615,7 +615,7 @@ AiShieldCompileResult injectAiShieldConfig({
       'disable-udp': true,
       'empty-fallback': emptyFallbackLeaf,
       'url': kAiShieldHealthUrl,
-      'interval': 300,
+      'interval': 60,
       'lazy': false,
       'proxies': <String>[
         rawPinned,
@@ -641,7 +641,7 @@ AiShieldCompileResult injectAiShieldConfig({
       'disable-udp': true,
       'empty-fallback': emptyFallbackLeaf,
       'url': kAiShieldHealthUrl,
-      'interval': 300,
+      'interval': 60,
       'lazy': false,
       'use': providerNames,
       'filter': filter,

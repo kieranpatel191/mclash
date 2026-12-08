@@ -414,6 +414,20 @@ class BeginnerHomeController {
     if (!isCurrent()) return;
     if ((delay.value ?? -1) > 0) {
       _aiLaneFailCount = 0;
+      final ms = delay.value!;
+      final delayNotifier = ref.read(delayDataSourceProvider.notifier);
+      final defaultUrl = ref.read(appSettingProvider).testUrl;
+      delayNotifier.setDelay(
+        Delay(name: target.proxyName, url: kAiShieldHealthUrl, value: ms),
+      );
+      delayNotifier.setDelay(
+        Delay(name: target.proxyName, url: info.availabilityTestUrl, value: ms),
+      );
+      if (defaultUrl.isNotEmpty) {
+        delayNotifier.setDelay(
+          Delay(name: target.proxyName, url: defaultUrl, value: ms),
+        );
+      }
       return;
     }
     _aiLaneFailCount++;

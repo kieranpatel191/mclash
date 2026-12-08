@@ -146,6 +146,17 @@ class ApplicationState extends ConsumerState<Application> {
                       .ensureRuntimeHealthy(reason: 'connectivity-changed'),
                 );
               });
+              // Wi-Fi 重连后 DHCP/网关 ARP 通常需 1.5~8s 就绪：分阶段自动探活并原地恢复原锁定 AI 家宽，免换 IP！
+              for (final waitMs in const <int>[1500, 4500, 9000]) {
+                Future<void>.delayed(Duration(milliseconds: waitMs), () {
+                  if (!mounted) return;
+                  unawaited(
+                    ref
+                        .read(aiShieldControllerProvider)
+                        .recoverPinnedNodeIfReachable(silent: true),
+                  );
+                });
+              }
             }
             unawaited(
               ref

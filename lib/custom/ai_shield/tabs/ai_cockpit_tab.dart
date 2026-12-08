@@ -272,6 +272,19 @@ class _AiVerdictHeroCard extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _MorewaterLuxuryPillButton(
+              key: const ValueKey('ai-reconnect-pinned-btn'),
+              label: '重连原专线',
+              icon: Icons.refresh_rounded,
+              tone: _LuxuryPillTone.primaryCyan,
+              busy: summary.isBusy,
+              onTap: summary.isBusy
+                  ? null
+                  : () => ctrl.tryRecoverPinnedNodeOrPick(
+                      context: context,
+                      onFallbackPick: onPickRoute,
+                    ),
+            ),
+            _MorewaterLuxuryPillButton(
               label: '一键更换可用代理',
               icon: Icons.swap_horiz_rounded,
               tone: _LuxuryPillTone.primaryCoral,

@@ -2985,9 +2985,98 @@ void main() {
         await container.read(profilesActionProvider.notifier).autoUpdateProfiles();
         expect(updatedIds, unorderedEquals([2, 3]));
         expect(updatedIds, isNot(contains(1)));
+
+        // 4) Wi-Fi drop leaves stale 0 delay on kAiShieldHealthUrl -> recoverPinnedNodeIfReachable reconnects
+        //    the EXACT SAME pinned US residential IP without opening node picker or changing IP!
+        final recoverCore = _RecoverableDelayCore(delayValue: 215);
+        final testCore = CoreController.test(recoverCore);
+        addTearDown(CoreController.resetInstance);
+        final wifiContainer = ProviderContainer(
+          overrides: [
+            aiShieldCoreProvider.overrideWithValue(testCore),
+            currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+            runTimeProvider.overrideWithBuild((_, _) => 5000),
+            proxiesActionProvider.overrideWith(_NoopProxiesAction.new),
+            delayDataSourceProvider.overrideWithBuild(
+              (_, _) => {
+                kAiShieldHealthUrl: {'US-Resi-108': 0},
+              },
+            ),
+            groupsProvider.overrideWithBuild(
+              (_, _) => const [
+                Group(
+                  name: 'Mclash-AI-Ingress',
+                  type: GroupType.Fallback,
+                  now: 'US-Resi-108',
+                  all: [
+                    Proxy(name: 'US-Resi-108', type: 'AnyTLS'),
+                    Proxy(name: 'REJECT', type: 'Reject'),
+                  ],
+                ),
+              ],
+            ),
+            beginnerHomeProvider.overrideWithBuild(
+              (_, _) => const BeginnerHomeProps(
+                profiles: {
+                  '1': BeginnerProfilePreset(
+                    lanes: [
+                      ProxyLane(
+                        scene: LaneScene.ai,
+                        enable: true,
+                        target: BeginnerProxyTarget(
+                          groupName: 'PROXY',
+                          proxyName: 'US-Resi-108',
+                          countryCode: 'US',
+                        ),
+                      ),
+                    ],
+                  ),
+                },
+              ),
+            ),
+          ],
+        );
+        addTearDown(wifiContainer.dispose);
+
+        // Before recovery probe: stale 0 delay makes status appear circuitBroken
+        expect(
+          wifiContainer.read(aiShieldLiveSummaryProvider).status,
+          AiShieldChannelStatus.circuitBroken,
+        );
+
+        // Automatic Wi-Fi recovery probe succeeds (215 ms) -> immediately flips back to protecting on SAME US-Resi-108 IP!
+        final recovered = await wifiContainer
+            .read(aiShieldControllerProvider)
+            .recoverPinnedNodeIfReachable(silent: true);
+        expect(recovered, isTrue);
+        final healedSummary = wifiContainer.read(aiShieldLiveSummaryProvider);
+        expect(healedSummary.status, AiShieldChannelStatus.protecting);
+        expect(healedSummary.pinnedNode, 'US-Resi-108');
+        expect(healedSummary.activeExitNode, 'US-Resi-108');
+        expect(healedSummary.exitDelay, 215);
       },
     );
   });
+}
+
+class _RecoverableDelayCore extends CoreHandlerInterface {
+  int delayValue;
+  _RecoverableDelayCore({required this.delayValue});
+
+  @override
+  Future<String> asyncTestDelay(String url, String proxyName) async {
+    return jsonEncode(
+      Delay(name: proxyName, url: url, value: delayValue).toJson(),
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _NoopProxiesAction extends ProxiesAction {
+  @override
+  Future<void> updateGroups() async {}
 }
 
 class _ThreeProfilesFixture extends Profiles {
