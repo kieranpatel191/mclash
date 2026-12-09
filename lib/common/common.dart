@@ -24,6 +24,7 @@ export 'mixin.dart';
 export 'navigation.dart';
 export 'navigator.dart';
 export 'network.dart';
+export 'network_connectivity_guard.dart';
 export 'num.dart';
 export 'package.dart';
 export 'path.dart';

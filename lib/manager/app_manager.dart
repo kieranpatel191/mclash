@@ -93,6 +93,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
         if (system.isAndroid) {
           ref.read(coreActionProvider.notifier).tryStartCore();
         } else if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+          NetworkConnectivityGuard.instance.markAppResumed();
           Future<void>.delayed(const Duration(milliseconds: 600), () {
             unawaited(
               ref

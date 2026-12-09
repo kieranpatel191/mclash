@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fl_clash/common/network_connectivity_guard.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -106,6 +107,9 @@ class ServiceLogBuffer extends ChangeNotifier {
   File? _persistentLogFile;
   Future<void> _diskWriteChain = Future<void>.value();
   static const int _maxDiskLogBytes = 512 * 1024;
+  bool _tunNoEgressActive = false;
+  DateTime? _tunNoEgressWindowStart;
+  int _tunNoEgressSuppressed = 0;
 
   ServiceLogBuffer({this.maxEntries = 800});
 
@@ -214,10 +218,13 @@ class ServiceLogBuffer extends ChangeNotifier {
             await targetFile.rename(rotated.path);
           }
         }
+        final shouldFsync =
+            entry.isProblem &&
+            !entry.message.startsWith('[TUN] Auto detect interface');
         await targetFile.writeAsString(
           '$line\n',
           mode: FileMode.append,
-          flush: entry.isProblem,
+          flush: shouldFsync,
         );
       } catch (_) {}
     });
@@ -239,25 +246,116 @@ class ServiceLogBuffer extends ChangeNotifier {
     return null;
   }
 
-  void record(
+  bool record(
     String message, {
     LogLevel level = LogLevel.info,
     ServiceLogSource? source,
     DateTime? timestamp,
   }) {
     final trimmed = message.trim();
-    if (trimmed.isEmpty) return;
-    if (level == LogLevel.debug &&
-        trimmed.startsWith('[TUN] Auto detect interface for ')) {
-      return;
+    if (trimmed.isEmpty) return false;
+    final nowTs = timestamp ?? DateTime.now();
+
+    if (trimmed.startsWith('[TUN] default interface changed by monitor')) {
+      NetworkConnectivityGuard.instance.markTunInterfaceRebound();
+      if (_tunNoEgressActive && _tunNoEgressSuppressed > 0) {
+        final suppressed = _tunNoEgressSuppressed;
+        _tunNoEgressActive = false;
+        _tunNoEgressSuppressed = 0;
+        _tunNoEgressWindowStart = null;
+        _appendEntry(
+          ServiceLogEntry(
+            timestamp: nowTs,
+            level: LogLevel.info,
+            source: ServiceLogSource.tun,
+            message:
+                '[TUN] Outbound interface recovered (suppressed $suppressed repeated auto-detect warnings)',
+          ),
+        );
+      } else {
+        _tunNoEgressActive = false;
+        _tunNoEgressSuppressed = 0;
+        _tunNoEgressWindowStart = null;
+      }
+    } else if (trimmed.startsWith('[TUN] Auto detect interface for ')) {
+      final isNoEgress =
+          trimmed.contains('get empty name') ||
+          trimmed.contains('get same name with tun') ||
+          trimmed.contains("return '<invalid>' to avoid lookback");
+      if (isNoEgress) {
+        if (!_tunNoEgressActive) {
+          _tunNoEgressActive = true;
+          _tunNoEgressWindowStart = nowTs;
+          _tunNoEgressSuppressed = 0;
+          _appendEntry(
+            ServiceLogEntry(
+              timestamp: nowTs,
+              level: level,
+              source: source ?? ServiceLogSource.tun,
+              message: trimmed,
+            ),
+          );
+          return true;
+        }
+        final windowStart = _tunNoEgressWindowStart ?? nowTs;
+        if (nowTs.difference(windowStart) >= const Duration(seconds: 15) &&
+            _tunNoEgressSuppressed > 0) {
+          final suppressed = _tunNoEgressSuppressed;
+          _tunNoEgressWindowStart = nowTs;
+          _tunNoEgressSuppressed = 0;
+          _appendEntry(
+            ServiceLogEntry(
+              timestamp: nowTs,
+              level: LogLevel.warning,
+              source: ServiceLogSource.tun,
+              message:
+                  '[TUN] Physical outbound interface still unavailable (suppressed $suppressed repeated auto-detect warnings)',
+            ),
+          );
+          return true;
+        }
+        _tunNoEgressSuppressed++;
+        return false;
+      }
+      if (trimmed.contains(' --> ')) {
+        final iface = trimmed.split(' --> ').last.trim();
+        if (_tunNoEgressActive) {
+          final suppressed = _tunNoEgressSuppressed;
+          _tunNoEgressActive = false;
+          _tunNoEgressSuppressed = 0;
+          _tunNoEgressWindowStart = null;
+          if (suppressed > 0) {
+            _appendEntry(
+              ServiceLogEntry(
+                timestamp: nowTs,
+                level: LogLevel.info,
+                source: ServiceLogSource.tun,
+                message:
+                    '[TUN] Outbound interface recovered --> $iface (suppressed $suppressed repeated auto-detect warnings)',
+              ),
+            );
+            return true;
+          }
+        }
+      }
+      if (level == LogLevel.debug) {
+        return false;
+      }
     }
+
     final resolvedSource = source ?? classifySource(trimmed);
-    final entry = ServiceLogEntry(
-      timestamp: timestamp ?? DateTime.now(),
-      level: level,
-      source: resolvedSource,
-      message: trimmed,
+    _appendEntry(
+      ServiceLogEntry(
+        timestamp: nowTs,
+        level: level,
+        source: resolvedSource,
+        message: trimmed,
+      ),
     );
+    return true;
+  }
+
+  void _appendEntry(ServiceLogEntry entry) {
     _queue.addLast(entry);
     while (_queue.length > maxEntries) {
       _queue.removeFirst();
@@ -268,6 +366,9 @@ class ServiceLogBuffer extends ChangeNotifier {
 
   void clear() {
     _queue.clear();
+    _tunNoEgressActive = false;
+    _tunNoEgressWindowStart = null;
+    _tunNoEgressSuppressed = 0;
     _scheduleNotify();
   }
 

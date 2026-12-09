@@ -35,14 +35,38 @@ import (
 )
 
 var (
-	isInit            atomic.Bool
-	externalProviders = map[string]cp.Provider{}
-	logMu             sync.Mutex
-	logSubscriber     observable.Subscription[log.Event]
-	userLogActive     atomic.Bool
-	reqWindowSec      atomic.Int64
-	reqWindowCount    atomic.Int64
+	isInit                 atomic.Bool
+	externalProviders      = map[string]cp.Provider{}
+	logMu                  sync.Mutex
+	logSubscriber          observable.Subscription[log.Event]
+	userLogActive          atomic.Bool
+	reqWindowSec           atomic.Int64
+	reqWindowCount         atomic.Int64
+	tunAutoDetectWindowSec atomic.Int64
+	tunAutoDetectCount     atomic.Int64
 )
+
+func shouldThrottleTunAutoDetectLog(logData log.Event) bool {
+	if strings.HasPrefix(logData.Payload, "[TUN] default interface changed") {
+		tunAutoDetectWindowSec.Store(0)
+		tunAutoDetectCount.Store(0)
+		return false
+	}
+	if !strings.HasPrefix(logData.Payload, "[TUN] Auto detect interface for ") {
+		return false
+	}
+	if logData.LogLevel < log.WARNING {
+		return true
+	}
+	nowSec := time.Now().Unix()
+	prevSec := tunAutoDetectWindowSec.Load()
+	if prevSec != nowSec {
+		if tunAutoDetectWindowSec.CompareAndSwap(prevSec, nowSec) {
+			tunAutoDetectCount.Store(0)
+		}
+	}
+	return tunAutoDetectCount.Add(1) > 2
+}
 
 func handleInitClash(paramsString string) bool {
 	runLock.Lock()
@@ -573,6 +597,9 @@ func handleStartLog() {
 			if logData.LogLevel < log.Level() {
 				continue
 			}
+			if shouldThrottleTunAutoDetectLog(logData) {
+				continue
+			}
 			sendMessage(Message{
 				Type: LogMessage,
 				Data: logData,
@@ -719,6 +746,9 @@ func init() {
 	go func() {
 		for logData := range diagSub {
 			if !isInit.Load() || userLogActive.Load() {
+				continue
+			}
+			if shouldThrottleTunAutoDetectLog(logData) {
 				continue
 			}
 			isCritical := logData.LogLevel >= log.WARNING ||

@@ -382,16 +382,27 @@ AiShieldCompileResult injectAiShieldConfig({
       relayGroupName = candidateRelay;
 
       final Map<String, dynamic> relayGroup;
-      if (relayLeaves.isNotEmpty) {
+      if (relayLeaves.length == 1) {
+        // 单跳板节点使用 select（不启后台探活定时器），彻底消除 Wi-Fi 1 秒闪断卡入 REJECT 长达 300s 的假死锁！
+        relayGroup = <String, dynamic>{
+          'name': relayGroupName,
+          'type': 'select',
+          'hidden': true,
+          'empty-fallback': 'REJECT',
+          'proxies': <String>[relayLeaves.first, 'REJECT'],
+        };
+      } else if (relayLeaves.isNotEmpty) {
+        // 多跳板节点不把 REJECT 放进 fallback proxies 队尾：全断网空窗期退回首跳节点握手失败（零直连泄露），
+        // Wi-Fi 恢复第 1 毫秒立即无感通车，绝不锁死在 REJECT 等待巡检周期！
         relayGroup = <String, dynamic>{
           'name': relayGroupName,
           'type': 'fallback',
           'hidden': true,
           'empty-fallback': 'REJECT',
           'url': kAiShieldHealthUrl,
-          'interval': 300,
-          'lazy': false,
-          'proxies': <String>[...relayLeaves, 'REJECT'],
+          'interval': 60,
+          'lazy': true,
+          'proxies': <String>[...relayLeaves],
         };
       } else {
         relayGroup = <String, dynamic>{
@@ -400,8 +411,8 @@ AiShieldCompileResult injectAiShieldConfig({
           'hidden': true,
           'empty-fallback': 'REJECT',
           'url': kAiShieldHealthUrl,
-          'interval': 300,
-          'lazy': false,
+          'interval': 60,
+          'lazy': true,
           'use': providerNames,
         };
       }
@@ -609,21 +620,39 @@ AiShieldCompileResult injectAiShieldConfig({
     final staticBackups = backupMembers
         .where(selectableAiMembers.contains)
         .toList();
-    aiGroup = <String, dynamic>{
-      'name': groupName,
-      'type': 'fallback',
-      'disable-udp': true,
-      'empty-fallback': emptyFallbackLeaf,
-      'url': kAiShieldHealthUrl,
-      'interval': 60,
-      'lazy': false,
-      'proxies': <String>[
-        rawPinned,
-        ...staticBackups,
-        if (fallbackTail != rawPinned && !staticBackups.contains(fallbackTail))
-          fallbackTail,
-      ],
-    };
+    final isSingleLockedStrict = staticBackups.isEmpty && strictCutoff;
+    if (isSingleLockedStrict) {
+      // 单节点硬锁（allowSameCountryFailover == false 或无热备候选）下编译为 select（不挂载 interval/url 后台探活）：
+      // Selector 恒定锁定首项 rawPinned（绝不会因 1~2s Wi-Fi 闪断或单次拥塞超时自动滑落并卡死在 REJECT 60 秒），
+      // 断网期间对 rawPinned 拨号直接失败（无 DIRECT、100% 物理防泄漏），Wi-Fi 恢复第 1 毫秒立即通车！
+      aiGroup = <String, dynamic>{
+        'name': groupName,
+        'type': 'select',
+        'disable-udp': true,
+        'empty-fallback': emptyFallbackLeaf,
+        'proxies': <String>[
+          rawPinned,
+          if (fallbackTail != rawPinned) fallbackTail,
+        ],
+      };
+    } else {
+      aiGroup = <String, dynamic>{
+        'name': groupName,
+        'type': 'fallback',
+        'disable-udp': true,
+        'empty-fallback': emptyFallbackLeaf,
+        'url': kAiShieldHealthUrl,
+        'interval': 60,
+        'lazy': true,
+        'proxies': <String>[
+          rawPinned,
+          ...staticBackups,
+          if (fallbackTail != rawPinned &&
+              !staticBackups.contains(fallbackTail))
+            fallbackTail,
+        ],
+      };
+    }
   } else if (rawPinned.isNotEmpty &&
       rawPinned != 'DIRECT' &&
       rawPinned != 'COMPATIBLE' &&
@@ -635,17 +664,29 @@ AiShieldCompileResult injectAiShieldConfig({
     final filter = patternTokens.length == 1
         ? '^${patternTokens.single}\$'
         : '^(?:${patternTokens.join('|')})\$';
-    aiGroup = <String, dynamic>{
-      'name': groupName,
-      'type': 'fallback',
-      'disable-udp': true,
-      'empty-fallback': emptyFallbackLeaf,
-      'url': kAiShieldHealthUrl,
-      'interval': 60,
-      'lazy': false,
-      'use': providerNames,
-      'filter': filter,
-    };
+    final isSingleLockedProviderStrict = backupMembers.isEmpty && strictCutoff;
+    if (isSingleLockedProviderStrict) {
+      aiGroup = <String, dynamic>{
+        'name': groupName,
+        'type': 'select',
+        'disable-udp': true,
+        'empty-fallback': emptyFallbackLeaf,
+        'use': providerNames,
+        'filter': filter,
+      };
+    } else {
+      aiGroup = <String, dynamic>{
+        'name': groupName,
+        'type': 'fallback',
+        'disable-udp': true,
+        'empty-fallback': emptyFallbackLeaf,
+        'url': kAiShieldHealthUrl,
+        'interval': 60,
+        'lazy': true,
+        'use': providerNames,
+        'filter': filter,
+      };
+    }
   } else if (strictCutoff) {
     isCircuitBroken = true;
     commonPrint.log(

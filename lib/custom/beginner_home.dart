@@ -379,6 +379,10 @@ class BeginnerHomeController {
 
   /// AI 专线后台自动保线：探测 AI 可用性（用 AI 域名），连续失败则在“同国家”
   /// 其他候选里自动换，绝不跨国（保 IP 一致性）。同国家无候选则只提醒。
+  void resetAiLaneFailureState() {
+    _aiLaneFailCount = 0;
+  }
+
   Future<void> probeAiLane() async {
     if (_probingAi || _disposed) return;
     _probingAi = true;
@@ -406,14 +410,35 @@ class BeginnerHomeController {
       _aiLaneFailCount = 0;
       return;
     }
+    final isTestEnv = Platform.environment.containsKey('FLUTTER_TEST');
+    if (!isTestEnv &&
+        NetworkConnectivityGuard.instance.isInNetworkBlindWindow) {
+      return;
+    }
     final info = laneSceneInfoOf(LaneScene.ai);
-    final delay = await _core.getDelay(
+    var delay = await _core.getDelay(
       info.availabilityTestUrl,
       target.proxyName,
     );
     if (!isCurrent()) return;
+    if ((delay.value ?? -1) <= 0 && !isTestEnv) {
+      if (NetworkConnectivityGuard.instance.isInNetworkBlindWindow) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+      if (!isCurrent() ||
+          NetworkConnectivityGuard.instance.isInNetworkBlindWindow) {
+        return;
+      }
+      delay = await _core.getDelay(
+        info.availabilityTestUrl,
+        target.proxyName,
+      );
+      if (!isCurrent()) return;
+    }
     if ((delay.value ?? -1) > 0) {
       _aiLaneFailCount = 0;
+      NetworkConnectivityGuard.instance.markPositiveProbe(target.proxyName);
       final ms = delay.value!;
       final delayNotifier = ref.read(delayDataSourceProvider.notifier);
       final defaultUrl = ref.read(appSettingProvider).testUrl;

@@ -1,3 +1,5 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:fl_clash/common/network_connectivity_guard.dart';
 import 'package:fl_clash/common/service_log_buffer.dart';
 import 'package:fl_clash/custom/service_diagnostics.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -24,6 +26,90 @@ void main() {
       // Ring buffer eviction
       buf.record('extra entry');
       expect(buf.length, 5);
+    });
+
+    test('aggregates 5,800-line [TUN] Auto detect interface storms and guards TUN [vpn]-only false online states', () {
+      NetworkConnectivityGuard.instance.resetForTest();
+      addTearDown(NetworkConnectivityGuard.instance.resetForTest);
+
+      // 1) Under TUN, [ConnectivityResult.vpn] alone is NOT physical network connectivity!
+      expect(
+        NetworkConnectivityGuard.hasPhysicalConnectivity(
+          const [ConnectivityResult.vpn],
+          tunActive: true,
+        ),
+        isFalse,
+      );
+      expect(
+        NetworkConnectivityGuard.hasPhysicalConnectivity(
+          const [ConnectivityResult.wifi, ConnectivityResult.vpn],
+          tunActive: true,
+        ),
+        isTrue,
+      );
+
+      // 2) Single unconfirmed timeout on a known-healthy AI pinned node is absorbed;
+      //    physical-offline blind window drops negative delay broadcasts completely.
+      NetworkConnectivityGuard.instance.markPhysicalConnectivity(
+        hasPhysical: false,
+      );
+      expect(
+        NetworkConnectivityGuard.instance.shouldAcceptNegativeDelay(
+          proxyName: 'US-Resi-108',
+          url: 'https://www.gstatic.com/generate_204',
+          isProtectedAiNode: true,
+          hadHealthyDelay: true,
+        ),
+        isFalse,
+      );
+      NetworkConnectivityGuard.instance.resetForTest();
+      expect(
+        NetworkConnectivityGuard.instance.shouldAcceptNegativeDelay(
+          proxyName: 'US-Resi-108',
+          url: 'https://www.gstatic.com/generate_204',
+          isProtectedAiNode: true,
+          hadHealthyDelay: true,
+        ),
+        isFalse,
+        reason: 'First unconfirmed spike on healthy pinned AI node must be absorbed',
+      );
+      expect(
+        NetworkConnectivityGuard.instance.shouldAcceptNegativeDelay(
+          proxyName: 'US-Resi-108',
+          url: 'https://www.gstatic.com/generate_204',
+          isProtectedAiNode: true,
+          hadHealthyDelay: true,
+        ),
+        isTrue,
+        reason: 'Second consecutive negative probe is accepted',
+      );
+
+      // 3) 500 repeated [TUN] Auto detect interface warnings must NOT evict earlier logs!
+      final buf = ServiceLogBuffer(maxEntries: 50);
+      buf.record('[APP] Important earlier event', level: LogLevel.info);
+      final t0 = DateTime.utc(2026, 12, 8, 21, 11, 0);
+      var recordedCount = 0;
+      for (var i = 0; i < 500; i++) {
+        if (buf.record(
+          '[TUN] Auto detect interface for 223.5.5.5 get empty name.',
+          level: LogLevel.warning,
+          timestamp: t0.add(Duration(milliseconds: i * 2)),
+        )) {
+          recordedCount++;
+        }
+      }
+      expect(recordedCount, 1);
+      buf.record(
+        '[TUN] default interface changed by monitor, => en0',
+        level: LogLevel.warning,
+        timestamp: t0.add(const Duration(seconds: 2)),
+      );
+      final msgs = buf.entries.map((e) => e.message).toList();
+      expect(msgs.first, '[APP] Important earlier event');
+      expect(
+        msgs.any((m) => m.contains('suppressed 499 repeated auto-detect warnings')),
+        isTrue,
+      );
     });
 
     test('redacts subscription URLs, secrets, UUIDs, compressed IPv6, userinfo URIs, and OS usernames while keeping local/TUN diagnostics', () {

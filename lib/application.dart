@@ -28,6 +28,7 @@ class ApplicationState extends ConsumerState<Application> {
   Timer? _autoUpdateProfilesTaskTimer;
   Timer? _smartProxyBackgroundProbeTimer;
   bool _preHasVpn = false;
+  int _connectivityProbeEpoch = 0;
 
   final _pageTransitionsTheme = const PageTransitionsTheme(
     builders: <TargetPlatform, PageTransitionsBuilder>{
@@ -134,38 +135,74 @@ class ApplicationState extends ConsumerState<Application> {
               ref.read(checkIpNumProvider.notifier).add();
             }
             _preHasVpn = hasVpn;
-            final hasNetwork = results.any(
-              (r) => r != ConnectivityResult.none,
-            );
-            if (hasNetwork && !Platform.environment.containsKey('FLUTTER_TEST')) {
-              Future<void>.delayed(const Duration(milliseconds: 1200), () {
-                if (!mounted) return;
+            final tunActive = ref.read(realTunEnableProvider);
+            final hasPhysicalNetwork =
+                NetworkConnectivityGuard.hasPhysicalConnectivity(
+                  results,
+                  tunActive: tunActive,
+                );
+            final probeEpoch = ++_connectivityProbeEpoch;
+            final isTestEnv = Platform.environment.containsKey('FLUTTER_TEST');
+            if (!isTestEnv) {
+              NetworkConnectivityGuard.instance.markPhysicalConnectivity(
+                hasPhysical: hasPhysicalNetwork,
+              );
+            }
+            if (!hasPhysicalNetwork) {
+              // 物理网卡离线期间（含 TUN 虚拟网卡单挂 [ConnectivityResult.vpn] 假在线态）：
+              // 严禁对离线网络发起节点探活而人为制造“连续 2 次超时”假熔断与负延迟污染！
+              return;
+            }
+            if (isTestEnv) {
+              unawaited(
+                ref
+                    .read(smartProxyProbeControllerProvider)
+                    .probeCurrentMode(
+                      SmartProxyProbeEventType.connectivityChanged,
+                    ),
+              );
+              unawaited(
+                ref.read(beginnerHomeControllerProvider).probeAiLane(),
+              );
+              return;
+            }
+            Future<void>.delayed(const Duration(milliseconds: 1500), () {
+              if (!mounted || probeEpoch != _connectivityProbeEpoch) return;
+              unawaited(
+                ref
+                    .read(coreActionProvider.notifier)
+                    .ensureRuntimeHealthy(reason: 'connectivity-changed'),
+              );
+            });
+            // Wi-Fi 重连后 sing-tun 重绑 en0 + DHCP/ARP 就绪通常需 2~4s：
+            // 推迟至物理链路稳定后再分阶段原地恢复原锁定家宽与智能探活，免换 IP 且零误报假熔断！
+            for (final waitMs in const <int>[3800, 8500]) {
+              Future<void>.delayed(Duration(milliseconds: waitMs), () {
+                if (!mounted || probeEpoch != _connectivityProbeEpoch) return;
                 unawaited(
                   ref
-                      .read(coreActionProvider.notifier)
-                      .ensureRuntimeHealthy(reason: 'connectivity-changed'),
+                      .read(aiShieldControllerProvider)
+                      .recoverPinnedNodeIfReachable(silent: true),
                 );
               });
-              // Wi-Fi 重连后 DHCP/网关 ARP 通常需 1.5~8s 就绪：分阶段自动探活并原地恢复原锁定 AI 家宽，免换 IP！
-              for (final waitMs in const <int>[1500, 4500, 9000]) {
-                Future<void>.delayed(Duration(milliseconds: waitMs), () {
-                  if (!mounted) return;
-                  unawaited(
-                    ref
-                        .read(aiShieldControllerProvider)
-                        .recoverPinnedNodeIfReachable(silent: true),
-                  );
-                });
-              }
             }
-            unawaited(
-              ref
-                  .read(smartProxyProbeControllerProvider)
-                  .probeCurrentMode(
-                    SmartProxyProbeEventType.connectivityChanged,
-                  ),
-            );
-            unawaited(ref.read(beginnerHomeControllerProvider).probeAiLane());
+            Future<void>.delayed(const Duration(milliseconds: 4300), () {
+              if (!mounted ||
+                  probeEpoch != _connectivityProbeEpoch ||
+                  NetworkConnectivityGuard.instance.isInNetworkBlindWindow) {
+                return;
+              }
+              unawaited(
+                ref
+                    .read(smartProxyProbeControllerProvider)
+                    .probeCurrentMode(
+                      SmartProxyProbeEventType.connectivityChanged,
+                    ),
+              );
+              unawaited(
+                ref.read(beginnerHomeControllerProvider).probeAiLane(),
+              );
+            });
           },
           child: child,
         ),

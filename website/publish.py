@@ -162,6 +162,8 @@ def _sync_remote_release_manifest_if_needed(appops, config, project) -> None:
     remote_rel = subprocess.run(
         [
             "curl",
+            "--noproxy",
+            "*",
             "-fsS",
             "--max-time",
             "15",
@@ -208,6 +210,8 @@ def ensure_vps_immutable_release(appops, config, project, job_id: str) -> None:
     probe = subprocess.run(
         [
             "curl",
+            "--noproxy",
+            "*",
             "-fsS",
             "--max-time",
             "15",
@@ -364,6 +368,8 @@ def metadata(online):
         raw = subprocess.check_output(
             [
                 "curl",
+                "--noproxy",
+                "*",
                 "-fsS",
                 "--max-time",
                 "30",
@@ -512,7 +518,7 @@ def verify():
     for name in VERIFIED_ROUTES:
         route = "/" if name == "index.html" else "/" + name
         timeout_sec = "120" if name.endswith(".mp4") else "30"
-        public = subprocess.check_output(["curl", "-fsS", "--max-time", timeout_sec, f"https://{DOMAIN}{route}"])
+        public = subprocess.check_output(["curl", "--noproxy", "*", "-fsS", "--max-time", timeout_sec, f"https://{DOMAIN}{route}"])
         if public != (OUT / name).read_bytes():
             raise ValueError(f"Published content mismatch: {route}")
         print(f"Verified content: {route}")
@@ -523,6 +529,8 @@ def verify():
     checksums = subprocess.check_output(
         [
             "curl",
+            "--noproxy",
+            "*",
             "-fsS",
             "--max-time",
             "30",
@@ -536,6 +544,8 @@ def verify():
         subprocess.run(
             [
                 "curl",
+                "--noproxy",
+                "*",
                 "-fsSI",
                 "--max-time",
                 "30",

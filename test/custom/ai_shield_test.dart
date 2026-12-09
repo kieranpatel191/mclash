@@ -224,7 +224,9 @@ void main() {
       final aiGroup = (doc['proxy-groups'] as YamlList).singleWhere(
         (g) => g['name'] == 'Mclash-AI-Ingress',
       );
-      expect(aiGroup['type'], 'fallback');
+      expect(aiGroup['type'], 'select');
+      expect(aiGroup['interval'], isNull);
+      expect(aiGroup['url'], isNull);
       expect(aiGroup['disable-udp'], isTrue);
       expect(aiGroup['empty-fallback'], 'REJECT');
       expect((aiGroup['proxies'] as YamlList).toList(), ['US-Clean-01', 'REJECT']);
@@ -273,6 +275,7 @@ void main() {
       final lockedGroup = (lockedDoc['proxy-groups'] as YamlList).singleWhere(
         (g) => g['name'] == 'Mclash-AI-Ingress',
       );
+      expect(lockedGroup['type'], 'select');
       expect((lockedGroup['proxies'] as YamlList).toList(), ['US-Clean-01', 'REJECT']);
 
       final withBackup = await makeRealProfileTask(
@@ -286,6 +289,8 @@ void main() {
       final backupGroup = (backupDoc['proxy-groups'] as YamlList).singleWhere(
         (g) => g['name'] == 'Mclash-AI-Ingress',
       );
+      expect(backupGroup['type'], 'fallback');
+      expect(backupGroup['lazy'], isTrue);
       expect(
         (backupGroup['proxies'] as YamlList).toList(),
         ['US-Clean-01', 'US-Clean-02', 'REJECT'],
@@ -2999,7 +3004,7 @@ void main() {
             proxiesActionProvider.overrideWith(_NoopProxiesAction.new),
             delayDataSourceProvider.overrideWithBuild(
               (_, _) => {
-                kAiShieldHealthUrl: {'US-Resi-108': 0},
+                kAiShieldHealthUrl: {'US-Resi-108': -1},
               },
             ),
             groupsProvider.overrideWithBuild(
@@ -3038,7 +3043,8 @@ void main() {
         );
         addTearDown(wifiContainer.dispose);
 
-        // Before recovery probe: stale 0 delay makes status appear circuitBroken
+        // Before recovery probe: confirmed negative (-1) delay makes status appear circuitBroken,
+        // while in-flight speed-test spinner (0) must NEVER flash red circuitBroken!
         expect(
           wifiContainer.read(aiShieldLiveSummaryProvider).status,
           AiShieldChannelStatus.circuitBroken,
@@ -3054,6 +3060,30 @@ void main() {
         expect(healedSummary.pinnedNode, 'US-Resi-108');
         expect(healedSummary.activeExitNode, 'US-Resi-108');
         expect(healedSummary.exitDelay, 215);
+
+        // Verify in-flight speed test spinner (value == 0) never flashes false circuitBroken
+        wifiContainer
+            .read(delayDataSourceProvider.notifier)
+            .setDelay(
+              const Delay(
+                name: 'US-Resi-108',
+                url: kAiShieldHealthUrl,
+                value: 0,
+              ),
+            );
+        wifiContainer
+            .read(delayDataSourceProvider.notifier)
+            .setDelay(
+              const Delay(
+                name: 'US-Resi-108',
+                url: 'https://www.gstatic.com/generate_204',
+                value: 0,
+              ),
+            );
+        expect(
+          wifiContainer.read(aiShieldLiveSummaryProvider).status,
+          AiShieldChannelStatus.protecting,
+        );
       },
     );
   });

@@ -1,5 +1,5 @@
-0.9.26：上线「Wi-Fi 闪断原家宽免换 IP 自动重连 + AnyTLS 防假死自愈 + GitHub 全系并入 AI 纯净专线 + 订阅广告纠偏」，全面搭载右上角微胶囊免拖 DMG 一键热升级与 AI 护航 v7 流光总控台。
-1. Wi-Fi 闪断原家宽免换 IP 自动重连与 AnyTLS 防假死引擎：Wi-Fi 抖动或路由器重连恢复后执行多阶段自动探活（1.5s/4.5s/9s）与断线态 8s 自愈巡检，自动重连原本锁定的美国家宽/海外专线而绝不强制换 IP；同时收敛 AnyTLS 节点 min-idle-session=0 与 <=60s 空闲回收，彻底根除 NAT 老化导致的 10~20 秒间歇性假死断联。
+0.9.26：上线「Wi-Fi 闪断零假熔断与原家宽 0 秒自动重连 + AnyTLS 防假死自愈 + GitHub 全系并入 AI 纯净专线 + 订阅广告纠偏」，全面搭载右上角微胶囊免拖 DMG 一键热升级与 AI 护航 v7 流光总控台。
+1. 根治 Wi-Fi 闪断假熔断与 AnyTLS 防假死引擎：单节点锁定下消除 fallback->REJECT 60s 自锁陷阱（保持 100% 零直连泄露，Wi-Fi 恢复第 1 毫秒原家宽无感直通、绝不强制换 IP），引入 TUN 物理网卡真实在线识别、唤醒/重绑窗口探活防抖与二次确认机制，并对内核断网空窗接口探测日志实行聚合限流；同时收敛 AnyTLS 节点 min-idle-session=0 与 <=60s 空闲回收，彻底根除 NAT 老化假死。
 2. GitHub 全系与 AI 插件生态并入纯净专线：开启 AI 护航后，github.com、githubusercontent.com、codeload.github.com、ghcr.io、npmjs.org 及 DeepSeek Harness 官方插件源自动锁定走 Mclash-AI-Ingress 纯净海外专线与代理链加密 DoH，同时保持 deepseek.com 国内对话极速直连；mclash-agent doctor / fix-env 支持一键备份配齐 DeepSeek Harness 专口与全球官方插件源。
 3. 订阅广告规则自动纠偏与闲置旧订阅静默：自动将订阅模板误绑至代理组的纯广告规则集（RULE-SET,ads 等）纠偏为本地 REJECT 拦截，避免网页后台广告挤占家宽并发会话；后台自动更新仅轮询当前激活及跨订阅容灾备份订阅，并将过期订阅非 YAML 文本响应转化为清晰单行中文提示。
 4. 全面继承 v0.9.24–v0.9.25 旗舰能力：右上角零打扰三态微胶囊更新中心、macOS 免拖 DMG 免输密码原位一键重启热升级、AI 护航 v7 深空流光实时总控台与纯 IP DoH/DoT (:853) 零死锁加密 DNS。

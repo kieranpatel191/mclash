@@ -721,7 +721,7 @@ final aiShieldVerifiedBackupsProvider = Provider.family<List<String>, int?>((
     }
     if (c.countryCode.toUpperCase() != countryCode) continue;
     final delay = ref.watch(delayProvider(proxyName: name, testUrl: null));
-    if (delay != null && delay <= 0) continue;
+    if (delay != null && delay < 0) continue;
 
     final cachedPurity = purityByProxy[name];
     if (!isCompatibleAiFailoverCandidate(
@@ -920,9 +920,10 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
         .where((p) => p.name != 'REJECT' && p.name != 'DIRECT')
         .toList();
     if (realMembers.isNotEmpty) {
+      // 注意：FlClash 在测速进行中会先写入 value == 0（加载动画态），仅 value < 0 (-1) 代表真实探测失败！
       allRealCandidatesDead = realMembers.every((p) {
         final d = readNodeDelay(p.name);
-        return d != null && d <= 0;
+        return d != null && d < 0;
       });
     }
   }
@@ -977,11 +978,13 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
       final relayMembers = relayGroup.all
           .where((p) => p.name != 'REJECT' && p.name != 'DIRECT')
           .toList();
+      final endToEndCustomAlive = delay != null && delay > 0;
       final allRelayDead =
+          !endToEndCustomAlive &&
           relayMembers.isNotEmpty &&
           relayMembers.every((p) {
             final d = readNodeDelay(p.name);
-            return d != null && d <= 0;
+            return d != null && d < 0;
           });
       if (relayExit == 'REJECT' || allRelayDead) {
         relayChainDead = true;
@@ -1001,7 +1004,7 @@ final aiShieldLiveSummaryProvider = Provider<AiShieldLiveSummary>((ref) {
       activeExit == 'REJECT' ||
       activeExit == 'DIRECT' ||
       relayChainDead ||
-      (delay != null && delay <= 0 && allRealCandidatesDead);
+      (delay != null && delay < 0 && allRealCandidatesDead);
 
   final AiShieldChannelStatus status;
   if (cfg.emergencyKillSwitch) {
@@ -1868,6 +1871,11 @@ class AiShieldController {
     if (_disposed || !ref.mounted) return false;
     if (ref.read(aiShieldConfigProvider).emergencyKillSwitch) return false;
     if (!ref.read(isStartProvider)) return false;
+    if (silent &&
+        !Platform.environment.containsKey('FLUTTER_TEST') &&
+        NetworkConnectivityGuard.instance.isPhysicalOffline) {
+      return false;
+    }
     final lane = _currentAiLane();
     final pinnedNode = lane?.target?.proxyName.trim() ?? '';
     if (lane == null ||
@@ -1890,6 +1898,8 @@ class AiShieldController {
       }
       final ms = delay.value ?? -1;
       if (ms > 0) {
+        NetworkConnectivityGuard.instance.markPositiveProbe(pinnedNode);
+        ref.read(beginnerHomeControllerProvider).resetAiLaneFailureState();
         final delayNotifier = ref.read(delayDataSourceProvider.notifier);
         final defaultUrl = ref.read(appSettingProvider).testUrl;
         final aiTestUrl = laneSceneInfoOf(LaneScene.ai).availabilityTestUrl;
@@ -1906,6 +1916,41 @@ class AiShieldController {
             aiTestUrl != defaultUrl) {
           delayNotifier.setDelay(
             Delay(name: pinnedNode, url: aiTestUrl, value: ms),
+          );
+        }
+        // 若为两跳中转独立家宽，同步刷新前置 Mclash-AI-Relay 当前出口延迟，避免 relayChainDead 残留锁死。
+        final groups = ref.read(groupsProvider);
+        for (final g in groups) {
+          if (g.name == kAiShieldRelayBaseGroupName ||
+              g.name.startsWith('$kAiShieldRelayBaseGroupName (')) {
+            final relayExit = resolveLaneExit(g.name, groups);
+            if (relayExit != null &&
+                relayExit.isNotEmpty &&
+                relayExit != 'REJECT' &&
+                relayExit != 'DIRECT') {
+              NetworkConnectivityGuard.instance.markPositiveProbe(relayExit);
+              delayNotifier.setDelay(
+                Delay(name: relayExit, url: kAiShieldHealthUrl, value: ms),
+              );
+              if (defaultUrl.isNotEmpty && defaultUrl != kAiShieldHealthUrl) {
+                delayNotifier.setDelay(
+                  Delay(name: relayExit, url: defaultUrl, value: ms),
+                );
+              }
+            }
+            break;
+          }
+        }
+        final routeGroup =
+            ref.read(activeLaneRoutesProvider)[LaneScene.ai] ??
+            kAiShieldBaseGroupName;
+        final aiGroup = groups.getGroup(routeGroup);
+        if (aiGroup != null &&
+            aiGroup.type == GroupType.Selector &&
+            aiGroup.now != pinnedNode &&
+            aiGroup.all.any((p) => p.name == pinnedNode)) {
+          await _core.changeProxy(
+            ChangeProxyParams(groupName: routeGroup, proxyName: pinnedNode),
           );
         }
         unawaited(ref.read(proxiesActionProvider.notifier).updateGroups());
@@ -1960,6 +2005,7 @@ class AiShieldController {
         !summary.isBusy &&
         !summary.isAuditing &&
         !summary.emergencyKillSwitch &&
+        !NetworkConnectivityGuard.instance.isInNetworkBlindWindow &&
         cfg.strictFailClosed &&
         cfg.autoVerifyPurityOnSwitch) {
       unawaited(runAuditAndEnforceGate());

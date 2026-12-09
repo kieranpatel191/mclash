@@ -383,7 +383,8 @@ void main() {
       expect(relayMembers, isNot(contains('剩余流量：99GB')));
       expect(relayMembers, isNot(contains(customEntry.name)));
       expect(relayMembers, isNot(contains('DIRECT')));
-      expect(relayMembers.last, 'REJECT');
+      expect(relayMembers, isNot(contains('REJECT')));
+      expect(relayGroup['empty-fallback'], 'REJECT');
 
       // 3) Mclash-AI-Ingress locks onto customEntry with disable-udp: true and REJECT tail
       final aiGroup = groups.firstWhere(

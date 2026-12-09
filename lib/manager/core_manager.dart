@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/custom/ai_shield/ai_shield_compiler.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/custom/ai_shield/windows_wfp_guard.dart';
 import 'package:fl_clash/custom/core_startup_guard.dart';
@@ -169,6 +170,33 @@ class _CoreContainerState extends ConsumerState<CoreManager>
   @override
   Future<void> onDelay(Delay delay) async {
     super.onDelay(delay);
+    final val = delay.value ?? 0;
+    if (val > 0) {
+      NetworkConnectivityGuard.instance.markPositiveProbe(delay.name);
+    } else if (val < 0) {
+      final aiSummary = ref.read(aiShieldLiveSummaryProvider);
+      final isProtectedAiNode =
+          aiSummary.enabled &&
+          (delay.name == aiSummary.pinnedNode ||
+              delay.name == aiSummary.activeExitNode);
+      final prevHealth = ref.read(
+        delayProvider(proxyName: delay.name, testUrl: kAiShieldHealthUrl),
+      );
+      final prevGeneral = ref.read(
+        delayProvider(proxyName: delay.name, testUrl: null),
+      );
+      final hadHealthyDelay =
+          (prevHealth != null && prevHealth > 0) ||
+          (prevGeneral != null && prevGeneral > 0);
+      if (!NetworkConnectivityGuard.instance.shouldAcceptNegativeDelay(
+        proxyName: delay.name,
+        url: delay.url,
+        isProtectedAiNode: isProtectedAiNode,
+        hadHealthyDelay: hadHealthyDelay,
+      )) {
+        return;
+      }
+    }
     final proxiesAction = ref.read(proxiesActionProvider.notifier);
     proxiesAction.setDelay(delay);
     debouncer.call(FunctionTag.updateDelay, () async {
@@ -178,7 +206,10 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   void onLog(Log log) {
-    serviceLogBuffer.record(log.payload, level: log.logLevel);
+    final recorded = serviceLogBuffer.record(log.payload, level: log.logLevel);
+    if (!recorded) {
+      return;
+    }
     if (ref.read(appSettingProvider).openLogs) {
       ref.read(logsProvider.notifier).add(log);
       if (log.logLevel == LogLevel.error) {

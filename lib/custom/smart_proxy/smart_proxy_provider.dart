@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:drift/drift.dart';
+import 'package:fl_clash/common/network_connectivity_guard.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/custom/ai_shield/ai_shield_provider.dart';
 import 'package:fl_clash/database/database.dart';
@@ -245,6 +247,11 @@ class SmartProxyProbeController {
     required bool force,
   }) async {
     if (!ref.read(isStartProvider)) return;
+    if (!force &&
+        !Platform.environment.containsKey('FLUTTER_TEST') &&
+        NetworkConnectivityGuard.instance.isInNetworkBlindWindow) {
+      return;
+    }
     final generation = _generation;
     final plan = _buildPlan();
     if (plan == null) return;
