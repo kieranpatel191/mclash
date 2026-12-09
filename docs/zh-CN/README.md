@@ -1,6 +1,6 @@
 # Mclash 项目文档中心（渐进式披露导航）
 
-**当前权威基线**：客户端 **`0.9.25+2026120606`**（`com.follow.mclash`，线上发行号 `0.9.25-2026120606`） · 内核 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`，树哈希 `d79d0da4`） · 数据库 **`schemaVersion = 3`（SQLite WAL + `idx_probe_created_at`）** · 全量测试 **`618 / 618` 通过** · 官网 **https://mclash.morewater.top/**（macOS `arm64`/`x64` DMG 与热升级 ZIP + Windows `x64` 安装版/便携版六包同发）
+**当前权威基线**：客户端 **`0.9.26+2026120803`**（`com.follow.mclash`，线上发行号 `0.9.26-2026120803`） · 内核 **`mihomo v1.19.34-mclash.1`**（`sing-tun v0.4.29`，树哈希 `d79d0da4`） · 数据库 **`schemaVersion = 3`（SQLite WAL + `idx_probe_created_at`）** · 全量测试 **`620 / 620` 通过** · 官网 **https://mclash.morewater.top/**（macOS `arm64`/`x64` DMG 与热升级 ZIP + Windows `x64` 安装版/便携版六包同发）
 
 本目录采用 **L0 → L3 四层渐进式披露（Progressive Disclosure）** 组织：无论是人类工程师还是 AI Coding Agent，请先在 **30 秒内按任务定位对应层级文档**，避免在历史迭代记录中迷失或读到过期假设。
 

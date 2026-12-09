@@ -1,18 +1,18 @@
-# Mclash 当前状态与交接卡 · 2026-12-06
+# Mclash 当前状态与交接卡 · 2026-12-08
 
-当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.25+2026120606`**（线上发行号与 Release 标签 `v0.9.25-2026120606`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
+当前工作区与 GitHub 仓库 `main` 分支已推进至 **`0.9.26+2026120803`**（线上发行号与 Release 标签 `v0.9.26-2026120803`）。全仓文档导航见 [文档中心](README.md)，AI Agent 接入与自动配置见 [Agent 接入全指南](AGENT-INTEGRATION-GUIDE.zh-CN.md) 与 [Agent 一键部署执行手册](AGENT-BOOTSTRAP-PLAYBOOK.zh-CN.md)，产品规范见 [PRD](PRD.zh-CN.md)，系统设计见 [HLD](HLD.zh-CN.md)，回滚操作见 [阶段台账与回滚手册](ROLLBACK-AND-RELEASES.zh-CN.md)。
 
 ## 1. 版本与内核权威核对表
 
-| 项目 | 当前权威值（`0.9.25+2026120606` 正式版） |
+| 项目 | 当前权威值（`0.9.26+2026120803` 正式版） |
 | :--- | :--- |
-| **客户端版本** | `pubspec.yaml`：`0.9.25+2026120606` · `website/VERSION`：`0.9.25-2026120606` |
+| **客户端版本** | `pubspec.yaml`：`0.9.26+2026120803` · `website/VERSION`：`0.9.26-2026120803` |
 | **代理内核基线** | `mihomo v1.19.34-mclash.1`（提交 `4c3a99e03c0fb4eaa76998290aab8a07a826c349`，树哈希 `d79d0da43cafe5e80cad59340714d30a2a196e46`，`sing-tun v0.4.29`） |
-| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.25-2026120606` · 官网 `https://mclash.morewater.top/` |
-| **公证与校验制品摘要** | `macos-arm64.dmg`：`9b12664a58991a4eb87b1f800a9d88d2684a9b98a6dd951801b20478cc0a8985`<br/>`macos-x64.dmg`：`1a8f5e310cde2fca475796d86dfd5ef1f11e41908bfe2bb6b1fffd5b39c7eab3`<br/>`macos-arm64.zip`：`044dd4eb423ee14b9f619a6e1d25c2e8e1a3a7db278b935ae42748565083142b`<br/>`macos-x64.zip`：`4d63dac43cfe23902a1ee2829d0db251c434b86333d78b7df4da63e5124a7a9e`<br/>`windows-x64-setup.exe`：`fbc5e66cab72bb7209acfbb658c3ef38a2ecf9d6febd122c248d81642ddbbe53`<br/>`windows-x64-portable.zip`：`39138fb5d0ac92d4dde14955fbe41ace4a52f0ae1ee829a7411034fb0194198a` |
-| **自动化验证矩阵** | Flutter 根工程 **`596 / 596`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿 + `build_tool` `12 / 12` 全绿（共 **`618 / 618`**）；Go `core` 控制面隔离与背压容灾单测全绿；Rust `rust_api` 与 Windows `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI 与 `mclash_agent_config.dart` Schema 校验通过 |
+| **GitHub 仓库与发行版** | `https://github.com/kieranpatel191/mclash` · Release `v0.9.26-2026120803` · 官网 `https://mclash.morewater.top/` |
+| **公证与校验制品摘要** | `macos-arm64.dmg`：`785386a89b9c14bd33e8f3e0fe327e4bf5b237f56c066260ce452b35a27f225a`<br/>`macos-x64.dmg`：`2c30f7ca6b0d8c19e108d06731e625a492e5b638486c907c2e0b2b7cf61895a0`<br/>`macos-arm64.zip`：`fbe3a953e6de37dc6baf18c2fe9b5cc5b01d1ead3fa9d93768f0a65ee106baec`<br/>`macos-x64.zip`：`08115cd53dcea5a4a86952e0f8a566c16f1421e0186e500c44093dea18a10938`<br/>`windows-x64-setup.exe`：`c4993e0d7abe6e80ac76b3b751d848ad1460ba115a5b66388a0e6355d1a18138`<br/>`windows-x64-portable.zip`：`0b5ee35844a559a8cc011d49a7ada876fa7d1265fef016b04fafa750968fc140` |
+| **自动化验证矩阵** | Flutter 根工程 **`598 / 598`** 单元/组件/真核测试全绿 + `plugins/proxy` `10 / 10` 全绿 + `build_tool` `12 / 12` 全绿（共 **`620 / 620`**）；Go `core` 控制面隔离、接口探测限流与背压容灾单测全绿；Rust `rust_api` 与 Windows `services/helper` 单测全绿；`mclash-agent` 零依赖 CLI 与 `mclash_agent_config.dart` Schema 校验通过 |
 
-## 2. `0.9.7 → 0.9.25` 已闭环关键能力里程碑
+## 2. `0.9.7 → 0.9.26` 已闭环关键能力里程碑
 
 1. **AI 护航 v6 四大正交核心板块与总汇实时状态机（`0.9.11`–`0.9.15`）**：
    - 将复杂的网络防漏工程收敛为「① AI 专线护航 · ② AI 环境与 IP 检测 · ③ 支持双向独立开关的自动断网保护 · ④ AI 隐私遥测静默」四大板块与实时交互状态机；
@@ -61,3 +61,8 @@
    - **右上角三态静默微胶囊（`MorewaterAmbientUpdatePill`）**：移除启动强弹窗与「取消即永久关闭更新」陷阱，统一覆盖首页、AI 护航顶栏、Windows/Linux 窗口栏（兼容无 `Overlay`/`Navigator` 顶层节点）与系统托盘菜单；支持 `silent` / `normal` / `critical` / `readyToInstall` 递进、`headline` 一句话悬停气泡与单版本静音持久化（`update-state.json`）；
    - **官网与 GitHub 双源互备 + ETag/灰度协议**：清单与安装包流式支持 `mclash.morewater.top` 与 GitHub Releases 镜像无缝回退（全程校验同一份 64 位 SHA-256 并拦截 `download['file']` 路径穿越），首查推迟至代理内核就绪 8s 后并支持 HTTP `If-None-Match (304)` 与 `rollout (0..100)` 灰度；
    - **macOS 免拖 DMG 三重签名原位热替换**：客户端自动优先下载公证 `.app.zip`，经双阶段 SHA-256 与 Apple Developer ID OID + Team `42M7GZT4B7` 三重 `codesign` 核验后，由零字符串插值 POSIX 原子脚本等待旧进程退出、原位替换（失败自动回滚）并重启，配合 `CDHash` 特权直连实现免拖 DMG、免输开机密码 3 秒恢复虚拟网卡护航。
+14. **Wi-Fi 闪断四重防假熔断根治、原家宽 0 秒自动重连、AnyTLS 防假死引擎与 GitHub/DeepSeek Harness 纯净专线（`0.9.26`）**：
+   - **单节点严格锁定消除 `fallback -> REJECT` 60s 自锁与测速中态红灯误闪**：单节点防漂移锁定下 `Mclash-AI-Ingress` 编译为零后台探活 `select`（`proxies: [pinnedNode, 'REJECT']` + `empty-fallback: 'REJECT'` + `disable-udp: true`），`Mclash-AI-Relay` 移除末尾 `REJECT` 成员仅保留 `empty-fallback: 'REJECT'`，在 100% 零直连泄露下彻底消除 1–2s Wi-Fi 抖动误锁 `REJECT` 60s–300s 的假熔断，Wi-Fi 恢复第 1 毫秒原家宽 IP 自动恢复直通、绝不强制换节点；同时修正测速进行中 `delay == 0` 误判 `circuitBroken`；
+   - **TUN 物理网卡真实在线识别、唤醒/重绑窗口防抖与内核日志风暴聚合**：新增 `NetworkConnectivityGuard` 精准过滤虚拟网卡 `[ConnectivityResult.vpn]` 伪在线态，在断网与重绑 `3.5s–4.3s` 稳定窗口内拦截空枪测速并对已健康锁定的 AI 家宽节点做单次超时吸收与 `2.2s` 二次确认；Go `core/hub.go` 与 `ServiceLogBuffer` 对 `[TUN] Auto detect interface` 洪峰实行 `<=2/s` IPC 限流与 `O(1)` 状态转换聚合，保护 `mclash-runtime.jsonl` 黑匣子不被冲刷；
+   - **AnyTLS 防 NAT 僵尸会话、订阅广告纠偏与闲置旧订阅静默**：在 `makeRealProfileTask` 自动将 AnyTLS 节点收敛为 `min-idle-session: 0`、`idle-session-timeout <= 60s`；自动把订阅模板误指派至代理组的纯广告规则集（`RULE-SET,ads` / `GEOSITE,category-ads-all` 等）纠偏为本地 `REJECT`；后台自动更新仅轮询当前激活及跨订阅容灾备份订阅，并将过期订阅非 YAML 文本转化为单行中文提示；
+   - **GitHub 全系与 DeepSeek Harness 插件生态并入锁定美区 AI 池**：开启 AI 护航后，`github.com`、`githubusercontent.com`、`codeload.github.com`、`ghcr.io`、`npmjs.org` 及 `awesome-dsh-plugin.com` 自动锁定走 `Mclash-AI-Ingress` 与代理链加密 DoH，同时保持 `deepseek.com` 国内模型直连；`mclash-agent doctor / fix-env` 支持无损备份配齐 `~/.dsh/.env`、`.dsh-market/state.json` 与 profile 级 `.npmrc`。
